@@ -453,6 +453,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
     }
+    // The floor at the castle exit accepts Up even though its
+    // destination uses a standing entrance.
+    if (c.swingHall()) {
+        for (auto &e : c.entrances) {
+            if (!e.type && e.targetArea == 2 && !e.targetId) {
+                e.type = 2;
+            }
+        }
+    }
     c.pipePoints.clear();
     if ((c.skyPipes() && address.area == 2) || (c.turntableHouse() && address.area <= 2)) {
         // Path entrances repurpose the area and course bytes for direction
@@ -665,6 +674,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.poison.reset();
     c.rollingLogs.clear();
     c.shootingPipes = false;
+    c.decks.clear();
+    c.thwomps.clear();
+
     c.bubbles.clear();
     c.ring.reset();
     c.stones.clear();
@@ -701,15 +713,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             auto entry = actors.subspan(i * 12, 12);
             int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
             if (word(entry, 0) == kind) {
-                arena.home = {x + offset, y + (kind == 0xe5 ? 16 : 0)};
+                arena.home = {x + offset, y + (kind == 0xe5 || kind == 0x15 ? 16 : 0)};
                 listener = word(entry, 6);
             } else if (word(entry, 0) == 0x27) {
                 require((dword(entry, 8) & 15) == demo, "Unsupported castle demo");
                 if (auto zone = spawnZone((dword(entry, 8) >> 20) & 255, 0)) {
-                    require(zone->right - zone->left == 288, "Invalid castle width");
+                    require(zone->right - zone->left == (demo == 3 ? 384 : 288), "Invalid castle width");
                     arena.left = zone->left + 16; // centre the 256-pixel view
                 }
-                arena.trigger = x - (demo == 2 ? 0x60 : demo == 5 ? 0x80 : 0x70) + 1;
+                arena.trigger = x - (demo == 2 ? 0x60 : demo == 3 ? 0xc0 : demo == 5 ? 0x80 : 0x70) + 1;
                 signal = word(entry, 6);
             } else if (word(entry, 0) == 0x81) {
                 arena.marker = {x - 8, y + 16};
@@ -721,7 +733,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             arena.home.x -= 0x160;
             arena.left = arena.marker.x - 232;
         }
-        require(signal && signal == listener && arena.left && arena.marker.x == arena.left + 232,
+        require(signal && signal == listener && arena.left && arena.marker.x == arena.left + (demo == 3 ? 328 : 232),
                 "Missing castle actors");
     };
     c.hangTracks.reset();
@@ -730,6 +742,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         readHangTracks(*tracks);
         c.hangTracks = std::move(tracks);
     }
+    std::shared_ptr<Course::KuriboArena> kuribo;
+    if (c.kuriboRoom()) {
+        kuribo = std::make_shared<Course::KuriboArena>();
+        castle(*kuribo, 0x15, 3, 8);
+        kuribo->right = kuribo->left + 352;
+        readKuribo(*kuribo);
+    }
+    c.kuriboArena = kuribo;
     c.peteyArena.reset();
     if (c.peteyRoom()) {
         auto arena = std::make_shared<Course::PeteyArena>();
@@ -1427,9 +1447,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                                  (param >> 12) & mask, param & mask, negative, bool(param & 0x8000000), horizontal,
                                  bool(param & 0x10000000), lengths[length]});
         }
-        if ((c.ironHall() || c.pipeMaze()) && kind == 0x118 && !word(entry, 6)) {
+        if ((c.ironHall() || c.pipeMaze() || c.swingHall()) && kind == 0x118 && !word(entry, 6)) {
             auto settings = dword(entry, 8);
-            if (settings == 0x00c0c006 || settings == 0x00c0ff18) {
+            if (settings == 0x00c0c006 || settings == 0x00c0ff18 || (c.swingHall() && settings == 0xf0ff20)) {
                 c.leadRamp = {x, int(settings >> 16), int(settings & 0xff)};
             }
         }
@@ -1949,10 +1969,31 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.lifts.push_back({L::Stream, x, y, 64, 128, param & 0x10000 ? 1 : -1, 0x1000});
             }
         }
+        if (c.swingHall() && !word(entry, 6)) {
+            unsigned param = dword(entry, 8);
+            if (kind == 0x77 && !(param & 0xffff)) {
+                // Swing::TryInitOnCreate scales the +/-64 line and its
+                // 112 pixel drop together, in half-size increments.
+                int size = std::max(1, int(param >> 28));
+                c.decks.push_back({x, y, 32 * size, 56 * size, int(param >> 24 & 15) << 10, int(param >> 20 & 15) << 6,
+                                   int(param >> 16 & 15) << 12});
+            } else if ((kind == 0x24 || kind == 0xc2) && !param) {
+                bool big = kind == 0xc2;
+                c.thwomps.push_back({x + (big ? 32 : 16), y + (big ? 68 : 36), big});
+            }
+        }
+        if (c.kuriboArena && word(entry, 6) == 50) {
+            if (kind == 0x6b && dword(entry, 8) == 0x110) {
+                kuribo->button = {x + 16, y + 16};
+            }
+            if (kind == 0x138 && dword(entry, 8) == 0x1611) {
+                c.heightMushrooms.push_back({x + 8, y, 0x1611});
+            }
+        }
         // The first castle has a fixed surface and unlinked ropes.
         // Other worlds can move the surface with events and switches.
         if (((address.world == 1 && address.course == 8) || c.lavaArena() || c.snakeArena() || c.tankHall() || rails ||
-             c.balanceHall() || c.finalMaze() || (c.finalHall() && !c.viewId)) &&
+             c.swingHall() || c.kuriboRoom() || c.balanceHall() || c.finalMaze() || (c.finalHall() && !c.viewId)) &&
             !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
             if (kind == 0xea && settings == ((c.lavaArena() || c.snakeArena() || c.tankHall()) ? 0u : 0x1f0000u)) {
@@ -2234,6 +2275,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     require(!c.retrySegment || c.retrySegment + 1 < c.scrollPath.size(), "Missing retry camera segment");
     std::ranges::sort(c.islets, {}, &Course::Islet::x);
     std::ranges::sort(c.pulses, {}, &Course::Mushroom::x);
+    if (c.kuriboArena) {
+        require(c.heightMushrooms.size() == 2 && c.kuriboArena->button.x, "Missing castle switch or lifts");
+    }
     std::ranges::sort(c.heightMushrooms, {}, &Course::Mushroom::x);
     if (c.forwardLifts()) {
         // A forward-only camera crosses each activation edge once.
@@ -2272,7 +2316,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
-    if (c.towerShaft() || c.climbingTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() ||
+    if (c.towerShaft() || c.swingHall() || c.climbingTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() ||
         c.tornadoCourse() || c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() ||
         c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.turntableHouse() ||
         c.ghostStairwell() || c.shaftLift || c.iceHills() || c.hasVine() || c.bombBattery() || c.skySpin() ||
@@ -2809,7 +2853,8 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                                  room.stoneTower() || room.crusherTower() || room.snakeTower() || room.dryHall()) &&
                                 e.targetArea == 2))));
             bool passage =
-                e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall() || room.tankHall()) &&
+                e.door() && (((room.ironHall() || room.skewerHall() || room.swingHall() || room.iceCastleHall() ||
+                               room.tankHall()) &&
                               e.targetArea == 2) ||
                              (room.batteryHall() && e.targetArea == 3) ||
                              (room.finalHall() && (room.viewId == 6 || room.viewId == 7) && e.targetArea == 2));

@@ -4170,6 +4170,8 @@ struct Controls {
     static Controls turntableHouse(unsigned tick);
     static constexpr unsigned frameTowerTicks = 3867;
     static Controls frameTower(unsigned tick);
+    static constexpr unsigned swingCastleTicks = 5189;
+    static Controls swingCastle(unsigned tick);
     static constexpr unsigned fingerHouseTicks = 3339, fingerSecretTicks = 2896;
     static Controls fingerHouse(unsigned tick);
     static Controls fingerSecret(unsigned tick);
@@ -5398,6 +5400,29 @@ struct Tank {
     }
 };
 
+struct Kuribo {
+    enum Phase : std::uint8_t { Absent, Approach, Intro, Walk, Turn, Carry, Throw, Defeat, Key, Victory };
+    Phase phase = Absent;
+    Body body{}, key{};
+    int facing = -1;
+    unsigned frame = 0, damage = 0, switchTicks = 0, squash = 0;
+    bool locksPlayer() const {
+        return phase == Intro || phase == Carry || phase == Defeat || phase == Victory;
+    }
+    bool holdsClock() const {
+        return phase == Intro || phase >= Defeat;
+    }
+    void start(Phase next) {
+        phase = next;
+        frame = 0;
+    }
+    int scale() const;
+    unsigned clip() const;
+    unsigned pose() const;
+    int stomperY = 0;
+    static constexpr auto &frames = Course::KuriboArena::frames;
+};
+
 struct Petey {
     enum Phase {
         Absent,
@@ -5664,6 +5689,8 @@ class Stage {
     void sealCastle(const Course::CastleArena &room, unsigned t);
     void tankSequence();
     void advanceTank(const Body &before, bool diving);
+    void kuriboSequence();
+    void advanceKuribo(const Body &before, bool diving);
     void peteySequence();
     void advancePetey(const Body &, bool diving);
     void skipperSequence();
@@ -5819,6 +5846,8 @@ class Stage {
     unsigned ropeJump = 0;
     void advanceRopes();
     unsigned bubbleRandom = 0;
+    void advanceDecks(const Body &before);
+    void advanceThwomps(int viewX);
     void advanceLava(Course::ViewOrigin view);
     bool advanceStones(Course::ViewOrigin view, const Body &before, int wallDirection = 0, bool entrancePass = false);
     int stoneSpawnX = 0;
@@ -5922,6 +5951,7 @@ public:
     std::vector<RollingLog> rollingLogs;
     CastleBoss castle;
     SandWorm worm;
+    Kuribo kuribo;
     Petey petey;
     Tank tank;
     Skipper skipper;
@@ -6269,6 +6299,15 @@ public:
     }
     std::vector<Pulley> pulleys;
     std::vector<Tightrope> ropes;
+    struct Thwomp {
+        enum State : std::uint8_t { Waiting, Warning, Shaking, Falling, Landed, Rising };
+        int y = 0, velocity = 0;
+        State state = Waiting;
+        unsigned timer = 0;
+        int shake() const;
+        unsigned face() const;
+    };
+    std::vector<Thwomp> thwomps;
     std::vector<LavaBubble> bubbles;
     int lavaHeight = 0, nextLavaHeight = 0; // Fixed12 surface origin, positive down.
     std::vector<MovingStone> stones;

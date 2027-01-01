@@ -2866,6 +2866,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool eelCrossing = mode == "--verify-eel-crossing";
     bool batterySecret = mode == "--verify-bomb-battery-secret";
     bool bombBattery = batterySecret || mode == "--verify-bomb-battery";
+    bool swingCastle = mode == "--verify-swing-castle";
     bool frameTower = mode == "--verify-frame-tower";
     bool turntableHouse = mode == "--verify-turntable-house";
     bool fingerSecret = mode == "--verify-finger-house-secret";
@@ -3016,11 +3017,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = frameTower || turntableHouse || fingerHouse || skyPipes || waveRide || steer || cloudRails ||
-                    skyRails || stoneTower || bombBattery || skySpin || skyVine || swingPath || cloudClimb ||
-                    eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail || swampRide || sandSpin ||
-                    brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks || striders || jumpingFish ||
-                    pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft || reserve ||
+    bool isolated = swingCastle || frameTower || turntableHouse || fingerHouse || skyPipes || waveRide || steer ||
+                    cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine || swingPath ||
+                    cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail || swampRide ||
+                    sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks || striders ||
+                    jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft || reserve ||
                     (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis || wheels ||
                     blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
@@ -3051,13 +3052,15 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                          !fenceRun
                      ? 6u
                  : brickRun || vineRoom || pulseCaps || iceFields || iceGate || shaft || (snow && !fenceRun)        ? 5u
+                 : swingCastle                                                                                      ? 4u
                  : frameTower                                                                                       ? 4u
                  : turntableHouse                                                                                   ? 4u
                  : vineWheels || deepSwamp || bombBridges || wigglerTrail || eelCrossing || cloudClimb || swampRide ? 4u
                  : striders || jumpingFish || pipeMaze || shore || (treetops && !treetopsRun)                       ? 3u
                  : (spinRiver || desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
                                                                                                          : 1u,
-                 frameTower                               ? 9u
+                 swingCastle                              ? 10u
+                 : frameTower                             ? 9u
                  : turntableHouse                         ? 8u
                  : fingerHouse                            ? 9u
                  : skyPipes                               ? 8u
@@ -3409,6 +3412,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (bombBattery) {
         ticks = batterySecret ? Controls::bombBatterySecretTicks : Controls::bombBatteryTicks;
         controls = batterySecret ? Controls::bombBatterySecret : Controls::bombBattery;
+    } else if (swingCastle) {
+        ticks = Controls::swingCastleTicks;
+        controls = Controls::swingCastle;
     } else if (frameTower) {
         ticks = Controls::frameTowerTicks;
         controls = Controls::frameTower;
@@ -3631,6 +3637,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
               stage.stomps == (batterySecret ? 14u : 10u));
         CHECK(stage.player.column() == (batterySecret ? 840 : 5128) &&
               stage.player.row() == (batterySecret ? 1008 : 496));
+    } else if (swingCastle) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
+        CHECK(stage.room().kuriboRoom() && stage.kuribo.phase == Kuribo::Victory && stage.kuribo.damage == 270);
+        CHECK(stage.doors == 1 && !stage.transfers && stage.stomps == 4 && !stage.starCoinMask && stage.coins == 9);
+        CHECK(stage.player.column() == 900 && stage.player.row() == 448 && stage.goal.timeBonus == 21300);
     } else if (frameTower) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
         CHECK(stage.room().frameArena() && stage.boss.phase == TowerBoss::Gone && stage.boss.damage == 0x90);
@@ -4435,6 +4446,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-eel-crossing",
     "--verify-bomb-battery",
     "--verify-bomb-battery-secret",
+    "--verify-swing-castle",
     "--verify-frame-tower",
     "--verify-turntable-house",
     "--verify-finger-house",

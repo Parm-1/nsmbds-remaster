@@ -13019,6 +13019,60 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     return main.address;
 }
 
+static Address swingCastleRoute(const Cartridge &cart) {
+    Level level(cart, {4, 10, 1});
+    auto &hall = level.start();
+    CHECK(level.areas().size() == 2 && hall.swingHall());
+    CHECK(hall.decks.size() == 8 && hall.thwomps.size() == 8 && hall.checkpoint);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    auto bricks = [&](unsigned id) {
+        for (int y = 11; y < 14; ++y) {
+            for (int x = 147; x < 151; ++x) {
+                CHECK(s.room().terrain.cells[y][x] == id);
+            }
+        }
+    };
+    bricks(0x1b);
+    bool carried = false;
+    for (unsigned t = 1; t <= Controls::swingCastleTicks; ++t) {
+        s.step(Controls::swingCastle(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::swingCastleTicks));
+        CHECK(s.atCheckpoint() == (t >= 1359));
+        auto &boss = s.kuribo;
+        if (t == 1359) {
+            bricks(0);
+        } else if (t == 3582) {
+            CHECK(s.room().kuriboRoom() && boss.phase == Kuribo::Walk && boss.body.column() == 552);
+            CHECK(s.heightMushrooms.size() == 2 && !boss.switchTicks);
+        } else if (t == 3641) {
+            CHECK(boss.switchTicks == 540);
+        } else if (t == 3730) {
+            CHECK(s.player.grounded && s.player.y == s.heightMushrooms.front().top);
+        } else if (t == 3805) {
+            // An ordinary jump rebounds without consuming a hit.
+            CHECK(s.player.vy == -0x6000 && boss.squash == 32 && !boss.damage);
+        }
+        if (boss.phase == Kuribo::Carry && boss.frame) {
+            carried = true;
+            CHECK(s.player.y == boss.body.y + s.room().kuriboArena->carry[boss.pose()].y);
+        }
+        CHECK(boss.damage == 90u * (unsigned(t >= 3854) + unsigned(t >= 3948) + unsigned(t >= 4149)));
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(carried && s.kuribo.phase == Kuribo::Victory && s.doors == 1 && !s.transfers && !s.sideExits);
+    CHECK(s.player.column() == 900 && s.player.row() == 448 && s.goal.timeBonus == 21300);
+    CHECK(s.coins == 9 && !s.starCoinMask && !s.extraLives && s.stomps == 4);
+    s.restart();
+    CHECK(s.kuribo.phase == Kuribo::Absent && !s.kuribo.damage && s.thwomps.size() == 8);
+    bricks(0x1b);
+    return hall.address;
+}
+
 static Address frameTowerRoute(const Cartridge &cart) {
     Level level(cart, {4, 9, 1});
     auto &hall = level.start();
@@ -14728,6 +14782,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
+    clears.push_back(swingCastleRoute(cart));
     clears.push_back(frameTowerRoute(cart));
     clears.push_back(turntableHouseRoute(cart));
     clears.push_back(fingerHouseRoute(cart));
@@ -14776,7 +14831,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=29 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=30 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

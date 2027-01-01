@@ -351,6 +351,12 @@ struct Course {
     bool volcanoShaft() const {
         return address.world == 8 && address.course == 6 && address.area == 1;
     }
+    bool swingHall() const {
+        return address.world == 4 && address.course == 10 && address.area == 1;
+    }
+    bool kuriboRoom() const {
+        return address.world == 4 && address.course == 10 && address.area == 2;
+    }
     bool balanceHall() const {
         return address.world == 8 && address.course == 5 && address.area == 1;
     }
@@ -369,10 +375,11 @@ struct Course {
                skipperRoom() || snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() ||
                iceFields() || brickCourse() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() ||
                pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() ||
-               dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || wigglerCourse() ||
-               bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() || peteyRoom() ||
-               liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() || stoneTower() ||
-               finalHall() || frameArena() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               swingHall() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() ||
+               wigglerCourse() || bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() ||
+               peteyRoom() || liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() ||
+               stoneTower() || finalHall() || frameArena() || netArena() ||
+               (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -385,9 +392,10 @@ struct Course {
                skewerHall() || skipperRoom() || snowCourse() || frostCourse() || iceHills() || pulseCourse() ||
                vineRoom() || iceFields() || brickCourse() || winterHouse() || cliffCourse() || tideCourse() ||
                pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() ||
-               dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || wigglerCourse() ||
-               bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() || spikeTower() ||
-               lavaTower() || crusherTower() || snakeTower() || stoneTower() || finalHall() || peteyRoom();
+               swingHall() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() ||
+               wigglerCourse() || bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() ||
+               spikeTower() || lavaTower() || crusherTower() || snakeTower() || stoneTower() || finalHall() ||
+               peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -504,6 +512,15 @@ struct Course {
             int x, y, z;
         };
     };
+    struct KuriboArena : CastleArena {
+        int right = 0;
+        Spawn button{};
+        static constexpr unsigned frames[] = {30, 20, 25, 30, 50, 80};
+        static constexpr int fullScale = 0x7330;
+        std::array<Contact, frames[0]> walk;
+        std::array<Contact, frames[1]> carry;
+    };
+    std::shared_ptr<const KuriboArena> kuriboArena;
     struct PeteyArena : CastleArena {
         // BossPackun::RefreshNodePositions samples joints 3 and 5.
         struct Frame {
@@ -1118,6 +1135,19 @@ struct Course {
         return !shootingPoses.empty() || shootingPipes;
     }
     bool shootingPipes = false;
+    // Pendulum decks have a fixed pivot and an absolute course clock.
+    // Store dimensions in pixels and phases in 16-bit turns.
+    struct SwingDeck {
+        int x, y, halfWidth, drop, amplitude, rate, phase;
+        int angle(unsigned tick) const;
+    };
+    struct ThwompSpawn {
+        int x, y;
+        bool big;
+    };
+    std::vector<SwingDeck> decks;
+    std::vector<ThwompSpawn> thwomps;
+
     std::vector<Spawn> bubbles;
     struct RedRing {
         Spawn center;
@@ -1222,6 +1252,7 @@ class Cartridge {
     void readBitePath(Course &room) const;
     void readSnowSpike(Course::Snowfield &field) const;
     void readHangTracks(Course::HangTracks &tracks) const;
+    void readKuribo(Course::KuriboArena &room) const;
     void readPetey(Course::PeteyArena &room) const;
     void readSkipper(Course::SkipperArena &room) const;
     void readSandWorm(Course::SandArena &room) const;

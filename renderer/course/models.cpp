@@ -1326,6 +1326,28 @@ void Cartridge::sampleSwimmer(Course::SwampPath &path) const {
     }
 }
 
+// Kuribo::RefreshNodePositionsAfterDraw reads joint 6. Cache the two
+// contact tracks once so gameplay also works without rendering.
+void Cartridge::readKuribo(Course::KuriboArena &room) const {
+    auto clips = Resource{file(FILE_ENEMY_KURIBO_NSBCA)}.at(20);
+    auto sample = [&](unsigned index, auto &out) {
+        auto clip = clips.item(index);
+        if (clip.u16(4) != out.size() || clip.u16(6) != 7) {
+            throw std::runtime_error("Invalid Kuribo joint track");
+        }
+        for (unsigned i = 0; i < out.size(); ++i) {
+            ContactTransform pose;
+            for (unsigned joint : {1, 4, 5, 6}) {
+                pose.apply(sampleJoint(clip, i, joint));
+            }
+            auto offset = [&](unsigned axis) { return int((std::int64_t(pose.origin[axis]) * room.fullScale) >> 12); };
+            out[i] = {offset(0), -offset(1), offset(2)};
+        }
+    };
+    sample(0, room.walk);
+    sample(1, room.carry);
+}
+
 // Keep BossPackun joint contacts independent of draw frequency. The root
 // and joint 4 are the only intermediate transforms on these two paths.
 void Cartridge::readPetey(Course::PeteyArena &room) const {
@@ -1550,8 +1572,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned batteryHeights = 0;
     bool magnum = false, hasCrows = false, hasBroozers = false, hasPumpkins = false, paragoombas = false,
          columns = false, ledges = false, missiles = false, nets = false, frames = false, vines = false;
-    bool wormFight = false, peteyFight = false, tankFight = false, waterFight = false, hasSkewers = false,
-         hasTilt = false, hasIslets = false, hasFirebars = false, hasLogs = false, hasPoison = false, hasWhomps = false;
+    bool kuriboFight = false, wormFight = false, peteyFight = false, tankFight = false, waterFight = false,
+         hasSkewers = false, hasTilt = false, hasIslets = false, hasFirebars = false, hasLogs = false,
+         hasPoison = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false, dryFight = false, firstBridge = false,
          railHall = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
@@ -1605,7 +1628,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             if (!room->dunes.empty()) {
                 dunes |= 1u << room->batteryHall();
             }
-            if (!room->sandSwitches.empty()) {
+            if (room->kuriboArena || !room->sandSwitches.empty()) {
                 sandRoom = room.get();
                 hasBlueSwitch |= !room->blueTiles.empty();
             }
@@ -1656,6 +1679,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             wormFight |= room->sandArena.has_value();
             bossDoor |= room->batteryHall() || room->skewerHall();
+            kuriboFight |= bool(room->kuriboArena);
             peteyFight |= bool(room->peteyArena);
             tankFight |= room->tankArena.has_value();
             bossDoor |= room->tankHall();
@@ -1674,9 +1698,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             doors |= std::ranges::any_of(room->passages, [&](auto index) {
                 const auto &e = room->entrances[index];
-                return e.door() && (e.targetArea == room->address.area || room->ironHall() || room->ghostHouse() ||
-                                    room->ghostStairwell() || room->ghostSideRoom() || room->winterHouse() ||
-                                    room->fingerHouse() || room->turntableHouse());
+                return e.door() && (e.targetArea == room->address.area || room->ironHall() || room->swingHall() ||
+                                    room->ghostHouse() || room->ghostStairwell() || room->ghostSideRoom() ||
+                                    room->winterHouse() || room->fingerHouse() || room->turntableHouse());
             });
             hasBroozers |= !room->broozers.empty();
             hasCrows |= !room->crows.empty();
@@ -1766,28 +1790,28 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             capacity = std::max(
                 capacity,
-                cloudPieces + 4 * room->skipperArena.has_value() + 2 * bool(room->peteyArena) +
-                    room->rightSigns.size() + room->surfaceJumpers.size() + room->spinyFishZones.size() +
-                    !room->chomps.empty() + room->sharkCapacity() + room->bumpers.size() + room->fishCapacity() +
-                    room->bloopers.size() + (room->morays ? room->morays->eels.size() : 0) + room->pumpkins.size() +
-                    room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
-                    room->ceilingSpinies.size() + 2 * room->drawbridges.size() + 2 * room->bobOmbs.size() +
-                    (room->bombPipes.empty() ? 0 : 16) + room->whirlpools.size() + 9 * !room->wavePath.empty() +
-                    5 * room->wigglers.size() + room->walkers.size() +
+                cloudPieces + 4 * bool(room->kuriboArena) + 4 * room->skipperArena.has_value() +
+                    2 * bool(room->peteyArena) + room->rightSigns.size() + room->surfaceJumpers.size() +
+                    room->spinyFishZones.size() + !room->chomps.empty() + room->sharkCapacity() + room->bumpers.size() +
+                    room->fishCapacity() + room->bloopers.size() + (room->morays ? room->morays->eels.size() : 0) +
+                    room->pumpkins.size() + room->broozers.size() + room->boos.size() + room->ghostSideRoom() +
+                    room->kelp.size() + room->ceilingSpinies.size() + 2 * room->drawbridges.size() +
+                    2 * room->bobOmbs.size() + (room->bombPipes.empty() ? 0 : 16) + room->whirlpools.size() +
+                    9 * !room->wavePath.empty() + 5 * room->wigglers.size() + room->walkers.size() +
                     (room->walkerPipe || !room->ceilingPipes.empty() ? 8 : 0) + room->koopas.size() +
                     (room->maskedArena() ? 12 : 0) + (room->snake.cells.empty() ? 0 : Course::SnakePath::length) +
                     room->mushrooms.size() + room->heightMushrooms.size() + room->pulses.size() +
                     room->launchers.size() + 12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
-                    (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() +
-                    room->dryBones.size() + 4 * room->growingBlocks.size() + room->barrelCenters.size() +
-                    room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
-                    5 * room->vines.size() + flames + 2 * room->burners.size() + room->skewers.size() +
-                    2 * room->tiltPlatform.has_value() + 2 * room->islets.size() + room->rollingLogs.size() +
-                    bool(room->poison) + bool(room->swamp) + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
-                    room->ironBalls.size() + 2 * room->striders.size() + 5 * room->wheels.size() +
-                    room->jumpBoard.has_value() + (room->rails ? room->rails->starts.size() : 0) +
-                    7 * room->dryBridge() + 2 * room->shiftingShaft() + room->shaftLift.has_value() +
-                    room->squares.size() + room->netKoopas.size() +
+                    (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() + room->decks.size() +
+                    room->thwomps.size() + room->dryBones.size() + 4 * room->growingBlocks.size() +
+                    room->barrelCenters.size() + room->crows.size() + batteryActors + room->bulletCapacity() +
+                    3 * room->pendulum.has_value() + 5 * room->vines.size() + flames + 2 * room->burners.size() +
+                    room->skewers.size() + 2 * room->tiltPlatform.has_value() + 2 * room->islets.size() +
+                    room->rollingLogs.size() + bool(room->poison) + bool(room->swamp) +
+                    5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
+                    2 * room->striders.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
+                    (room->rails ? room->rails->starts.size() : 0) + 7 * room->dryBridge() + 2 * room->shiftingShaft() +
+                    room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
                     (room->frameTower() ? 2 : 1) * room->netPanels.size() + 2 * room->sparks.size() +
                     room->toggles.size() + room->cannons.size() + 2 * room->swings.size() + 7 * room->pulleys.size() +
                     (room->ring ? 9 : 0) + 3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) +
@@ -2657,7 +2681,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || maskedFight || bridgeFight || bossDoor || wormFight || waterFight || peteyFight || tankFight) {
+    if (fight || maskedFight || bridgeFight || bossDoor || kuriboFight || wormFight || waterFight || peteyFight ||
+        tankFight) {
         arena = std::make_unique<Arena>();
         auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_B_NSBMD).subspan(4));
         Model panel(gpu, data, 0, 0x50000, 0xd000);
@@ -2680,7 +2705,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || maskedFight || bridgeFight || wormFight || waterFight || peteyFight || tankFight) {
+    if (fight || maskedFight || bridgeFight || kuriboFight || wormFight || waterFight || peteyFight || tankFight) {
         Model rival(gpu, cart.file(FILE_ENEMY_KOOPA_JR_NSBMD), 0, 0x51000, 0xe000);
         auto clips = Resource{cart.file(FILE_ENEMY_KOOPAJR_NSBCA)}.at(20);
         bool mask = false;
@@ -2714,7 +2739,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         };
         if (fight) {
             prepare(*arena);
-        } else if (bridgeFight || wormFight || waterFight || peteyFight || tankFight) {
+        } else if (bridgeFight || kuriboFight || wormFight || waterFight || peteyFight || tankFight) {
             bake(arena->run, 7);
         }
         if (maskedFight) {
@@ -2799,7 +2824,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (wormFight || waterFight || peteyFight || tankFight) {
+    if (kuriboFight || wormFight || waterFight || peteyFight || tankFight) {
         Model key(gpu, cart.file(FILE_ENEMY_KOOPA_KEY_NSBMD), 0, 0x5ce00, 0x17600);
         Pose drop(Pose::View::Front);
         drop.send(0x13, 0);
@@ -3170,6 +3195,38 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         auto lava = unpack(cart.file(FILE_ENEMY_YOGAN_TEXANIM1_NSBTX).subspan(4));
         Cache::uploadWave(gpu, Cache::waveFrames(lava, false), 31, WaveTexture::base);
         castle->surface = cache.wave(lavaWave);
+        if (kuriboFight) {
+            // Reuse the resident Goomba texture bank and mesh commands.
+            // Only the boss room needs the full animation set.
+            auto clips = Resource{cart.file(FILE_ENEMY_KURIBO_NSBCA)}.at(20);
+            constexpr unsigned parents[] = {0, 0, 1, 1, 1, 4, 5};
+            for (unsigned i = 0; i < castle->kuribo.size(); ++i) {
+                auto &poses = castle->kuribo[i];
+                poses.resize(Kuribo::frames[i]);
+                bakeClip(poses, clips.item(i), Pose::View::Walker, parents, false, [&](Pose &p) {
+                    enemy.shape(p, 1, 0, 0);
+                    enemy.shape(p, 5, 1, 1);
+                    return cache.append(p, 1.f);
+                });
+            }
+        }
+        if (!hall->decks.empty()) {
+            Model board(gpu, cart.file(FILE_ENEMY_SWING_NSBMD), 0, 0x62000, 0x15400);
+            Pose p(Pose::View::Front);
+            p.send(0x13, 0);
+            board.shape(p, 0, 0, 0, 0xf0000);
+            castle->deck = cache.append(p, 1.f);
+            castle->deck.rotateZ = true;
+        }
+        if (!hall->thwomps.empty()) {
+            Model block(gpu, cart.file(FILE_ENEMY_DOSSUN_NSBMD), 0, 0x68000, 0x16000);
+            for (unsigned i = 0; i < castle->thwomp.size(); ++i) {
+                Pose p(Pose::View::Front);
+                p.send(0x13, 0);
+                block.shape(p, 0, 0, i, 0x30000, i);
+                castle->thwomp[i] = cache.append(p, 1.f);
+            }
+        }
         if (!hall->ropes.empty()) {
             Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
             TextureBank rope(gpu, cord.at(cord.word(16)), 0x5d800, 0x6640);
@@ -4059,7 +4116,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     auto rideTexture = [&](unsigned file, unsigned slot) {
         Resource root{cart.file(file)};
         return TextureBank(gpu, root.at(root.word(16)), 0x6e800 + slot * 512, 0x11900 + slot * 64)
-            .material(0, slot == 2 ? 0 : 0x50000);
+            .material(0, slot >= 2 ? 0 : 0x50000);
     };
     StoneMaterials stoneMaterials{};
     std::vector<std::pair<const Course::Stone *, g3::Actor>> meshes;
@@ -4118,7 +4175,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 }
             }
             if (!room->heightMushrooms.empty()) {
-                if (!rideStem.texture) {
+                if (room->kuriboArena) {
+                    rideCaps[0] = rideTexture(FILE_ENEMY_I_KINOKO_ASHIB3U_NSBTX, 0);
+                    rideStem = rideTexture(FILE_ENEMY_I_KINOKO_KUKI_U3_NSBTX, 8);
+                } else if (!rideStem.texture) {
                     rideCaps[0] = rideTexture(FILE_ENEMY_I_KINOKO_ASHIB_U_NSBTX, 0);
                     rideCaps[1] = rideTexture(FILE_ENEMY_I_KINOKO_ASHIB2U_NSBTX, 1);
                     rideStem = rideTexture(FILE_ENEMY_I_KINOKO_KUKI_U_NSBTX, 2);
@@ -5942,6 +6002,24 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 }
             }
         }
+        if (const auto &room = stage.room().kuriboArena) {
+            auto &s = stage.kuribo;
+            if (!castleScene(s, room->marker) && s.scale()) {
+                auto draw = castle->kuribo[s.clip()][s.pose()];
+                float scale = s.scale() / float(Body::unit);
+                draw.scaleY = scale;
+                if (s.squash) {
+                    draw.scaleY *= 1.f - std::min(s.squash, 32 - s.squash) / 64.f;
+                }
+                auto pos = s.body;
+                pos.y -= std::clamp(s.scale() - Body::unit, 0, 6 * Body::unit);
+                add(draw, pos, s.facing * scale, 0.46f, 96);
+            }
+            if (s.phase < Kuribo::Key) {
+                auto button = sewer->button[s.switchTicks ? 2 : 0];
+                add(button, {room->button.x * Body::unit, room->button.y * Body::unit}, 1, 0.4f);
+            }
+        }
         if (const auto &room = stage.room().peteyArena) {
             auto &s = stage.petey;
             if (!castleScene(s, room->marker) && !(s.immune && (s.immune & 4))) {
@@ -6744,6 +6822,32 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     };
     if (stage.hasLavaOrSwitches()) {
         if (stage.room().lava) {
+            for (auto &deck : stage.room().decks) {
+                int x = deck.x - int(view.x), y = deck.y - int(view.y);
+                int margin = deck.halfWidth + deck.drop;
+                if (x < -margin || x > 256 + margin || y > 192 + margin || y < -margin) {
+                    continue;
+                }
+                auto &draw = visible.emplace_back(castle->deck);
+                draw.scaleY = deck.halfWidth / 64.f;
+                draw.anchor = {float(x), float(y), draw.scaleY, 0.52f};
+                draw.turn = fixedTurn(deck.angle(stage.ticks));
+            }
+            for (size_t i = 0; i < stage.thwomps.size(); ++i) {
+                auto at = stage.room().thwomps[i];
+                int x = at.x - int(view.x);
+                if (x < -36 || x > 292) {
+                    continue;
+                }
+                auto &t = stage.thwomps[i];
+                float y = t.y / float(Body::unit) - view.y;
+                if (y < 0 || y > 264) {
+                    continue;
+                }
+                auto &draw = visible.emplace_back(castle->thwomp[t.face()]);
+                draw.scaleY = (at.big ? 0x1666 : 0xb33) / float(Body::unit);
+                draw.anchor = {float(x + t.shake()), y, draw.scaleY, 0.36f};
+            }
             float y = stage.lavaHeight / float(Body::unit) - 2 - float(view.y);
             if (y < 196 && y >= -32) {
                 wave(castle->surface, lavaWave, y, stage.ticks + 1);

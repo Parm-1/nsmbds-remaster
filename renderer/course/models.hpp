@@ -144,6 +144,9 @@ class Models {
     std::unique_ptr<CrowPoses> crow;
     g3::Actor ring{};
     struct Castle {
+        g3::Actor deck{};
+        std::array<g3::Actor, 3> thwomp{};
+        std::array<std::vector<g3::Actor>, std::size(Kuribo::frames)> kuribo;
         g3::Actor surface{}, pin{};
         std::array<g3::Actor, 11> bubbles{};
         std::vector<std::array<g3::Actor, 2>> ropes;

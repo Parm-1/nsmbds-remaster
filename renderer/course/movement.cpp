@@ -123,6 +123,7 @@ enum PlatformMask : std::uint32_t {
     hasPulse = 1u << 15,
     hasCloudPlatform = 1u << 16,
     hasDrawbridge = 1u << 17,
+    hasSwingDeck = 1u << 20,
     hasPathWiggler = 1u << 19,
     hasShiftingLift = 1u << 18,
 };
@@ -333,9 +334,9 @@ Stage::Stage(Course &room) : home(&room), course(&room) {
 }
 bool Stage::canAdvance() const {
     return cleared() && level && level->nextCourse() &&
-           (tank.phase == Tank::Victory || petey.phase == Petey::Victory || skipper.phase == Skipper::Victory ||
-            boss.phase == TowerBoss::Gone || castle.phase == CastleBoss::Victory || worm.phase == SandWorm::Victory ||
-            course->warp || (course->goal && !course->goal->secret));
+           (kuribo.phase == Kuribo::Victory || tank.phase == Tank::Victory || petey.phase == Petey::Victory ||
+            skipper.phase == Skipper::Victory || boss.phase == TowerBoss::Gone || castle.phase == CastleBoss::Victory ||
+            worm.phase == SandWorm::Victory || course->warp || (course->goal && !course->goal->secret));
 }
 
 bool Stage::advance() {
@@ -415,8 +416,9 @@ void Stage::place(const Course::Entrance *entry) {
     // including respawns and same-area transfers.
     // Boss sequences and swallowed players can take over the course
     // clock. A waiting pursuer may activate much later in the room.
-    roomRules.encounter = course->towerBoss || course->bridge || course->tankArena || course->peteyArena ||
-                          course->skipperArena || course->sandArena || course->warp || !course->chomps.empty();
+    roomRules.encounter = course->towerBoss || course->bridge || course->kuriboArena || course->tankArena ||
+                          course->peteyArena || course->skipperArena || course->sandArena || course->warp ||
+                          !course->chomps.empty();
     // A side pipe can be tried every grounded tick. Only a source
     // entrance in this view can resolve a pipe or a door. The level
     // is attached after the first place() call.
@@ -480,6 +482,11 @@ void Stage::place(const Course::Entrance *entry) {
         tank.body = {room->home.x * unit, room->home.y * unit};
         tank.left = room->left;
         tank.bombs.reserve(4);
+    }
+    kuribo = {};
+    if (auto &room = course->kuriboArena) {
+        kuribo.start(Kuribo::Approach);
+        kuribo.body = {(room->home.x + 72) * unit, room->home.y * unit};
     }
     petey = {};
     if (const auto &room = course->peteyArena) {
@@ -860,6 +867,11 @@ void Stage::place(const Course::Entrance *entry) {
     lavaHeight = course->lava.value_or(0) * unit;
     nextLavaHeight = lavaHeight - course->lavaSpeed;
     bubbles.clear();
+    thwomps.clear();
+    thwomps.reserve(course->thwomps.size());
+    for (auto &at : course->thwomps) {
+        thwomps.push_back({at.y * unit});
+    }
     bubbles.reserve(course->bubbles.size());
     for (auto spawn : course->bubbles) {
         bubbles.push_back({spawn});
@@ -877,7 +889,10 @@ void Stage::place(const Course::Entrance *entry) {
     heightMushrooms.clear();
     heightMushrooms.reserve(course->heightMushrooms.size());
     for (auto spawn : course->heightMushrooms) {
-        heightMushrooms.emplace_back(spawn);
+        auto &m = heightMushrooms.emplace_back(spawn);
+        if (course->kuriboArena) {
+            m.halfWidth = (spawn.settings & 15) * 8 * unit;
+        }
     }
     firstHeight = lastHeight = 0;
     mushrooms.clear();
@@ -903,6 +918,7 @@ void Stage::place(const Course::Entrance *entry) {
         (!drawbridges.empty() ? hasDrawbridge : noPlatforms) | (!course->snake.cells.empty() ? hasSnake : noPlatforms) |
         (!course->wavePath.empty() ? hasPathWiggler : noPlatforms) | (course->shaftLift ? hasShaftLift : noPlatforms) |
         (course->shiftingShaft() ? hasShiftingLift : noPlatforms) |
+        (!course->decks.empty() ? hasSwingDeck : noPlatforms) |
         (!seesaws.empty() || !swings.empty() ? hasSeesaw : noPlatforms) |
         (!cloudPlatforms.empty() ? hasCloudPlatform : noPlatforms) |
         (!mushrooms.empty() ? hasRockingMushroom : noPlatforms) | (!pulleys.empty() ? hasPulley : noPlatforms) |
@@ -1115,7 +1131,7 @@ void Stage::place(const Course::Entrance *entry) {
         advanceBones(viewOrigin().y, false);
     }
     if ((roomRules.sewer || roomRules.battery || course->mummyRoom() || course->skipperRoom() || course->peteyRoom() ||
-         course->tankRoom()) &&
+         course->tankRoom() || course->kuriboRoom()) &&
         entry && !entry->slideEntry()) {
         facing = at.x <= course->left + course->width / 2 ? 1 : -1;
         cameraX = at.x - 128;
@@ -1350,7 +1366,8 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
         door.drop =
             (roomRules.battery && destination->mummyRoom()) || (course->skewerHall() && destination->skipperRoom()) ||
             (course->iceCastleHall() && destination->peteyRoom()) || (course->tankHall() && destination->tankRoom());
-        door.passage = door.drop || (course->ironHall() && destination->batteryHall());
+        door.passage = door.drop || (course->swingHall() && destination->kuriboRoom()) ||
+                       (course->ironHall() && destination->batteryHall());
         door.bridge = destination->bridge.has_value();
         door.arena = door.bridge || destination->towerBoss.has_value();
         door.schedule(std::max(0, std::abs(player.x - x) / unit - 3), roomRules.nets);
@@ -8710,6 +8727,149 @@ Controls Controls::frameTower(unsigned tick) {
     return sprint<inputs>(tick);
 }
 
+// World 4 Castle. Cross the swinging decks, activate the lifts and
+// ground pound the boss three times before collecting the key.
+Controls Controls::swingCastle(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {56, 1},
+        {8, 1, true},
+        {40, 1},
+        {16, 0},
+        {24, 1, true},
+        {24, 1},
+        {8, 1, true},
+        {8, 1},
+        {24, -1},
+        {114, 0},
+        {21, 1, true},
+        {56, 1},
+        {49, 1, true},
+        {7, 1},
+        {7, 1, true},
+        {35, 1},
+        {63, 1, true},
+        {109, 1},
+        {90, 1, true},
+        {29, 1},
+        {12, -1, true},
+        {18, 1, true},
+        {6, 1},
+        {24, 1, true},
+        {6, -1},
+        {12, 1, true},
+        {18, 1},
+        {24, 1, true},
+        {6, -1},
+        {12, 1, true},
+        {12, 1},
+        {12, -1, true},
+        {6, 1, true},
+        {30, 1},
+        {144, 1, true},
+        {12, 1},
+        {12, 1, true},
+        {180, 1},
+        {6, 0},
+        {6, 1, true},
+        {34, -1, true},
+        {114, 0},
+        {8, 1, true},
+        {32, 1},
+        {8, 1, true},
+        {32, 1},
+        {8, 1, true},
+        {24, 1},
+        {16, 1, true},
+        {40, 1},
+        {8, -1},
+        {16, 1, true},
+        {40, 1},
+        {8, 0},
+        {40, 1, true},
+        {8, 0},
+        {8, 1, true},
+        {48, 1},
+        {56, 1, true},
+        {38, 1},
+        {72, -1},
+        {18, 1},
+        {30, -1},
+        {18, 1},
+        {6, 0},
+        {48, 1},
+        {72, 1, true},
+        {6, 0},
+        {6, 1, true},
+        {30, 1},
+        {42, -1},
+        {35, 1},
+        {77, 0},
+        {35, -1},
+        {21, 0},
+        {19, 1},
+        {54, -1},
+        {18, 1},
+        {18, -1},
+        {30, 1},
+        {6, 0},
+        {15, 1, true},
+        {25, 1},
+        {60, 1, true},
+        {10, 1},
+        {5, 0, false, -1},
+        {252, 0},
+        {55, 1, true},
+        {5, 1},
+        {75, 1, true},
+        {5, 1},
+        {485, 0},
+        {3, 1, true},
+        {39, 1},
+        {9, -1},
+        {6, 1},
+        {38, -1},
+        {20, -1, true},
+        {30, 0},
+        {20, 1, true},
+        {20, 1},
+        {15, -1},
+        {10, -1, true},
+        {15, 1, false, 1},
+        {10, 1, true},
+        {10, 1},
+        {5, 0, false, 1},
+        {10, 1},
+        {5, 1, false, 1},
+        {5, 1},
+        {38, 0},
+        {15, -1, true},
+        {5, 0, false, 1},
+        {35, 1},
+        {38, 0},
+        {60, -1, true},
+        {5, -1},
+        {10, -1, true},
+        {5, 0, true},
+        {20, -1, true},
+        {5, -1, false, 1},
+        {10, -1, true},
+        {20, -1},
+        {5, -1, false, 1},
+        {5, 0, false, 1},
+        {10, 1},
+        {5, 1, false, 1},
+        {5, 1},
+        {285, 0},
+        {5, -1, true},
+        {75, 1},
+        {5, 1, true},
+        {155, 1},
+        {5, 1, true},
+        {508, 0},
+    };
+    return sprint<inputs>(tick);
+}
+
 // World 7 Ghost House. Follow the hands to the moving switch block,
 // start the lifts and take the high door to the P Switch hall.
 Controls Controls::fingerHouse(unsigned tick) {
@@ -10418,6 +10578,10 @@ inline bool landOnHeight(const RideHeightMushroom &m, int top, Body &b, std::int
 } // namespace
 
 void Stage::advanceHeightMushrooms(int viewX) {
+    if (course->kuriboArena && !kuribo.switchTicks) {
+        firstHeight = lastHeight = 0;
+        return;
+    }
     selectHeightMushrooms(viewX);
     auto &p = player;
     for (auto &m : std::span(heightMushrooms).subspan(firstHeight, lastHeight - firstHeight)) {
@@ -11759,6 +11923,154 @@ void Stage::advanceSwings(const Body &before, Controls input) {
             floorShape = boardShape(boardAngle);
             p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
             groundTimer = 0;
+        }
+    }
+}
+
+int Course::SwingDeck::angle(unsigned tick) const {
+    return scaled(amplitude, turnAt(phase + tick * rate)[1]);
+}
+
+// Swing::AdvanceNormalState rotates a one-way line. Test the old
+// surface and carry the distance along it into the new pose. No
+// integration or offscreen platform simulation is needed.
+void Stage::advanceDecks(const Body &before) {
+    auto &p = player;
+    if (riding || p.vy < 0) {
+        return;
+    }
+    for (auto &deck : course->decks) {
+        if (std::abs(p.x - deck.x * unit) > (deck.halfWidth + deck.drop) * unit) {
+            continue;
+        }
+        auto edge = [&](int angle) {
+            auto [c, s] = turnAt(angle);
+            return Line{deck.x * unit - deck.halfWidth * c + deck.drop * s,
+                        deck.y * unit + deck.halfWidth * s + deck.drop * c, 2 * deck.halfWidth * c,
+                        2 * deck.halfWidth * s, angle};
+        };
+        int d = snap(edge(deck.angle(ticks - 1)), p, before.x, before.y);
+        if (d < 0) {
+            continue;
+        }
+        boardAngle = deck.angle(ticks);
+        auto line = edge(boardAngle);
+        auto [c, s] = turnAt(boardAngle);
+        p.x = line.left + scaled(d, c);
+        p.y = line.top - scaled(d, s);
+        riding = p.grounded = true;
+        floorShape = boardShape(boardAngle);
+        p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+        groundTimer = p.vy ? SLOT_PLAYER_GROUND_CONTACT_FRAMES : 0;
+        return;
+    }
+}
+
+// Dossun uses a five-frame texture pattern at half speed, followed
+// by eight draw-offset ticks. Collision coordinates never shake.
+int Stage::Thwomp::shake() const {
+    // The offset index flips only when bit 1 is set after decrement.
+    return state == Shaking && timer < 8 && (timer & 3) != 3 ? 2 : 0;
+}
+unsigned Stage::Thwomp::face() const {
+    if (state == Waiting || state == Rising) {
+        return 0;
+    }
+    int frame = state == Warning  ? (10 - int(timer)) / 2
+                : state == Landed ? std::clamp((int(timer) - 24) / 2, 0, 4)
+                                  : 4;
+    return unsigned(frame >= 1) + unsigned(frame >= 3);
+}
+
+void Stage::advanceThwomps(int viewX) {
+    auto &p = player;
+    for (size_t i = 0; i < thwomps.size(); ++i) {
+        auto &t = thwomps[i];
+        auto at = course->thwomps[i];
+        if (at.x < viewX - 96 || at.x > viewX + 352) {
+            if (t.state != Thwomp::Waiting || t.timer) {
+                t = {at.y * unit};
+            }
+            continue;
+        }
+        int x = at.x * unit;
+        switch (t.state) {
+            case Thwomp::Waiting:
+                if (t.timer) {
+                    --t.timer;
+                } else if (std::abs(p.x - x) < (at.big ? 80 : 48) * unit && std::abs(p.y - t.y) < 256 * unit) {
+                    t.state = Thwomp::Warning;
+                    t.timer = 10;
+                }
+                break;
+            case Thwomp::Warning:
+                if (!--t.timer) {
+                    t.state = Thwomp::Shaking;
+                    t.timer = 8;
+                }
+                break;
+            case Thwomp::Shaking:
+                if (t.timer) {
+                    --t.timer;
+                } else {
+                    t.state = Thwomp::Falling;
+                }
+                break;
+            case Thwomp::Falling: {
+                t.velocity = std::min(0x8000, t.velocity + 0x400);
+                t.y += t.velocity;
+                int row = t.y >> 16;
+                // The giant crushes the four breakable cells below its
+                // footprint. Use replace so restart and dirty uploads agree.
+                bool stop = false, broke = false;
+                int half = at.big ? 2 : 1;
+                for (int j = -half; j < half; ++j) {
+                    int column = at.x / 16 + j;
+                    int cx = column * tileSize;
+                    auto f = flags(cx, t.y);
+                    if (at.big && f == 0x80001) {
+                        replace(cx, t.y, 0);
+                        broke = true;
+                    } else if (f & solid) {
+                        stop = true;
+                    }
+                }
+                if (stop || broke || t.y >= lavaHeight) {
+                    t.y = row * tileSize;
+                    t.velocity = 0;
+                    if (stop || !broke) {
+                        t.state = Thwomp::Landed;
+                        t.timer = 64;
+                    }
+                }
+                break;
+            }
+            case Thwomp::Landed:
+                if (t.timer) {
+                    --t.timer;
+                } else {
+                    t.state = Thwomp::Rising;
+                }
+                break;
+            case Thwomp::Rising:
+                t.y -= 0xe00;
+                if (t.y <= at.y * unit) {
+                    t = {at.y * unit};
+                    t.timer = 12;
+                }
+                break;
+        }
+        auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        if (!star && !protection && std::abs(p.x - x) < box.halfWidth + (at.big ? 24 : 13) * unit &&
+            std::abs(p.y - box.y - t.y + (at.big ? 35 : 18) * unit) < box.halfHeight + (at.big ? 29 : 15) * unit) {
+            if (form == Form::Small) {
+                die();
+            } else {
+                pound = {};
+                changeForm(Form::Small);
+                protection = 60;
+            }
+            return;
         }
     }
 }
@@ -14864,6 +15176,15 @@ bool Stage::advanceEncounter(Controls input) {
         }
         return true;
     }
+    if (!deathTicks && kuribo.locksPlayer()) {
+        held = input.jump;
+        runHeld = input.run;
+        kuriboSequence();
+        if (kuribo.phase == Kuribo::Victory && kuribo.frame >= 20 && remaining) {
+            goal.timeBonus += drainTime(remaining);
+        }
+        return true;
+    }
     if (!deathTicks && petey.locksPlayer()) {
         held = input.jump;
         runHeld = input.run;
@@ -15004,9 +15325,9 @@ void Stage::step(Controls input) {
     }
     // CourseScene runs its clock during a model change, even while the
     // player and world animations are held. Zero at entry means untimed.
-    bool clockHeld =
-        roomRules.encounter && (tank.holdsClock() || petey.holdsClock() || skipper.holdsClock() || worm.holdsClock() ||
-                                boss.holdsClock() || (boss.phase == TowerBoss::Intro && player.grounded));
+    bool clockHeld = roomRules.encounter &&
+                     (tank.holdsClock() || kuribo.holdsClock() || petey.holdsClock() || skipper.holdsClock() ||
+                      worm.holdsClock() || boss.holdsClock() || (boss.phase == TowerBoss::Intro && player.grounded));
     if (!firstStep && !deathTicks && remaining && !clockHeld) {
         remaining = std::max(0, remaining - timerStep);
         if (!remaining) {
@@ -15817,6 +16138,9 @@ void Stage::step(Controls input) {
                 }
             }
         }
+        if (platforms & hasSwingDeck) {
+            advanceDecks(before);
+        }
         if (platforms & hasSeesaw) {
             advanceBoards(old.x, before.x, before.y);
             if (!swings.empty()) {
@@ -15903,6 +16227,12 @@ void Stage::step(Controls input) {
         return;
     }
     if (course->lava) {
+        if (!thwomps.empty()) {
+            advanceThwomps(old.x);
+            if (deathTicks || transform) {
+                return;
+            }
+        }
         advanceLava(old);
         if (deathTicks || transform) {
             return;
@@ -16092,6 +16422,12 @@ void Stage::step(Controls input) {
         if (tank.phase != Tank::Absent) {
             advanceTank(before, diving);
             if (deathTicks || transform || tank.locksPlayer()) {
+                return;
+            }
+        }
+        if (kuribo.phase != Kuribo::Absent) {
+            advanceKuribo(before, diving);
+            if (deathTicks || transform || kuribo.locksPlayer()) {
                 return;
             }
         }
