@@ -3767,6 +3767,7 @@ struct Controls {
                                          {6, -1}, {46, -1, true}, {8, -1},
                                          {36, -1}, {20, -1, true}, {148, 0},
                                          {92, 1}, {50, 0, false, -1}, {260, 0}};
+
         return sprint<inputs>(tick);
     }
     // Continue the opening replay through the castle's burner halls.
@@ -4158,6 +4159,8 @@ struct Controls {
     static Controls eelCrossing(unsigned tick);
     static constexpr unsigned wigglerTrailTicks = 2944;
     static Controls wigglerTrail(unsigned tick);
+    static constexpr unsigned bombBridgesTicks = 3095;
+    static Controls bombBridges(unsigned tick);
     static constexpr unsigned swampRideTicks = 3794;
     static Controls swampRide(unsigned tick);
     static constexpr unsigned swingPathTicks = 3771;
@@ -5551,7 +5554,9 @@ class Stage {
         SnailContact = 1u << 9,
         BeetleContact = 1u << 10,
         SpikeContact = 1u << 11,
-        WigglerContact = 1u << 12
+        WigglerContact = 1u << 12,
+        BombContact = 1u << 13,
+        CeilingContact = 1u << 14
     };
     struct {
         std::uint16_t contacts;
@@ -6409,6 +6414,38 @@ public:
         bool started = false, stopped = false, occupied = false;
         void advance(const Course::SwampPath &path, bool rider, bool dive);
     } swimmer;
+    struct Drawbridge {
+        // A nine-tile leaf either side of the opening. The start angle
+        // and both hold times are set by the 0x91133000 course variant.
+        static constexpr int length = 9 * 16;
+        unsigned phase = 0;
+        int angle = 0x1800;
+        bool active = false;
+        bool advance(Course::Spawn centre, int cameraX, Body &player, const Body &before, int &slope);
+    };
+    std::vector<Drawbridge> drawbridges;
+    struct CeilingSpiny {
+        Body body;
+        int yaw = 0;
+        enum Phase { Waiting, Walk, Turn, Drop, Slide, Gone } phase = Waiting;
+        bool left = false;
+        unsigned frame = 0;
+    };
+    std::vector<CeilingSpiny> ceilingSpinies;
+    void advanceCeilingSpinies(int cameraX, int halfWidth, int halfHeight);
+    struct BobOmb {
+        Body body;
+        unsigned origin; // zero for a pipe, otherwise a bit in activeBombs
+        int yaw;
+        bool left;
+        enum Phase : unsigned char { Walk, Emerge, Turn, Lit, Held, Kick, Blast } phase = Walk;
+        unsigned char frame = 0, timer = 0, fuse = 0, grace = 0;
+    };
+    std::vector<BobOmb> bobOmbs;
+    std::array<unsigned, 2> bombTimers{};
+    unsigned activeBombs = 0;
+    int bombColumn = -1;
+    void advanceBobOmbs(Course::ViewOrigin, int halfWidth, int halfHeight, bool diving);
     struct Wiggler {
         // Only the last 72 steps and 12 animation samples are read
         // for the normal size. Independent cursors let a stomp freeze

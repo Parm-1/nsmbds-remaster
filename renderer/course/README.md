@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods) and five [Warp Cannon courses](#warp-cannons) bring the total to **68 of 86**. The other 18 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods) and five [Warp Cannon courses](#warp-cannons) bring the total to **69 of 86**. The other 17 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -2227,6 +2227,22 @@ The replay reaches the flag with all three Star Coins, 21 regular coins, 15 stom
 The [native Wiggler](wiggler.cpp) follows the segment spacing, collider and speed tables in [overlay 33](../../src/ov033/wiggler.cpp). Collision and drawing read the same position history. The four body models share a texture bank and select cached poses with a three-update delay between segments.
 
 The clear covers one route. The roulette block, miniature pipe room and some attack reactions remain unsupported. Movement, timing and appearance still need comparison with DS gameplay.
+
+### World 4-5 Bob-ombs and drawbridges
+
+Use `--play --course 4-5` to start outside the cave. Hold Right to enter the pipe. Stomp the Bob-omb coming out of the first ceiling pipe, hold Run to pick it up and stop next to the breakable wall. Release Run while standing still, then get clear before the fuse runs out. Past the checkpoint, cross the six drawbridges and take the right-facing passage back to the flag.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route bomb-bridges --frames 3095
+build/linux/course/g3_course_tests --verify-bomb-bridges "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-bomb-bridges "$rom" --scale 4 --compact
+```
+
+The replay clears the normal exit in 3,095 updates with two stomps, one coin and no deaths. The [course test](core_tests.cpp) also checks the blast damage sequence, a fuse expiring in the player's hands, and a missed jump that restarts at the checkpoint.
+
+[Bob-ombs and ceiling Spinies](bob_omb.cpp) use movement tables from [Bombhei](../../src/ov042/bombhei.cpp), [Togezo](../../src/ov042/togezo.cpp) and the [pipe creator](../../src/ov022/goomba_or_bombhei_creator.cpp). The renderer caches the walking, carrying and lit poses when the level loads. Each [drawbridge](drawbridge.cpp) uses the same precomputed angle cycle for collision and drawing. Vulkan rotates and mirrors the two leaves from a single textured mesh.
+
+The replay skips the bonus room and Star Coins. The blast uses an animated flame while the particle effects and fuse warning remain unfinished. Enemy interactions, throwing, bridge collisions and timing still need comparison with DS gameplay.
 
 ### World 5-1 snow
 

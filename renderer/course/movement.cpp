@@ -115,6 +115,7 @@ enum PlatformMask : std::uint32_t {
     hasSnake = 1u << 14,
     hasPulse = 1u << 15,
     hasCloudPlatform = 1u << 16,
+    hasDrawbridge = 1u << 17,
 };
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
@@ -522,6 +523,15 @@ void Stage::place(const Course::Entrance *entry) {
     firstWhirlpool = lastWhirlpool = 0;
     suction = {};
     chaseSchools.assign(course->chaseZones.size(), {player.x});
+    drawbridges.assign(course->drawbridges.size(), {});
+    ceilingSpinies.assign(course->ceilingSpinies.size(), {});
+    bobOmbs.clear();
+    activeBombs = 0;
+    bombColumn = -1;
+    if (course->hasBombs()) {
+        bobOmbs.reserve(course->bobOmbs.size() + (course->bombPipes.empty() ? 0 : 8));
+        bombTimers.fill(60);
+    }
     wigglers.clear();
     liveWigglers = 0;
     wigglerColumn = -1;
@@ -833,7 +843,8 @@ void Stage::place(const Course::Entrance *entry) {
     // These groups are fixed at placement. Include all lift spawns,
     // even those still waiting to enter an autoscrolling view.
     roomRules.movingPlatforms =
-        (!course->snake.cells.empty() ? hasSnake : noPlatforms) | (course->shaftLift ? hasShaftLift : noPlatforms) |
+        (!drawbridges.empty() ? hasDrawbridge : noPlatforms) | (!course->snake.cells.empty() ? hasSnake : noPlatforms) |
+        (course->shaftLift ? hasShaftLift : noPlatforms) |
         (!seesaws.empty() || !swings.empty() ? hasSeesaw : noPlatforms) |
         (!cloudPlatforms.empty() ? hasCloudPlatform : noPlatforms) |
         (!mushrooms.empty() ? hasRockingMushroom : noPlatforms) | (!pulleys.empty() ? hasPulley : noPlatforms) |
@@ -850,8 +861,9 @@ void Stage::place(const Course::Entrance *entry) {
     // Cache adjacent room-specific draws together. Keep live projectiles,
     // spawned coins and emerging ghosts independent of the room's spawns.
     roomRules.pipeModels = course->bellows || !course->cannons.empty();
-    roomRules.courseSprites =
-        !course->placedCoins.empty() || !snails.empty() || course->webs || !course->wigglers.empty();
+    roomRules.courseSprites = !course->placedCoins.empty() || !snails.empty() || course->webs ||
+                              !course->wigglers.empty() || course->hasBombs() || !ceilingSpinies.empty() ||
+                              !drawbridges.empty();
     roomRules.lavaOrSwitches = course->lava || course->ring || !course->toggles.empty();
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse() || course->dryHall());
@@ -895,6 +907,7 @@ void Stage::place(const Course::Entrance *entry) {
     // evaluates the live state of each group in its original order.
     roomRules.contacts = (eruption ? EruptionContact : 0u) | (hasMechanisms(Firebars | Burners) ? FireContact : 0u) |
                          (!swoopers.empty() || !groundPlants.empty() ? SewerContact : 0u) |
+                         (!ceilingSpinies.empty() ? CeilingContact : 0u) | (course->hasBombs() ? BombContact : 0u) |
                          (!course->wigglers.empty() ? WigglerContact : 0u) | (course->webs ? WebContact : 0u) |
                          (!course->tornadoes.empty() ? TornadoContact : 0u) | (!clouds.empty() ? RiderContact : 0u) |
                          (!plants.empty() ? PlantContact : 0u) | (course->boomerangBro ? BoomerangContact : 0u) |
@@ -7259,6 +7272,59 @@ Controls Controls::brickRun(unsigned tick) {
     return sprint<inputs>(tick);
 }
 
+// World 4-5. Stomp the first pipe spawn and release Run to set it
+// down. Move clear of the blast, then cross the six drawbridges.
+Controls Controls::bombBridges(unsigned tick) {
+    static constexpr Run inputs[] = {{358, 1},
+                                     {45, 1, true},
+                                     {9, 1},
+                                     {9, 1, true},
+                                     {45, 1},
+                                     {45, 1, true},
+                                     {9, 1},
+                                     {36, 1, true},
+                                     {9, 1},
+                                     {1, 1, true},
+                                     {20, -1, true},
+                                     {1, 1},
+                                     {1, 1, false, 0, false},
+                                     {28, -1},
+                                     {214, 0},
+                                     {9, 1, true},
+                                     {117, 1},
+                                     {54, 1, true},
+                                     {9, 1},
+                                     {9, 1, true},
+                                     {63, 1},
+                                     {18, 1, true},
+                                     {139, 1},
+                                     {140, 1, true},
+                                     {10, 1},
+                                     {90, 1, true},
+                                     {10, 1},
+                                     {100, 1, true},
+                                     {10, 1},
+                                     {90, 1, true},
+                                     {10, 1},
+                                     {20, 1, true},
+                                     {10, -1},
+                                     {10, 1},
+                                     {70, 1, true},
+                                     {10, 0},
+                                     {40, 0, true},
+                                     {67, 1},
+                                     {125, 1, true},
+                                     {354, 1},
+                                     {62, 1, true},
+                                     {10, 1},
+                                     {40, 1, true},
+                                     {4, 1},
+                                     {85, 1, true},
+                                     {5, 1},
+                                     {475, 1, true}};
+    return sprint<inputs>(tick);
+}
+
 // World 4-4. Bounce through the passage under the first Star
 // Coin, climb the two vines, then wall jump out of the last pit.
 Controls Controls::wigglerTrail(unsigned tick) {
@@ -12997,6 +13063,15 @@ void Stage::step(Controls input) {
                 }
             }
         }
+        if (platforms & hasDrawbridge) {
+            for (unsigned i = 0; i < drawbridges.size(); ++i) {
+                if (drawbridges[i].advance(course->drawbridges[i], old.x, p, before, boardAngle)) {
+                    riding = true;
+                    floorShape = boardShape(boardAngle);
+                    groundTimer = SLOT_PLAYER_GROUND_CONTACT_FRAMES;
+                }
+            }
+        }
         if (platforms & hasSeesaw) {
             advanceBoards(old.x, before.x, before.y);
             if (!swings.empty()) {
@@ -13437,6 +13512,12 @@ void Stage::step(Controls input) {
         }
         if (contacts & SewerContact) {
             advanceSewerEnemies(old, box.halfWidth, box.halfHeight, diving);
+        }
+        if (contacts & CeilingContact) {
+            advanceCeilingSpinies(old.x, box.halfWidth, box.halfHeight);
+        }
+        if (contacts & BombContact) {
+            advanceBobOmbs(old, box.halfWidth, box.halfHeight, diving);
         }
         if (contacts & WigglerContact) {
             advanceWigglers(old, box.halfWidth, box.halfHeight, diving);

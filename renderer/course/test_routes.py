@@ -727,6 +727,18 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for wiggler-trail')
 
+bomb_bridges = route('bomb-bridges')
+assert bomb_bridges == route('bomb-bridges', '--course', '4-5')
+result = dict(player='648,736', coins='1', stomps='2', deaths='0', form='small', bonus_lives='0',
+              final_course='4-5', final_area='1', final_view='0', cleared='1', checkpoint='1', star_mask='0', pipes='2', side_exits='0')
+check_course_result('bomb-bridges', result)
+for key in result:
+    try:
+        check_course_result('bomb-bridges', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for bomb-bridges')
+
 pulse_caps = route('pulse-caps')
 assert pulse_caps == route('pulse-caps', '--course', '5-5')
 result = dict(player='3384,480', coins='10', stomps='1', deaths='0', form='small', bonus_lives='0',
@@ -1081,6 +1093,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (cloud_climb, 0xf5477cc6),
                        (eel_crossing, 0xac9f03bb),
                        (wiggler_trail, 0x81077888),
+                       (bomb_bridges, 0x51f9a54f),
                        (pulse_caps, 0xaceac354),
                        (ice_fields, 0xeebd4fcc),
                        (spin_river, 0x225814ec),

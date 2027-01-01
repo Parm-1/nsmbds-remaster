@@ -12833,6 +12833,96 @@ static Address eelCrossingRoute(const Cartridge &cart) {
     return level.start().address;
 }
 
+static Address bombBridgesRoute(const Cartridge &cart) {
+    Level level(cart, {4, 5, 1});
+    auto &start = level.start();
+    CHECK(level.areas().size() == 4 && !start.hasBombs());
+    auto &cave = *level.areas()[1];
+    CHECK(cave.bombCave() && cave.address.area == 2 && cave.bobOmbs.size() == 8 && cave.bombPipes.size() == 2);
+    CHECK(cave.ceilingSpinies.size() == 8 && cave.drawbridges.size() == 6 && cave.starCoins.size() == 2);
+    CHECK(level.areas().back()->bobOmbs.size() == 5 && level.areas().back()->bombPipes.empty());
+    auto &cells = cave.terrain.cells;
+    CHECK(cells[21][44] == 0x1b && cells[22][44] == 0x1b && cells[23][42] == 0x1b);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    using Bomb = Stage::BobOmb;
+    using Spiny = Stage::CeilingSpiny;
+    unsigned spinyStates = 0, bridges = 0;
+    for (unsigned t = 1; t <= Controls::bombBridgesTicks; ++t) {
+        s.step(Controls::bombBridges(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::bombBridgesTicks));
+        CHECK(s.atCheckpoint() == (t >= 1199));
+        CHECK(s.transfers == (t < 189 ? 0u : t < 2247 ? 1u : 2u));
+        if (&s.room() == &cave) {
+            CHECK(s.player.row() <= cave.top + cave.height);
+            for (auto &enemy : s.ceilingSpinies) {
+                spinyStates |= 1u << enemy.phase;
+            }
+            for (unsigned i = 0; i < s.drawbridges.size(); ++i) {
+                if (s.drawbridges[i].active && !s.drawbridges[i].angle) {
+                    bridges |= 1u << i;
+                }
+            }
+        }
+        if (t == 530 || t == 561 || t == 570 || t == 587 || t == 588 || t == 810) {
+            CHECK(s.bobOmbs.size() == 1);
+            auto &bomb = s.bobOmbs.front();
+            CHECK(!bomb.origin);
+            if (t == 530) {
+                CHECK(bomb.phase == Bomb::Emerge && bomb.body.column() == 688 && bomb.body.row() == 336);
+            } else if (t == 561) {
+                CHECK(bomb.phase == Bomb::Walk && bomb.body.row() == 352);
+            } else if (t == 570) {
+                CHECK(bomb.phase == Bomb::Lit && bomb.fuse == 240 && s.stomps == 1);
+            } else if (t == 587) {
+                CHECK(bomb.phase == Bomb::Held && bomb.fuse == 223);
+            } else if (t == 588) {
+                CHECK(bomb.phase == Bomb::Kick && bomb.body.vx == 0x600 && bomb.fuse == 222);
+            } else {
+                CHECK(bomb.phase == Bomb::Blast && !bomb.fuse);
+            }
+        }
+        if (t >= 810 && t <= 826) {
+            CHECK(cells[21][44] == (t < 812 ? 0x1b : 0));
+            CHECK(cells[22][44] == (t < 815 ? 0x1b : 0));
+            CHECK(cells[23][42] == (t < 817 ? 0x1b : 0));
+            CHECK(cells[23][44] == (t < 818 ? 0x1b : 0));
+            CHECK(s.bobOmbs.size() == unsigned(t < 826));
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    for (auto phase : {Spiny::Walk, Spiny::Drop, Spiny::Slide}) {
+        CHECK(spinyStates & (1u << phase));
+    }
+    CHECK(bridges == 0x3f && s.room().goal && !s.room().goal->secret && !s.sideExits);
+    CHECK(s.coins == 1 && s.stomps == 2 && !s.starCoinMask && s.player.column() == 648 && s.player.row() == 736);
+
+    // Keeping hold through expiry catches the player in the blast.
+    s.restart();
+    CHECK(cells[21][44] == 0x1b && cells[22][44] == 0x1b && cells[23][42] == 0x1b);
+    for (unsigned t = 0; t < 811; ++t) {
+        s.step(t < 587 ? Controls::bombBridges(t) : Controls{1, true});
+        s.dirty.clear();
+    }
+    CHECK(s.dying() && s.deaths == 1 && !s.atCheckpoint());
+
+    // A late takeoff at the last bridge misses the far edge. Reset
+    // both the terrain journal and the room's actor state on retry.
+    s.restart();
+    for (unsigned t = 0; t < 2054; ++t) {
+        s.step(t < 1935 ? Controls::bombBridges(t) : Controls{1, true, t >= 1978});
+        s.dirty.clear();
+    }
+    CHECK(s.atCheckpoint() && s.deaths == 2 && !s.dying() && &s.room() == &cave);
+    CHECK(s.player.column() == 1624 && s.player.row() == 448 && !s.activeBombs);
+    CHECK(cells[21][44] == 0x1b && cells[22][44] == 0x1b && cells[23][42] == 0x1b);
+    return start.address;
+}
+
 static Address wigglerTrailRoute(const Cartridge &cart) {
     Level level(cart, {4, 4, 1});
     auto &room = level.start();
@@ -13604,6 +13694,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(cloudClimbRoute(cart));
     clears.push_back(eelCrossingRoute(cart));
     clears.push_back(wigglerTrailRoute(cart));
+    clears.push_back(bombBridgesRoute(cart));
     clears.push_back(brickRoute(cart));
     clears.push_back(pulseCapsRoute(cart));
     clears.push_back(iceFieldsRoute(cart));
@@ -13639,7 +13730,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=14 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=15 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

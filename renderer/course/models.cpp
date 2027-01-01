@@ -1537,6 +1537,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasChomp = false, hasBarrels = false, hasGrowingBlocks = false;
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasTornadoes = false,
          hasPosts = false, hasBlueSwitch = false;
+    bool hasBombs = false, hasCeilingSpinies = false, hasDrawbridge = false;
     bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false, hasSwimmer = false, hasWiggler = false;
     bool hasSpinyFish = false;
     std::array<bool, 2> fishPresent{};
@@ -1601,6 +1602,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasShark |= room->sharkCapacity() != 0;
             hasMoray |= bool(room->morays);
             hasWeb |= bool(room->webs);
+            hasBombs |= room->hasBombs();
+            hasCeilingSpinies |= !room->ceilingSpinies.empty();
+            hasDrawbridge |= !room->drawbridges.empty();
             hasWiggler |= !room->wigglers.empty();
             hasSwimmer |= bool(room->swamp);
             hasSpinyFish |= !room->spinyFishZones.empty();
@@ -1732,11 +1736,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     !room->chomps.empty() + room->sharkCapacity() + room->bumpers.size() + room->fishCapacity() +
                     room->bloopers.size() + (room->morays ? room->morays->eels.size() : 0) + room->pumpkins.size() +
                     room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
-                    room->whirlpools.size() + 5 * room->wigglers.size() + room->walkers.size() +
-                    (room->walkerPipe ? 8 : 0) + room->koopas.size() + (room->maskedArena() ? 12 : 0) +
-                    (room->snake.cells.empty() ? 0 : Course::SnakePath::length) + room->mushrooms.size() +
-                    room->heightMushrooms.size() + room->pulses.size() + room->launchers.size() +
-                    12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
+                    room->ceilingSpinies.size() + 2 * room->drawbridges.size() + room->bobOmbs.size() +
+                    (room->bombPipes.empty() ? 0 : 8) + room->whirlpools.size() + 5 * room->wigglers.size() +
+                    room->walkers.size() + (room->walkerPipe ? 8 : 0) + room->koopas.size() +
+                    (room->maskedArena() ? 12 : 0) + (room->snake.cells.empty() ? 0 : Course::SnakePath::length) +
+                    room->mushrooms.size() + room->heightMushrooms.size() + room->pulses.size() +
+                    room->launchers.size() + 12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
                     (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() +
                     room->dryBones.size() + 4 * room->growingBlocks.size() + room->barrelCenters.size() +
                     room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
@@ -2136,6 +2141,65 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 mesh.yaw = true;
                 swimPoses.push_back(mesh);
             }
+        }
+    }
+    if (hasDrawbridge) {
+        Resource data{cart.file(FILE_ENEMY_D_BRIDGE_NSBTX)};
+        TextureBank bank(gpu, data.at(data.word(16)), 0x5b000, 0x14800);
+        // ThreePartQuad draws both leaves from the same three textures.
+        // The actor's horizontal scale mirrors the right leaf after rotation.
+        constexpr int width = Stage::Drawbridge::length;
+        unsigned base = cache.vertices.size(), first = cache.indices.size();
+        cache.rectangle(base, bank.material(0, 0), 0, 0, 16, 16);
+        cache.rectangle(base, bank.material(1, 0x10000), 16, 0, width - 16, 16);
+        cache.rectangle(base, bank.material(2, 0), width - 16, 0, width, 16);
+        bridgeLeaf = cache.finish({first, 0, {}}, base);
+        bridgeLeaf.rotateZ = true;
+    }
+    if (hasCeilingSpinies) {
+        auto data = unpack(cart.file(0x5eb).subspan(4));
+        auto motion = unpack(cart.file(0x5ea).subspan(4));
+        Model spiny(gpu, data, 0, 0x5ac00, 0x14500);
+        auto clip = Resource{motion}.at(20).item(0);
+        constexpr unsigned parents[]{0, 0, 0, 0, 0};
+        ceilingWalk.resize(29);
+        bakeClip(ceilingWalk, clip, Pose::View::Front, parents, true, [&](Pose &p) {
+            spiny.shape(p, 0, 0, 0);
+            auto actor = cache.append(p, 1.f);
+            actor.yaw = true;
+            return actor;
+        });
+        auto shellData = unpack(cart.file(0x5ec).subspan(4));
+        Model shell(gpu, shellData, 0, 0x5ae00, 0x14a00);
+        Pose p(Pose::View::Front);
+        p.send(0x13, 0);
+        shell.shape(p, 0, 0, 0);
+        ceilingShell = cache.append(p, 1.f);
+        ceilingShell.yaw = true;
+    }
+    if (hasBombs) {
+        // LoadBombheiFiles uses compressed models. All three clips share a
+        // single texture bank and the four matrix slots for the feet and key.
+        auto data = unpack(cart.file(0x4d1).subspan(4));
+        auto motion = unpack(cart.file(0x4d0).subspan(4));
+        Model model(gpu, data, 0, 0x48000, 0x15000);
+        constexpr unsigned parents[]{0, 0, 0, 0, 0, 0};
+        for (unsigned i = 0; i < bombPoses.size(); ++i) {
+            auto clip = Resource{motion}.at(20).item(i);
+            auto &poses = bombPoses[i];
+            poses.resize(clip.u16(4));
+            bakeClip(poses, clip, Pose::View::Front, parents, true, [&](Pose &p) {
+                model.shape(p, 0, 1, 0);
+                model.shape(p, 1, 2, 0);
+                for (unsigned slot = 1; slot < 4; ++slot) {
+                    p.send(0x14, slot + 2);
+                    p.send(0x13, slot);
+                }
+                model.shape(p, 0, 0, 0);
+                auto mesh = cache.append(p, 1.f);
+                mesh.yaw = true;
+                return mesh;
+            });
         }
     }
     if (hasWiggler) {
@@ -3452,7 +3516,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             burners->flames[i] = cache.finish(actor, base);
         }
     }
-    if (hasFirebars) {
+    if (hasFirebars || hasBombs) {
         auto data = unpack(cart.file(FILE_ENEMY_FIREBAR1_NSBMD).subspan(4));
         Model model(gpu, data, 0, 0x16000, 0x6e00);
         auto pattern = Resource{cart.file(FILE_ENEMY_FIREBAR1_NSBTP)}.at(20).item(0);
@@ -4521,6 +4585,63 @@ void Models::drawSnow(const Stage &stage, g3::Camera view) {
                 a.scaleY = flat ? 0 : delta(j + 1);
             }
             j += std::max(1u, flat);
+        }
+    }
+}
+
+void Models::drawCave(const Stage &stage, g3::Camera view) {
+    using Spiny = Stage::CeilingSpiny;
+    for (const auto &s : stage.ceilingSpinies) {
+        if (s.phase == Spiny::Waiting || s.phase == Spiny::Gone) {
+            continue;
+        }
+        float x = s.body.x / float(Body::unit) - view.x, y = s.body.y / float(Body::unit) - view.y;
+        if (x < -16 || x > 272 || y < -16 || y > 216) {
+            continue;
+        }
+        bool shell = s.phase == Spiny::Drop || s.phase == Spiny::Slide;
+        auto &actor = visible.emplace_back(shell ? ceilingShell : ceilingWalk[s.frame / 2]);
+        actor.anchor = {x, y - 11, 1, 0.44f};
+        actor.scaleY = -1;
+        actor.turn = fixedTurn(0x8000 - s.yaw);
+    }
+    for (unsigned i = 0; i < stage.drawbridges.size(); ++i) {
+        const auto &bridge = stage.drawbridges[i];
+        if (!bridge.active) {
+            continue;
+        }
+        auto [x, y] = stage.room().drawbridges[i];
+        for (int side : {1, -1}) {
+            int pivot = x - view.x - side * bridge.length;
+            if (pivot < (side == 1 ? -bridge.length : 0) - 16 || pivot > (side == 1 ? 256 : 256 + bridge.length) + 16) {
+                continue;
+            }
+            auto &actor = visible.emplace_back(bridgeLeaf);
+            actor.anchor = {float(pivot), float(y - view.y), float(side), 0.55f};
+            actor.turn = fixedTurn(bridge.angle);
+        }
+    }
+}
+
+void Models::drawBobOmbs(const Stage &stage, g3::Camera view) {
+    for (const auto &b : stage.bobOmbs) {
+        float x = b.body.x / float(Body::unit) - view.x;
+        float y = b.body.y / float(Body::unit) - view.y;
+        if (x < -24 || x > 280 || y < -24 || y > 216) {
+            continue;
+        }
+        if (b.phase == Stage::BobOmb::Blast) {
+            // Reuse the animated fire bank until particle emitters are ported.
+            float scale = 1.f + std::min<int>(b.timer, 16 - b.timer) / 8.f;
+            auto &flame = visible.emplace_back(firebar[(b.timer >> 1) & 3]);
+            flame.anchor = {x, y, scale, 0.42f};
+            flame.scaleY = scale;
+        } else {
+            auto &actor = visible.emplace_back(bombPoses[b.phase == Stage::BobOmb::Held ? 0
+                                                         : b.fuse                       ? 2
+                                                                                        : 1][b.frame / 2]);
+            actor.anchor = {x, y, 1, 0.45f};
+            actor.turn = fixedTurn(b.yaw);
         }
     }
 }
@@ -6104,6 +6225,12 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             auto mesh = snailFrames[a.clip][a.animation / 2];
             mesh.turn = fixedTurn(a.yaw);
             add(mesh, a.body, 1, 0.44f, 32);
+        }
+        if (!stage.ceilingSpinies.empty() || !stage.drawbridges.empty()) {
+            drawCave(stage, view);
+        }
+        if (!stage.bobOmbs.empty()) {
+            drawBobOmbs(stage, view);
         }
         if (!stage.wigglers.empty()) {
             drawWigglers(stage, view);

@@ -351,6 +351,23 @@ for source, actor_tables in [('gasagoso', ('NearRangeByIndex', 'FastTargetSpeedB
         scuttle.append('constexpr ' + select(actor, rf'^const ((?:s32|u16) g{table}\[\d+\] = [^;]+;)'))
 Path(sys.argv[1]).with_name('scuttlebug.inc').write_text('\n'.join(scuttle) + '\n')
 
+bomb = (root / 'src/ov042/bombhei.cpp').read_text()
+bomb_pipe = (root / 'src/ov022/goomba_or_bombhei_creator.cpp').read_text()
+bomb_data = [select(reactive, r'^(s16 gFacingAngleY\[2\] = .*?;)')]
+bomb_data.append(select(reactive, r'^const (s16 gSlideVelocityXHighByFacing\[2\] = .*?;)'))
+for name in ('gMoveVelocityXByFacing', 'gPushVelocityXByFacing', 'gYawPerCallByFacing',
+             'gExplosionTileOffsets', 'gStartVelocityYByKind'):
+    bomb_data.append(select(bomb, rf'^const (\w+ {name}\[[^;]+;)'))
+for name in ('gBombheiCreateOffsetXByFacing', 'gBombheiCreateOffsetYByFacing'):
+    bomb_data.append(select(bomb_pipe, rf'^const (s32 {name}\[[^;]+;)'))
+ceiling = (root / 'src/ov042/togezo.cpp').read_text()
+for name in ('gSlideVelocityXByFacing', 'gVelocityXByParamBitAndFacing', 'gYawPerCallByParamBitAndFacing'):
+    bomb_data.append(select(ceiling, rf'^const (s16 {name}\[[^;]+;)'))
+bomb_data.append(select(reactive, r'^(s16 gRotateYawPerCallByFacing\[2\] = .*?;)'))
+bomb_data.append('unsigned fuseFrames = ' + select(bomb, r'^#define BOMBHEI_FUSE_FRAMES (0x\w+)') + ';')
+bomb_data.append('unsigned pipeInterval = ' + select(bomb_pipe, r'mTimer = (0x\w+);\s+CreateBombheiUnlessAtLimit') + ';')
+Path(sys.argv[1]).with_name('bob_omb.inc').write_text(''.join('constexpr ' + table + '\n' for table in bomb_data))
+
 wiggler = (root / 'src/ov033/wiggler.cpp').read_text()
 segments = [select(wiggler, rf'^const (\w+ {name}\[[^;]+;)') for name in
             ('gMoveSpeeds', 'gSegmentSpacings', 'gSegmentColliderRows', 'gFacingAnglesY', 'gReverseAngleSteps')]

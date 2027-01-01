@@ -514,6 +514,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.angledCoins.clear();
     c.fish.clear();
     c.fishZones.clear();
+    c.bobOmbs.clear();
+    c.bombPipes.clear();
+    c.ceilingSpinies.clear();
+    c.drawbridges.clear();
     c.wigglers.clear();
     c.webs.reset();
     c.swamp.reset();
@@ -1920,6 +1924,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             // Both Karon entries use the same origin in gKindIndexRows.
             c.dryBones.push_back({x + 8, y + 16, kind == 0xc1});
         }
+        if (c.bombCave() && !word(entry, 6)) {
+            if (kind == 0x1c && !dword(entry, 8)) {
+                c.bobOmbs.push_back({x + 8, y + 16});
+            } else if (kind == 0x11f && dword(entry, 8) == 0x11) {
+                // GoombaOrBombheiCreator, kind 1 facing down.
+                c.bombPipes.push_back({x, y});
+            } else if (kind == 0xf3 && !dword(entry, 8)) {
+                c.ceilingSpinies.push_back({x + 8, y});
+            } else if (kind == 0x7e && dword(entry, 8) == 0x91133000) {
+                c.drawbridges.push_back({x, y});
+            }
+        }
         if (kind == 0x5a && c.wigglerCourse() && !word(entry, 6)) {
             auto param = dword(entry, 8);
             require(!(param & ~0x10000000u), "Unsupported Wiggler variant");
@@ -2049,6 +2065,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     std::ranges::sort(c.bumpers, {}, &Course::Spawn::x);
     std::ranges::sort(c.sharkAmbushes);
+    require(c.bobOmbs.size() <= 32 && c.bombPipes.size() <= 2, "Too many Bob-omb sources");
     require(c.wigglers.size() <= 32, "Too many Wigglers");
     if (morays) {
         require((c.eelCourse() || morays->zone.right > morays->zone.left) && morays->eels.size() <= 32,
