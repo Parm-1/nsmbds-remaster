@@ -1190,7 +1190,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.fish.push_back({x + 8, y + 16, false, 0x400});
             }
         }
-        if (c.cliffCourse() && kind == 0xf1 && !word(entry, 6)) {
+        if ((c.cliffCourse() || c.bombBattery()) && kind == 0xf1 && !word(entry, 6)) {
             // ObjRotCannon::TryInitOnCreate, fixed shot timing.
             auto param = dword(entry, 8);
             if (!(param & 0x10000000u)) {
@@ -1214,14 +1214,20 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 }
             }
         }
-        if ((c.batteryHall() || c.graveyard()) && kind == 0x1b && !word(entry, 6)) {
+        if ((c.batteryHall() || c.graveyard() || c.bombBattery()) && kind == 0x1b && !word(entry, 6)) {
+            // KillerCannon::TryInitOnCreate reads the extension count
+            // and direction as separate nibbles. The 0x2020 stands
+            // in 7-5 have two extensions and still aim at the player.
             auto settings = dword(entry, 8);
-            if (settings == 0 || settings == 0x10 || settings == 0x20) {
-                c.batteries.push_back({x + 8, y + 17, int(settings >> 4)});
+            if (settings == 0 || settings == 0x10 || settings == 0x20 ||
+                (c.bombBattery() && (settings == 0x100 || settings == 0x200 || settings == 0x2020))) {
+                auto &mount = c.batteries.emplace_back(Course::Battery{x + 8, y + 17, int((settings >> 4) & 15)});
+                unsigned direction = (settings >> 8) & 15;
+                mount.fixedDirection = !direction ? 0 : direction == 1 ? -1 : 1;
             }
         }
-        if (c.graveyard() && !word(entry, 6) && !dword(entry, 8)) {
-            if (kind == 0xfa) {
+        if ((c.graveyard() || c.bombBattery()) && !word(entry, 6) && !dword(entry, 8)) {
+            if (kind == 0xfa && c.graveyard()) {
                 c.crows.push_back({x + 8, y + 8});
             } else if (kind == 0xfc) {
                 // The Magnum battery shifts its base half a tile to the left.
@@ -1961,7 +1967,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             // Both Karon entries use the same origin in gKindIndexRows.
             c.dryBones.push_back({x + 8, y + 16, kind == 0xc1});
         }
-        if (c.bombCave() && !word(entry, 6)) {
+        if ((c.bombCave() || c.bombBattery()) && !word(entry, 6)) {
             if (kind == 0x1c && !dword(entry, 8)) {
                 c.bobOmbs.push_back({x + 8, y + 16});
             } else if (kind == 0x11f && dword(entry, 8) == 0x11) {
@@ -2063,10 +2069,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.tornadoCourse() ||
         c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() ||
         c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() ||
-        c.hasVine() || c.skySpin() || c.skyVine() || c.iceFields() || c.brickCourse() || c.cliffCourse() ||
-        c.tideCourse() || c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() ||
-        c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() ||
-        c.snakeTower() || webs || c.vineSwamp() || !c.ropes.empty()) {
+        c.hasVine() || c.bombBattery() || c.skySpin() || c.skyVine() || c.iceFields() || c.brickCourse() ||
+        c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() ||
+        c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() ||
+        c.crusherTower() || c.snakeTower() || webs || c.vineSwamp() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

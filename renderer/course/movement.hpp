@@ -4161,6 +4161,10 @@ struct Controls {
     static Controls wigglerTrail(unsigned tick);
     static constexpr unsigned bombBridgesTicks = 3095;
     static Controls bombBridges(unsigned tick);
+    static constexpr unsigned bombBatteryTicks = 2511;
+    static Controls bombBattery(unsigned tick);
+    static constexpr unsigned bombBatterySecretTicks = 3941;
+    static Controls bombBatterySecret(unsigned tick);
     static constexpr unsigned skySpinTicks = 4595;
     static Controls skySpin(unsigned tick);
     static constexpr unsigned skyVineTicks = 4683;
@@ -5737,6 +5741,7 @@ class Stage {
     Course::HangTracks::Point hangOffset() const;
     void landOnLedge(const Body &before);
     int touchBatteries(const Body &before);
+    void selectBatteries(int viewX);
     void advanceBatteries(int viewX, int viewY, bool diving);
     void advancePendulum(int viewX, const Body &before, Controls input);
     bool hitHazard();
@@ -5911,6 +5916,8 @@ public:
         bool magnum = false;
         std::array<std::int16_t, 2> roll(unsigned tick) const;
     };
+    std::vector<unsigned> activeBatteries;
+    int batteryMinX = 0, batteryMaxX = -1;
     std::vector<Battery> batteries;
     std::vector<Bullet> bullets;
     std::vector<unsigned> barrageDelays;

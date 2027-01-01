@@ -1,5 +1,6 @@
 #include "movement.hpp"
 #include "types.h"
+#include <climits>
 #include <algorithm>
 #include <bit>
 #include <bitset>
@@ -1002,9 +1003,17 @@ void Stage::place(const Course::Entrance *entry) {
     if (course->ironHall()) {
         advanceIronBalls(viewOrigin().x);
     }
-    for (size_t i = 0; i < batteries.size(); ++i) {
-        if (course->batteries[i].x <= viewOrigin().x + 312) {
-            batteries[i].timer = 48;
+    activeBatteries.clear();
+    activeBatteries.reserve(batteries.size());
+    batteryMinX = 0;
+    batteryMaxX = -1;
+    if (!batteries.empty()) {
+        int right = viewOrigin().x + 312;
+        for (unsigned i = 0; i < batteries.size(); ++i) {
+            if (course->batteries[i].x <= right) {
+                batteries[i].timer = 48;
+                activeBatteries.push_back(i);
+            }
         }
     }
     if (course->wheelRoom() || course->ghostHouse()) {
@@ -4725,10 +4734,7 @@ void Stage::landOnLedge(const Body &before) {
 // Its top and side contacts inhibit firing while the player is touching it.
 int Stage::touchBatteries(const Body &before) {
     auto &p = player;
-    for (size_t i = 0; i < batteries.size(); ++i) {
-        if (batteries[i].timer < 0) {
-            continue;
-        }
+    for (unsigned i : activeBatteries) {
         const auto &mount = course->batteries[i];
         int dx = p.x - mount.x * unit, top = mount.top() * unit;
         int reach = mount.magnum ? 40 : 16;
@@ -4812,6 +4818,30 @@ void Stage::turnColumn(size_t index, int viewY) {
     state.contact = false;
 }
 
+// Retain ROM order for collision and the shared shot limit. The camera
+// can move inside this interval without crossing any wake or sleep edge.
+void Stage::selectBatteries(int viewX) {
+    activeBatteries.clear();
+    batteryMinX = INT_MIN;
+    batteryMaxX = INT_MAX;
+    for (unsigned i = 0; i < batteries.size(); ++i) {
+        int x = course->batteries[i].x;
+        auto &state = batteries[i];
+        if (state.timer >= 0 && (viewX < x - 344 || viewX > x + 88)) {
+            state = {};
+        }
+        if (state.timer < 0 && viewX < x - 312) {
+            batteryMaxX = std::min(batteryMaxX, x - 313);
+        } else if (state.timer < 0 && viewX > x + 56) {
+            batteryMinX = std::max(batteryMinX, x + 57);
+        } else {
+            activeBatteries.push_back(i);
+            batteryMinX = std::max(batteryMinX, x - 344);
+            batteryMaxX = std::min(batteryMaxX, x + 88);
+        }
+    }
+}
+
 void Stage::advanceBatteries(int viewX, int viewY, bool diving) {
     const auto &p = player;
     const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
@@ -4848,16 +4878,14 @@ void Stage::advanceBatteries(int viewX, int viewY, bool diving) {
         return shot.x < (viewX - 112) * unit || shot.x > (viewX + 368) * unit ||
                shot.y > (course->top + course->height + 96) * unit;
     });
-    for (size_t i = 0; i < batteries.size(); ++i) {
+    if (viewX < batteryMinX || viewX > batteryMaxX) {
+        selectBatteries(viewX);
+    }
+    for (unsigned i : activeBatteries) {
         auto &state = batteries[i];
         const auto &mount = course->batteries[i];
-        int offset = mount.x - viewX;
         if (state.timer < 0) {
-            if (offset >= -56 && offset <= 312) {
-                state.timer = 48;
-            }
-        } else if (offset < -88 || offset > 344) {
-            state = {};
+            state.timer = 48; // Start counting on the following tick.
         } else if (mount.segments) {
             turnColumn(i, viewY);
         } else if (state.pulse > 0) {
@@ -4870,7 +4898,8 @@ void Stage::advanceBatteries(int viewX, int viewY, bool diving) {
                 state.pulse = mount.magnum ? 25 : 31;
                 int x = mount.x * unit;
                 int y = mount.magnum ? mount.base - 48 : mount.top() + 9;
-                bullets.push_back({x, y * unit, p.x < x ? -1 : 1, 0, 0, mount.magnum});
+                int direction = mount.fixedDirection ? mount.fixedDirection : p.x < x ? -1 : 1;
+                bullets.push_back({x, y * unit, direction, 0, 0, mount.magnum});
             }
         }
     }
@@ -7852,6 +7881,143 @@ Controls Controls::deepSwamp(unsigned tick) {
                                      {268, 1},       {63, 1, true},     {272, 1},          {34, 1, true},
                                      {18, 1},        {496, 1, true}};
     return sprint<inputs>(tick);
+}
+
+// World 7-5. Carry a Bob-omb to the first Star Coin wall, pass
+// the rotating cannons and cross the bricks above the hidden pipe.
+Controls Controls::bombBattery(unsigned tick) {
+    static constexpr Run inputs[] = {{16, 1},
+                                     {80, 1, true},
+                                     {8, 0},
+                                     {88, 1, true},
+                                     {8, -1},
+                                     {16, 1, true},
+                                     {40, 1},
+                                     {79, 1, true},
+                                     {50, 1},
+                                     {5, 1, true},
+                                     {10, -1},
+                                     {5, 1, true},
+                                     {5, 1},
+                                     {140, 1, true},
+                                     {75, 0},
+                                     {2, 0, false, 0, false},
+                                     {33, 0, true, 0, false},
+                                     {10, 0},
+                                     {20, 1, true},
+                                     {5, 1},
+                                     {20, 1, true},
+                                     {5, 1},
+                                     {90, 1, true},
+                                     {10, 1},
+                                     {50, 1, true},
+                                     {10, 1},
+                                     {140, 1, true},
+                                     {20, 1},
+                                     {10, -1, true},
+                                     {40, 1},
+                                     {20, 1, true},
+                                     {50, 1},
+                                     {80, 1, true},
+                                     {10, 0},
+                                     {50, 1, true},
+                                     {10, 1},
+                                     {60, 1, true},
+                                     {50, 1},
+                                     {10, 1, true},
+                                     {10, 1},
+                                     {60, 1, true},
+                                     {20, 1},
+                                     {10, 1, true},
+                                     {145, 1},
+                                     {36, 1, true},
+                                     {9, 0, true},
+                                     {36, 1, true},
+                                     {15, 1},
+                                     {6, -1},
+                                     {12, 0},
+                                     {6, 1, true},
+                                     {6, -1, true},
+                                     {18, 1},
+                                     {54, 1, true},
+                                     {6, 1},
+                                     {12, 1, true},
+                                     {12, 1},
+                                     {6, 1, true},
+                                     {13, 1},
+                                     {7, -1, true},
+                                     {35, 1},
+                                     {77, 1, true},
+                                     {7, 1},
+                                     {463, 1, true}};
+    return sprint<inputs>(tick);
+}
+
+// Clear the bricks in three blasts and take the two pipes to the secret flag.
+Controls Controls::bombBatterySecret(unsigned tick) {
+    constexpr unsigned fork = 1756;
+    if (tick < fork) {
+        return bombBattery(tick);
+    }
+    static constexpr Run inputs[] = {{87, 1},
+                                     {6, 1, true},
+                                     {18, 1},
+                                     {6, 0},
+                                     {12, 1},
+                                     {6, 0},
+                                     {6, 1},
+                                     {12, 1, true},
+                                     {48, 1},
+                                     {42, 1, true},
+                                     {12, 1},
+                                     {6, 1, true},
+                                     {16, 1},
+                                     {10, 1, true},
+                                     {25, 0},
+                                     {20, -1},
+                                     {8, 1},
+                                     {2, 1, false, 0, false},
+                                     {42, 0, true, 0, false},
+                                     {20, -1},
+                                     {30, 1},
+                                     {25, -1},
+                                     {5, -1, true},
+                                     {15, 0},
+                                     {35, 1},
+                                     {5, -1},
+                                     {5, 1},
+                                     {2, 0, false, 0, false},
+                                     {48, 0, true, 0, false},
+                                     {7, 0},
+                                     {7, 0, true},
+                                     {28, -1},
+                                     {182, 1},
+                                     {21, -1},
+                                     {11, 0},
+                                     {3, 0, false, 0, false},
+                                     {49, 1, false, 0, false},
+                                     {8, 1, true, 1},
+                                     {4, 0, true, 1},
+                                     {12, -1, false, 1},
+                                     {4, 0, true, 1},
+                                     {12, -1, true, 1},
+                                     {4, -1, false, 1},
+                                     {4, 1, false, 1},
+                                     {256, 1},
+                                     {12, 1, false, -1},
+                                     {30, 1, true, -1},
+                                     {6, 1, false, -1},
+                                     {6, 1, true, -1},
+                                     {18, 1, false, -1},
+                                     {248, 1},
+                                     {54, 1, true},
+                                     {6, 1},
+                                     {54, 1, true},
+                                     {6, 1},
+                                     {72, 1, true},
+                                     {12, 1},
+                                     {475, 1, true}};
+    return sprint<inputs>(tick - fork);
 }
 
 // World 7-4. Chain the spinning platforms and spring mushrooms,

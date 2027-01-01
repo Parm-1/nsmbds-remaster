@@ -12860,6 +12860,68 @@ static Address eelCrossingRoute(const Cartridge &cart) {
     return level.start().address;
 }
 
+static Address bombBatteryRoute(const Cartridge &cart) {
+    Level level(cart, {7, 5, 1});
+    auto &main = level.start();
+    CHECK(level.areas().size() == 3 && main.bombBattery() && main.batteries.size() == 16);
+    CHECK(main.bobOmbs.size() == 15 && main.starCoins.size() == 2);
+    auto &cells = main.terrain.cells;
+    auto wall = cells[21][87], cap = cells[30][279];
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    for (bool secret : {false, true}) {
+        unsigned ticks = secret ? Controls::bombBatterySecretTicks : Controls::bombBatteryTicks;
+        auto controls = secret ? Controls::bombBatterySecret : Controls::bombBattery;
+        for (unsigned t = 1; t <= ticks; ++t) {
+            s.step(controls(t - 1));
+            CHECK(!s.dying() && !s.deaths && s.cleared() == (t == ticks));
+            CHECK(s.atCheckpoint() == (t >= 976));
+            CHECK(s.starCoinMask == (t < 702 ? 0u : t < 1762 ? 1u : 5u));
+            // The cached list must agree with a full scan, including
+            // on direction changes and when entering a room without cannons.
+            size_t active = 0;
+            for (size_t i = 0; i < s.batteries.size(); ++i) {
+                if (s.batteries[i].timer >= 0) {
+                    CHECK(active < s.activeBatteries.size() && s.activeBatteries[active] == i);
+                    ++active;
+                }
+            }
+            CHECK(active == s.activeBatteries.size());
+            if (t == 600) {
+                CHECK(std::ranges::any_of(s.bobOmbs,
+                                          [](auto &b) { return b.phase == Stage::BobOmb::Held && b.fuse == 49; }));
+            } else if (t == 651) {
+                CHECK(cells[21][87] != wall);
+            } else if (t == 1074 || t == 1090) {
+                CHECK(!s.bullets.empty());
+                auto &shot = s.bullets.back();
+                CHECK(shot.x == (t == 1074 ? 2552 : 2600) * Body::unit && shot.y == 473 * Body::unit);
+                CHECK(shot.direction == (t == 1074 ? -1 : 1));
+            } else if (t == 2612) {
+                CHECK(cells[30][279] == cap && cells[30][280] == cap);
+            } else if (t == 2613) {
+                CHECK(cells[30][279] != cap && cells[30][280] != cap);
+            } else if (t == 2817) {
+                CHECK(s.room().address.area == 2 && s.transfers == 1 && s.batteries.empty());
+            } else if (t == 3125) {
+                CHECK(s.room().address.area == 1 && s.room().viewId == 1 && s.transfers == 2);
+            }
+            for (const auto &actor : models.draw(s, s.camera())) {
+                CHECK(gpu.coverage.valid(actor));
+            }
+            s.dirty.clear();
+        }
+        CHECK(s.room().goal && s.room().goal->secret == secret && !s.extraLives);
+        CHECK(s.transfers == (secret ? 2u : 0u) && !s.sideExits);
+        CHECK(s.goal.points == (secret ? 800u : 200u) && s.coins == (secret ? 38u : 23u));
+        s.restart();
+        CHECK(&s.room() == &main && !s.starCoinMask && !s.atCheckpoint());
+        CHECK(cells[21][87] == wall && cells[30][279] == cap);
+    }
+    return main.address;
+}
+
 static Address skySpinRoute(const Cartridge &cart) {
     Level level(cart, {7, 4, 1});
     auto &main = level.start();
@@ -14008,6 +14070,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(eelCrossingRoute(cart));
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
+    clears.push_back(bombBatteryRoute(cart));
     clears.push_back(skySpinRoute(cart));
     clears.push_back(skyVineRoute(cart));
     clears.push_back(vineWheelsRoute(cart));
@@ -14047,7 +14110,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=19 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=20 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

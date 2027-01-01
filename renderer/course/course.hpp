@@ -122,6 +122,9 @@ struct Course {
     bool seesawCourse() const {
         return address.world == 4 && address.course == 2 && address.area == 1;
     }
+    bool bombBattery() const {
+        return address.world == 7 && address.course == 5;
+    }
     bool skySpin() const {
         return address.world == 7 && address.course == 4;
     }
@@ -329,9 +332,9 @@ struct Course {
                vineRoom() || iceFields() || brickCourse() || winterHouse() || iceCastleHall() || cliffCourse() ||
                tideCourse() || pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() ||
                tankRoom() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() ||
-               wigglerCourse() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() || peteyRoom() ||
-               liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() ||
-               netArena() || (sewerCourse() && address.area == 1 && goal);
+               wigglerCourse() || bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() ||
+               peteyRoom() || liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() ||
+               finalHall() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -344,8 +347,8 @@ struct Course {
                pulseCourse() || vineRoom() || iceFields() || brickCourse() || winterHouse() || cliffCourse() ||
                tideCourse() || pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() ||
                tankRoom() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() ||
-               wigglerCourse() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() || spikeTower() ||
-               lavaTower() || crusherTower() || snakeTower() || finalHall() || peteyRoom();
+               wigglerCourse() || bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() ||
+               spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -581,6 +584,7 @@ struct Course {
         unsigned char segments = 0, followers = 0, facing = 0, reverse = 0;
         std::array<unsigned char, 8> leader{};
         bool magnum = false;
+        std::int8_t fixedDirection = 0; // zero aims at the player
         int top() const {
             return magnum ? base - 78 : segments ? base - 16 * segments : base - 33 - 16 * extensions;
         }

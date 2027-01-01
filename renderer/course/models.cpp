@@ -4977,12 +4977,12 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
         }
     }
     if (stage.hasMechanisms(Stage::CannonMounts)) {
-        for (size_t i = 0; i < stage.batteries.size(); ++i) {
+        for (unsigned i : stage.activeBatteries) {
             const auto &state = stage.batteries[i];
             const auto &mount = stage.room().batteries[i];
             int x = mount.x - int(view.x);
             if (mount.magnum) {
-                if (state.timer >= 0 && x >= -40 && x < 296) {
+                if (x >= -40 && x < 296) {
                     float y = float(mount.base - int(view.y));
                     visible.emplace_back(battery->largeStand).anchor = {float(x), y, 1, 0.64f};
                     unsigned phase = state.pulse ? battery->largeBarrel.size() - state.pulse : 0;
@@ -4990,7 +4990,7 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 }
                 continue;
             }
-            if (state.timer < 0 || x < -12 || x >= 268) {
+            if (x < -12 || x >= 268) {
                 continue;
             }
             if (mount.segments) {

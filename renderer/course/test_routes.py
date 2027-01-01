@@ -780,6 +780,23 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for vine-wheels')
 
+bomb_battery = route('bomb-battery')
+battery_secret = route('bomb-battery-secret')
+for name, inputs, position, collected, stomps, view, transfers in (
+        ('bomb-battery', bomb_battery, '5128,496', '23', '10', '0', '0'),
+        ('bomb-battery-secret', battery_secret, '840,1008', '38', '14', '1', '2')):
+    assert inputs == route(name, '--course', '7-5')
+    result = dict(player=position, coins=collected, stomps=stomps, deaths='0', form='small', bonus_lives='0',
+                  final_course='7-5', final_area='1', final_view=view, cleared='1', checkpoint='1',
+                  star_mask='5', pipes=transfers, side_exits='0')
+    check_course_result(name, result)
+    for key in result:
+        try:
+            check_course_result(name, dict(result, **{key: 'wrong'}))
+        except SystemExit:
+            continue
+        raise AssertionError(f'Accepted incorrect {key} for {name}')
+
 sky_spin = route('sky-spin')
 assert sky_spin == route('sky-spin', '--course', '7-4')
 result = dict(player='2136,560', coins='17', stomps='0', deaths='0', form='small', bonus_lives='0',
@@ -1151,6 +1168,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (sky_vine, 0x9ac708b7),
                        (sky_secret, 0x336ec63),
                        (vine_wheels, 0xf9f4e4aa),
+                       (bomb_battery, 0xd172bb1c),
+                       (battery_secret, 0x88574a44),
                        (sky_spin, 0xb9a0d177),
                        (pulse_caps, 0xaceac354),
                        (ice_fields, 0xeebd4fcc),

@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-4](#world-7-4-spinning-platforms), [World 7-6](#world-7-6-vine-and-clouds) and five [Warp Cannon courses](#warp-cannons) bring the total to **73 of 86**. The other 13 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-4](#world-7-4-spinning-platforms), [World 7-5](#world-7-5-bob-ombs-and-cannons), [World 7-6](#world-7-6-vine-and-clouds) and five [Warp Cannon courses](#warp-cannons) bring the total to **74 of 86**. The other 12 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1916,6 +1916,23 @@ build/linux/course/g3_course_tests --verify-sky-spin "$rom" --scale 4 --compact
 ```
 
 The replay finishes with all three Star Coins and 17 regular coins. The tests also check that springs stay visible while their centers pass beyond the camera edge. The Mini Mario secret exit, optional pipe room, flying blocks, cloud decoration and exact DS timing remain unverified.
+
+### World 7-5 Bob-ombs and cannons
+
+Start with `--play --course 7-5`. Stomp a Bob-omb and hold Run to carry it. Release Run at the wall by the first Star Coin, then jump clear of the blast. Beyond the checkpoint, the two low cannons fire away from each other even when the player changes sides. The rotating columns guard the third Star Coin.
+
+For the normal exit, jump across the pile of bricks and pass the giant cannon. For the secret exit, use three more Bob-ombs to clear a path down to the pipe. Press Down to enter, cross the coin room and jump into the right ceiling pipe while holding Up.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route bomb-battery --frames 2511
+build/linux/course/g3_course --rom "$rom" --play --route bomb-battery-secret --frames 3941
+for route in bomb-battery bomb-battery-secret; do
+    build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale 1 --compact
+    build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale 4 --compact
+done
+```
+
+Both replays collect the first and third Star Coins. The normal route finishes with 23 regular coins and the secret route with 38. The Mini Mario pipe to the second Star Coin is unsupported. Exact DS spawn and fuse timing remain unverified.
 
 ### World 7-6 vine and clouds
 

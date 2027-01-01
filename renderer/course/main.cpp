@@ -133,6 +133,8 @@ constexpr Route routes[] = {
     {"wiggler-trail", Controls::wigglerTrail, Controls::wigglerTrailTicks, "4-4"},
     {"bomb-bridges", Controls::bombBridges, Controls::bombBridgesTicks, "4-5"},
     {"deep-swamp", Controls::deepSwamp, Controls::deepSwampTicks, "4-6"},
+    {"bomb-battery", Controls::bombBattery, Controls::bombBatteryTicks, "7-5"},
+    {"bomb-battery-secret", Controls::bombBatterySecret, Controls::bombBatterySecretTicks, "7-5"},
     {"sky-spin", Controls::skySpin, Controls::skySpinTicks, "7-4"},
     {"sky-vine", Controls::skyVine, Controls::skyVineTicks, "7-6"},
     {"sky-vine-secret", Controls::skyVineSecret, Controls::skyVineSecretTicks, "7-6"},
@@ -290,7 +292,8 @@ struct Options {
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
                         "sand-spin, swing-path, swamp-ride, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, "
-                        "deep-swamp, sky-spin, sky-vine, sky-vine-secret, vine-wheels, brick-run, "
+                        "deep-swamp, bomb-battery, bomb-battery-secret, sky-spin, sky-vine, sky-vine-secret, "
+                        "vine-wheels, brick-run, "
                         "pulse-caps-stars, "
                         "pulse-caps, "
                         "ice-fields, "
@@ -482,7 +485,8 @@ struct Options {
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|swing-path|swamp-ride|cloud-climb|"
-                       "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|sky-spin|sky-vine|sky-vine-secret|vine-"
+                       "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|bomb-battery|bomb-battery-secret|sky-spin|"
+                       "sky-vine|sky-vine-secret|vine-"
                        "wheels|brick-"
                        "run|pulse-"
                        "caps-stars|"
