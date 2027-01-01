@@ -1897,6 +1897,34 @@ static void skyLiftMechanics() {
     }
     CHECK(scroll.segment == 2 && !scroll.x.pos && !scroll.y.pos);
 
+    // Reverse horizontally while the vertical axis brakes. A zero
+    // target must keep the last signed step until velocity reaches zero.
+    room->address = {7, 7, 1};
+    room->scrollPath = {{144, 112, u, u / 4}, {136, 104, u, u / 4}, {144, 104, u, u / 4}, {144, 96, 0, 0}};
+    scroll = {};
+    scroll.x.pos = scroll.y.pos = 16 * u;
+    scroll.select(room->scrollPath);
+    CHECK(scroll.x.target < 0 && scroll.x.target == scroll.y.target);
+    for (int i = 0; i < 32 && !scroll.segment; ++i) {
+        scroll.advance(*room);
+    }
+    CHECK(scroll.segment == 1 && scroll.x.velocity < 0 && scroll.x.target == u);
+    int previous = scroll.y.velocity;
+    scroll.advance(*room);
+    CHECK(previous < scroll.y.velocity && scroll.y.velocity <= 0);
+    for (int i = 0; i < 64; ++i) {
+        scroll.advance(*room);
+    }
+    CHECK(scroll.segment == 3 && scroll.x.pos >= 16 * u && !scroll.y.pos);
+
+    Course::TileTrack rail{{}, {{32 * u, 80 * u}, {32 * u, 79 * u}, {33 * u, 79 * u}, {34 * u, 79 * u}}};
+    MovingLift deck{{L::Track, 0, 72, 64, 0, 1, u}};
+    deck.track = &rail;
+    CHECK(!deck.advance() && deck.left() == 0 && deck.top() == 72 * u);
+    deck.started = true;
+    CHECK(deck.advance() == u && deck.left() == u && deck.top() == 71 * u);
+    CHECK(deck.advance() == u && !deck.advance() && deck.left() == 2 * u);
+
     // A sustained landing generates only one pulse. A second
     // compression requires release and recovery of the bellows.
     Bellows pump;
@@ -12922,6 +12950,67 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     return main.address;
 }
 
+static Address skyRailsRoute(const Cartridge &cart) {
+    Level level(cart, {7, 7, 1});
+    auto &room = level.start();
+    CHECK(room.switchbackCourse() && room.scrollPath.size() == 10 && room.retrySegment == 4);
+    CHECK(room.wheelTracks.size() == 2 && room.lifts.size() == 6 && room.cloudSpans.size() == 1);
+    CHECK(room.koopas.size() == 13 && room.starCoins.size() == 3 && !room.forwardLifts());
+    auto verify = [](const Course::TileTrack &rail) {
+        CHECK(!rail.loop && unsigned(rail.start) < rail.path.size());
+        auto at = rail.path[rail.start];
+        CHECK(at.x == rail.origin.x * Body::unit && at.y == rail.origin.y * Body::unit);
+        for (size_t i = 1; i < rail.path.size(); ++i) {
+            auto a = rail.path[i - 1], b = rail.path[i];
+            CHECK(std::abs(a.x - b.x) <= Body::unit && std::abs(a.y - b.y) <= Body::unit);
+        }
+    };
+    verify(room.liftTrack);
+    for (auto &rail : room.wheelTracks) {
+        verify(rail);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    for (unsigned t = 1; t <= Controls::skyRailsTicks; ++t) {
+        s.step(Controls::skyRails(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::skyRailsTicks));
+        CHECK(s.atCheckpoint() == (t >= 4260));
+        CHECK(s.starCoinMask == (t < 1092 ? 0u : t < 4044 ? 1u : t < 4437 ? 3u : 7u));
+        auto camera = s.camera();
+        if (t == 1092) {
+            CHECK(s.wheels[0].rider == 1 && s.player.grounded);
+        } else if (t == 3331) {
+            CHECK(camera.x == 1192 && camera.y == 591);
+            CHECK(std::ranges::any_of(s.lifts, [&](const auto &lift) {
+                return lift.track && lift.started && lift.offset == 1258 && lift.top() == s.player.y;
+            }));
+        } else if (t == 4129) {
+            CHECK(camera.x == 879 && camera.y == 499);
+        } else if (t == 5772) {
+            CHECK(std::ranges::none_of(s.lifts, [](const auto &lift) { return lift.track && lift.active; }));
+        } else if (t == 7572) {
+            CHECK(s.wheels[1].rider == 1 && s.wheels[1].rise < -160 * Body::unit);
+        }
+        for (const auto &actor : models.draw(s, camera)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.coins == 28 && s.stomps == 3 && s.goal.points == 400 && s.goal.timeBonus == 11000);
+    // Stop after the checkpoint. The climbing camera leaves the player
+    // behind. The remembered marker starts at point four (zero-based).
+    s.restart();
+    for (unsigned t = 0; t < 5328; ++t) {
+        s.step(t < 4380 ? Controls::skyRails(t) : Controls{});
+        s.dirty.clear();
+    }
+    CHECK(s.deaths == 1 && s.atCheckpoint() && s.starCoinMask == 3);
+    CHECK(s.player.column() == 984 && s.player.row() == 624);
+    CHECK(s.camera().x == 880 && s.camera().y == 512);
+    return room.address;
+}
+
 static Address stoneTowerRoute(const Cartridge &cart) {
     Level level(cart, {7, 10, 1});
     CHECK(level.start().stoneTower() && level.areas().size() == 5);
@@ -14131,6 +14220,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
+    clears.push_back(skyRailsRoute(cart));
     clears.push_back(stoneTowerRoute(cart));
     clears.push_back(skySpinRoute(cart));
     clears.push_back(skyVineRoute(cart));
@@ -14171,7 +14261,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=21 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=22 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

@@ -1694,8 +1694,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             rollingShots |= std::ranges::any_of(room->bulletZones, &Course::BulletZone::aimAtPlayer);
             pendulum |= room->pendulum.has_value();
             foliage |= !room->vines.empty();
-            rolling |= !room->wheels.empty() && room->vineSwamp();
-            wheels |= !room->wheels.empty() && !room->striderCourse() && !room->vineSwamp();
+            rolling |= !room->wheels.empty() && (room->vineSwamp() || room->switchbackCourse());
+            wheels |=
+                !room->wheels.empty() && !room->striderCourse() && !room->vineSwamp() && !room->switchbackCourse();
             riverLifts |= !room->wheels.empty() && room->striderCourse();
             hasStriders |= !room->striders.empty();
             boardPresent |= room->jumpBoard.has_value();
@@ -5126,6 +5127,7 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
             int x = w.hub.x - int(view.x), y = w.hub.y - int(view.y);
             if (w.hub.river || w.hub.rolling) {
                 x += w.travel >> 12;
+                y += w.rise >> 12;
                 if (x < -56 || x > 312 || y < -48 || y > 240) {
                     continue;
                 }
@@ -5134,7 +5136,7 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 draw.turn = w.hub.rolling ? w.turn : fixedTurn(w.angle - 0x4000);
                 for (unsigned arm = 0; arm < w.arms(); ++arm) {
                     auto [dx, dy] = w.offset(arm);
-                    int px = x + ((dx + (w.travel & 4095)) >> 12), py = y - (-dy >> 12);
+                    int px = x + ((dx + (w.travel & 4095)) >> 12), py = y - ((-dy - (w.rise & 4095)) >> 12);
                     if (px > -16 && px < 272 && py > -8 && py < 200) {
                         visible.emplace_back(river->deck).anchor = {float(px), float(py), 1, 0.65f};
                     }

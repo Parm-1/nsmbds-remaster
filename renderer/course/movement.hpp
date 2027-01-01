@@ -4165,6 +4165,8 @@ struct Controls {
     static Controls bombBattery(unsigned tick);
     static constexpr unsigned bombBatterySecretTicks = 3941;
     static Controls bombBatterySecret(unsigned tick);
+    static constexpr unsigned skyRailsTicks = 8499;
+    static Controls skyRails(unsigned tick);
     static constexpr unsigned stoneTowerTicks = 6410;
     static Controls stoneTower(unsigned tick);
     static constexpr unsigned skySpinTicks = 4595;
@@ -4312,6 +4314,7 @@ struct WheelLift {
     std::uint16_t angle = 0;
     std::array<std::int16_t, 2> turn{Body::unit, 0};
     int travel = 0, velocity = 0, rider = -1;
+    int rise = 0, phase = 0;
     void roll();
     unsigned arms() const {
         return hub.river ? 3 : 4;
@@ -4374,6 +4377,7 @@ struct MovingLift {
     Course::Lift origin;
     bool active = false, returning = false, started = false;
     int offset = 0, carry = 0, previousTop = 0;
+    const Course::TileTrack *track = nullptr;
     // Stream emitters share one phase across all their platforms.
     int left() const;
     int top(int index = 0) const;

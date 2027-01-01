@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-4](#world-7-4-spinning-platforms), [World 7-5](#world-7-5-bob-ombs-and-cannons), [World 7-6](#world-7-6-vine-and-clouds), the [World 7 tower](#world-7-tower) and five [Warp Cannon courses](#warp-cannons) bring the total to **75 of 86**. The other 11 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-4](#world-7-4-spinning-platforms), [World 7-5](#world-7-5-bob-ombs-and-cannons), [World 7-6](#world-7-6-vine-and-clouds), [World 7-7](#world-7-7-rail-climb), the [World 7 tower](#world-7-tower) and five [Warp Cannon courses](#warp-cannons) bring the total to **76 of 86**. The other 10 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1952,6 +1952,22 @@ done
 ```
 
 Both replays finish without a death. The CPU checks cover brick and vine changes, the moving mushroom, room transfers, both flags and restart state. The Vulkan checks compare every frame with a full native redraw. These checks leave map progression, map-dependent enemies, flying blocks, cloud decoration and exact DS timing unverified.
+
+### World 7-7 rail climb
+
+Start with `--play --course 7-7`. Stand on the right side of the first wheel to roll it toward the low Star Coin. Cross the moving decks and land on the wide rail lift to start it. Stay on the lift as the camera turns left. Drop for the second Star Coin and jump back to the platforms. Climb past the checkpoint and jump left for the third. Ride the second wheel up the steep rail and jump right to the flag.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route sky-rails --frames 8499 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-sky-rails "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-sky-rails "$rom" --scale 4 --compact
+```
+
+The replay clears the course with 28 coins, three Star Coins, three stomps and no deaths. A separate [checkpoint test](core_tests.cpp) stops moving after the second Star Coin. The camera leaves the player below the view. On retry the player keeps those two Star Coins and starts at the fifth of ten camera points.
+
+The [path marker](../../src/ov010/path_scroll_marker.cpp) selects the initial or remembered camera position. The [camera code](movement.cpp) projects speed and acceleration once per bend using the fixed-point angle tables. As in [TileMapView](../../src/ov000/tile_map_view_ov000.cpp), an axis braking to zero keeps its last signed acceleration. The camera can reverse direction here, so the runtime retains the six lifts when the view passes them. Forward-only courses still retire lifts behind the camera.
+
+The loader converts the connected straight and curved tiles into half-pixel samples once per room. The [four-arm wheels](../../src/ov096/kuruma_4.cpp) can reverse under a rider. The [wide platform](../../src/ov012/tile_follower_platform.cpp) advances two samples per tick after first contact. [Collision](desert.cpp) and [Vulkan drawing](models.cpp) use the same positions. Track endpoints stop at the last supported tile. Rail transitions, camera timing, enemy behavior and visual effects still need comparison with DS gameplay.
 
 ### World 7 tower
 

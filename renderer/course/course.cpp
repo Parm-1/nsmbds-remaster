@@ -491,6 +491,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.walkerPipe.reset();
     c.seesaws.clear();
     c.swings.clear();
+    c.wheelTracks.clear();
+    c.liftTrack = {};
     c.cloudSpans.clear();
     c.mushrooms.clear();
     c.heightMushrooms.clear();
@@ -879,8 +881,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         unsigned kind = word(entry, 0);
         // CloudPlatform's first control point lies eight pixels left of
         // the sprite. The wide landing cloud begins outside the view.
-        if (kind == 0x143 && (c.cloudSteps() || (c.skyVine() && c.vineRoom())) && !word(entry, 6) &&
-            dword(entry, 8) <= 15) {
+        if (kind == 0x143 && (c.cloudSteps() || c.switchbackCourse() || (c.skyVine() && c.vineRoom())) &&
+            !word(entry, 6) && dword(entry, 8) <= 15) {
             c.cloudSpans.push_back({x, y, 4 + 2 * dword(entry, 8)});
             continue;
         }
@@ -1415,11 +1417,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // The remembered-start marker selects a later point on the
         // same path. Keep one copy even if the markers are out of order.
         if (kind == 0xda && !word(entry, 6) &&
-            ((c.mushroomRun() && dword(entry, 8) == 0x1020101) || (c.eelCourse() && dword(entry, 8) == 0x1000000))) {
+            ((c.mushroomRun() && dword(entry, 8) == 0x1020101) ||
+             (c.switchbackCourse() && dword(entry, 8) == 0x4000001) ||
+             (c.eelCourse() && dword(entry, 8) == 0x1000000))) {
             c.retrySegment = entry[11];
         }
         if (kind == 0xda && !word(entry, 6) &&
-            (((c.skyLiftCourse() || c.mushroomRun()) && dword(entry, 8) == 0x20101) ||
+            (((c.skyLiftCourse() || c.mushroomRun() || c.switchbackCourse()) && dword(entry, 8) == 0x20101) ||
              (c.liftTower() && dword(entry, 8) == 0x20000) || (c.eelCourse() && dword(entry, 8) == 0x20100))) {
             // StartPathScroll selects a path by ID. Block 9 contains
             // progress markers, while blocks 10 and 12 drive the camera.
@@ -1432,12 +1436,19 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 for (size_t k = 0; k < points.size(); k += 16) {
                     Course::ScrollPoint node{word(points, k), word(points, k + 2), int(dword(points, k + 4)),
                                              int(dword(points, k + 8))};
-                    require(
-                        (!k || (c.liftTower() ? node.x == c.scrollPath.back().x && node.y < c.scrollPath.back().y
-                                              : node.x > c.scrollPath.back().x && node.y >= c.scrollPath.back().y)) &&
-                            node.speed >= 0 && node.speed <= 0x10000 && node.acceleration >= 0 &&
-                            node.acceleration <= 0x10000,
-                        "Unsupported camera path segment");
+                    if (k) {
+                        const auto &prev = c.scrollPath.back();
+                        bool valid = node.x > prev.x && node.y >= prev.y;
+                        if (c.liftTower()) {
+                            valid = node.x == prev.x && node.y < prev.y;
+                        } else if (c.switchbackCourse()) {
+                            valid = node.x != prev.x || node.y != prev.y;
+                        }
+                        require(valid, "Unsupported camera path segment");
+                    }
+                    require(node.speed >= 0 && node.speed <= 0x10000 && node.acceleration >= 0 &&
+                                node.acceleration <= 0x10000,
+                            "Unsupported camera path rate");
                     c.scrollPath.push_back(node);
                 }
                 break;
@@ -1728,11 +1739,21 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 continue;
             }
         }
+        if (c.switchbackCourse() && !word(entry, 6) && dword(entry, 8) == 0x100000) {
+            if (kind == 0x63) {
+                c.wheels.push_back({x, y + 16, 0, false, true});
+                c.wheelTracks.push_back({{x, y + 16}, {}});
+            } else if (kind == 0x5b) {
+                // TileFollowerPlatform waits for a rider on the vertical rail.
+                c.liftTrack.origin = {x + 32, y};
+                c.lifts.push_back({Course::Lift::Track, x, y - 8, 64, 0, 1, 0x1000});
+            }
+        }
         bool hallLift =
             kind == 0x44 && ((c.brothersCourse() && (dword(entry, 8) == 0x802 || dword(entry, 8) == 0x804)) ||
                              (c.ghostHouse() && dword(entry, 8) == 0xc03) ||
                              (c.firebarCourse() && (dword(entry, 8) & ~0x10f00u) == 0x1000003));
-        if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() ||
+        if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() || c.switchbackCourse() ||
              ((c.tideCourse() || c.volcanoShaft()) && kind == 0x25) || hallLift) &&
             !word(entry, 6)) {
             unsigned param = dword(entry, 8);
@@ -1836,7 +1857,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (!word(entry, 6) && ((c.swingCourse() && (kind == 0xe9 || kind == 0xee)) ||
                                 (c.seesawCourse() && kind == 0xee && !(dword(entry, 8) & ~0x31u)))) {
-            c.swings.push_back({{x, y}, dword(entry, 8), kind == 0xee, {}});
+            c.swings.push_back({{{x, y}, {}}, dword(entry, 8), kind == 0xee});
         }
         // A checkpoint detects a change in sign along its selected axis.
         if ((kind == 0x83 || kind == 0x84) && !word(entry, 6) && dword(entry, 8) <= 1) {
@@ -2040,7 +2061,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     std::ranges::sort(c.islets, {}, &Course::Islet::x);
     std::ranges::sort(c.pulses, {}, &Course::Mushroom::x);
     std::ranges::sort(c.heightMushrooms, {}, &Course::Mushroom::x);
-    if (!c.scrollPath.empty()) {
+    if (c.forwardLifts()) {
         // A forward-only camera crosses each activation edge once.
         std::ranges::sort(c.lifts, {}, &Course::Lift::activationX);
     }
@@ -2438,8 +2459,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     bakePipes(t, [this](unsigned id) { return file(id); }, writer.used);
 
-    if (c.swingCourse() && !c.swings.empty()) {
-        c.prepareSwingTracks();
+    if ((c.swingCourse() && !c.swings.empty()) || c.switchbackCourse()) {
+        c.prepareTileTracks();
+    }
+    if (c.switchbackCourse()) {
+        require(!c.liftTrack.path.empty() && c.wheelTracks.size() == 2 &&
+                    std::ranges::all_of(c.wheelTracks, [](const auto &track) { return !track.path.empty(); }),
+                "Missing platform rail");
     }
     // Each patrol follows one fixed strip. Resolve both probes once
     // after building the cell map, including nets behind a moving panel.

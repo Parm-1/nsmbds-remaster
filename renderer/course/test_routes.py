@@ -810,6 +810,19 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for stone-tower')
 
+sky_rails = route('sky-rails')
+assert sky_rails == route('sky-rails', '--course', '7-7')
+result = dict(player='2376,208', coins='28', stomps='3', deaths='0', form='small', bonus_lives='0',
+              final_course='7-7', final_area='1', final_view='0', cleared='1', checkpoint='1',
+              star_mask='7', pipes='0', doors='0', side_exits='0', time_bonus='11000')
+check_course_result('sky-rails', result)
+for key in result:
+    try:
+        check_course_result('sky-rails', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for sky-rails')
+
 sky_spin = route('sky-spin')
 assert sky_spin == route('sky-spin', '--course', '7-4')
 result = dict(player='2136,560', coins='17', stomps='0', deaths='0', form='small', bonus_lives='0',
@@ -1184,6 +1197,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (bomb_battery, 0xd172bb1c),
                        (battery_secret, 0x88574a44),
                        (stone_tower, 0x372f3b52),
+                       (sky_rails, 0x11a60e70),
                        (sky_spin, 0xb9a0d177),
                        (pulse_caps, 0xaceac354),
                        (ice_fields, 0xeebd4fcc),

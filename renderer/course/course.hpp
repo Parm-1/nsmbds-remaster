@@ -128,6 +128,9 @@ struct Course {
     bool skySpin() const {
         return address.world == 7 && address.course == 4;
     }
+    bool switchbackCourse() const {
+        return address.world == 7 && address.course == 7 && address.area == 1;
+    }
     bool skyVine() const {
         return address.world == 7 && address.course == 6;
     }
@@ -512,14 +515,16 @@ struct Course {
     };
     std::vector<WalkerSpawn> walkers;
     std::optional<Spawn> walkerPipe; // left-facing GoombaOrBombheiCreator
-    struct Swing {
-        Spawn origin;
-        unsigned settings;
-        bool mushroom;
-        // Half-pixel steps along a tile track, shared by every attempt.
+    // Half-pixel steps along a tile track, shared by every attempt.
+    struct TileTrack {
+        Spawn origin{};
         std::vector<Spawn> path;
         int start = 0;
         bool loop = false;
+    };
+    struct Swing : TileTrack {
+        unsigned settings;
+        bool mushroom;
         int length() const {
             return (4 + int(settings & 7)) * 16;
         }
@@ -533,7 +538,9 @@ struct Course {
         unsigned spans;
     };
     std::vector<CloudSpan> cloudSpans;
-    void prepareSwingTracks();
+    std::vector<TileTrack> wheelTracks;
+    TileTrack liftTrack;
+    void prepareTileTracks();
     std::vector<Spawn> seesaws, launchers, whomps, posts;
     struct BoneSpawn {
         int x, y;
@@ -884,7 +891,7 @@ struct Course {
     };
     std::vector<ScrollLimit> scrollLimits;
     struct Lift {
-        enum Axis { Vertical, Horizontal, Stream, Rider, Climb, Fall } axis;
+        enum Axis { Vertical, Horizontal, Stream, Rider, Climb, Fall, Track } axis;
         int x, y, width, range; // left edge, line height, width and travel in pixels
         int direction, speed; // course-space sign and fixed12 speed
         int margin() const {
@@ -900,6 +907,10 @@ struct Course {
         int x, y, speed, acceleration;
     };
     std::vector<ScrollPoint> scrollPath;
+    // Only a one-way path can permanently retire lifts behind the view.
+    bool forwardLifts() const {
+        return !scrollPath.empty() && !switchbackCourse();
+    }
     // PathTileChain in the second World 8 tower. The ordinary and
     // checkpoint entries share one list of tile-aligned positions.
     struct SnakePath {

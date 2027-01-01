@@ -21,11 +21,17 @@ int sway(unsigned age, int segment) {
 } // namespace
 
 int MovingLift::left() const {
+    if (track) {
+        return track->path[offset].x - origin.width * (unit / 2);
+    }
     return origin.x * unit +
            ((origin.axis == L::Horizontal || origin.axis == L::Rider) ? origin.direction * offset : 0);
 }
 
 int MovingLift::top(int index) const {
+    if (track) {
+        return track->path[offset].y - 8 * unit;
+    }
     if (origin.axis == L::Stream) {
         return origin.y * unit + origin.direction * (offset + (index * origin.range - 16) * unit);
     }
@@ -37,6 +43,14 @@ int MovingLift::top(int index) const {
 // The moving quads accelerate away from either end, with a minimum
 // speed of 1/8 pixel. At a reversal the horizontal carry is zero.
 int MovingLift::advance() {
+    if (track) {
+        if (!started) {
+            return 0;
+        }
+        int old = offset;
+        offset = std::min(offset + 2, int(track->path.size()) - 1);
+        return track->path[offset].x - track->path[old].x;
+    }
     if (origin.axis == L::Rider) {
         if (!started) {
             return 0;
@@ -229,7 +243,8 @@ void WheelLift::roll() {
 
 void Stage::advanceWheels(int viewX, int viewY, int oldY) {
     auto &p = player;
-    for (auto &w : wheels) {
+    for (size_t i = 0; i < wheels.size(); ++i) {
+        auto &w = wheels[i];
         auto [x, y, step, river, rolling] = w.hub;
         if (river && (x <= viewX - 136 || x > viewX + 392)) {
             w.active = false;
@@ -239,6 +254,9 @@ void Stage::advanceWheels(int viewX, int viewY, int oldY) {
             if (x > viewX - 192 && x <= viewX + 448 && y > viewY - 160 && y <= viewY + 352) {
                 w = {w.hub, true};
                 if (rolling) {
+                    if (!course->wheelTracks.empty()) {
+                        w.phase = course->wheelTracks[i].start * (unit / 2);
+                    }
                     w.angle = 0xf000;
                     w.turn = fixedTurn(w.angle);
                 }
@@ -255,18 +273,31 @@ void Stage::advanceWheels(int viewX, int viewY, int oldY) {
         }
         auto previous = w;
         if (rolling) {
-            if (x < viewX - 320 || x > viewX + 576) {
+            int center = x + (w.travel >> 12);
+            if (center < viewX - 320 || center > viewX + 576) {
                 w.active = false;
                 continue;
             }
             if (w.rider >= 0 || w.velocity) {
                 w.roll();
+                if (!course->wheelTracks.empty()) {
+                    // Kuruma4 drives its hub along the tile follower at
+                    // -8 times its angular velocity. Interpolate within
+                    // a single half-pixel step, even when reversing.
+                    auto &path = course->wheelTracks[i].path;
+                    w.phase = std::clamp(w.phase - w.velocity * 8, 0, int(path.size() - 1) * (unit / 2));
+                    unsigned at = w.phase >> 11;
+                    auto a = path[at], b = path[std::min(size_t(at + 1), path.size() - 1)];
+                    int fraction = w.phase & 2047;
+                    w.travel = a.x - x * unit + (((b.x - a.x) * fraction) >> 11);
+                    w.rise = a.y - y * unit + (((b.y - a.y) * fraction) >> 11);
+                }
                 w.turn = fixedTurn(w.angle);
                 // A solid tile at either end of any deck rolls the whole
                 // wheel back, including the horizontal hub displacement.
                 for (unsigned arm = 0; arm < 4; ++arm) {
                     auto [dx, dy] = w.offset(arm);
-                    int cx = x * unit + w.travel + dx, cy = y * unit + dy;
+                    int cx = x * unit + w.travel + dx, cy = y * unit + w.rise + dy;
                     if ((flags(cx - 16 * unit, cy) | flags(cx + 16 * unit, cy)) & 0x10000) {
                         w = previous;
                         w.velocity = 0;
@@ -280,16 +311,16 @@ void Stage::advanceWheels(int viewX, int viewY, int oldY) {
             w.turn = fixedTurn(w.angle);
         }
         if (riding || p.vy < 0 || std::abs(x * unit + previous.travel - p.x) > 148 * unit ||
-            std::abs(y * unit - p.y) > 112 * unit) {
+            std::abs(y * unit + previous.rise - p.y) > 112 * unit) {
             continue;
         }
         // Probe the previous position before carrying a landing through
-        // the current step. Each platform has a 96px one-way surface.
+        // the current step. The smaller wheels have narrower decks.
         int line = (y - (river ? 0 : 8)) * unit;
         int halfWidth = (rolling || river ? 24 : 52) * unit;
         for (unsigned arm = 0; arm < w.arms(); ++arm) {
             auto [left, top] = previous.offset(arm);
-            int surface = line + top;
+            int surface = line + previous.rise + top;
             if (std::abs(p.x - (x * unit + previous.travel + left)) > halfWidth || oldY > surface + unit ||
                 p.y < surface - unit) {
                 continue;
@@ -305,7 +336,7 @@ void Stage::advanceWheels(int viewX, int viewY, int oldY) {
                 p.vy = -unit;
                 break;
             }
-            p.y = line + ny;
+            p.y = line + w.rise + ny;
             p.vy = 2 * unit;
             p.grounded = riding = true;
             boardAngle = groundTimer = 0;
@@ -320,7 +351,7 @@ void Stage::advanceLifts(int viewX, int oldY) {
     }
     // Keep only the live window on a forward path. Player contact,
     // falling plants and the draw pass all use this same short list.
-    bool forward = !course->scrollPath.empty();
+    bool forward = course->forwardLifts();
     if (forward) {
         const auto &all = course->lifts;
         while (nextLift < all.size() && all[nextLift].activationX() <= viewX) {
@@ -334,8 +365,11 @@ void Stage::advanceLifts(int viewX, int oldY) {
         // VerticalQuadMover keeps its 128-pixel view radius once
         // awake. Apply that extra reach from the platform centre.
         int margin = course->ghostHouse() && lift.active ? a.margin() + 128 - a.width / 2 : a.margin();
-        int left = a.axis == L::Rider ? lift.left() >> 12 : a.x;
-        if (left > viewX + 256 + margin || left + a.width < viewX - margin) {
+        int left = (a.axis == L::Rider || (lift.track && lift.active)) ? lift.left() >> 12 : a.x;
+        // A switchback can revisit the launch column hundreds of
+        // pixels higher. Do not respawn the old deck below the view.
+        if ((lift.track && !lift.active && a.y > cameraY + 352) || left > viewX + 256 + margin ||
+            left + a.width < viewX - margin) {
             lift.active = false;
             retired = true;
             continue;
@@ -343,7 +377,8 @@ void Stage::advanceLifts(int viewX, int oldY) {
         if (!lift.active) {
             lift.active = true;
             lift.returning = lift.started = false;
-            lift.offset = lift.carry = 0;
+            lift.offset = lift.track ? lift.track->start : 0;
+            lift.carry = 0;
             if (a.axis == L::Fall) {
                 a.speed = 0;
             }
@@ -385,7 +420,7 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
         if (!controlled && b.grounded && lift.origin.axis == L::Horizontal) {
             continue;
         }
-        int x = b.x - lift.left() + (lift.origin.axis == L::Rider ? lift.carry : 0);
+        int x = b.x - lift.left() + ((lift.origin.axis == L::Rider || lift.track) ? lift.carry : 0);
         if (x < -reach || x > lift.origin.width * unit + reach) {
             continue;
         }
@@ -422,7 +457,7 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
     if (!support) {
         return false;
     }
-    if (controlled && (support->origin.axis == L::Climb || support->origin.axis == L::Fall)) {
+    if (controlled && (support->origin.axis == L::Climb || support->origin.axis == L::Fall || support->track)) {
         support->started = true;
     }
     if (controlled && support->origin.axis == L::Rider) {

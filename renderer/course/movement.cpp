@@ -753,9 +753,12 @@ void Stage::place(const Course::Entrance *entry) {
     lifts.clear();
     lifts.reserve(course->lifts.size());
     nextLift = 0;
-    if (course->scrollPath.empty()) {
+    if (!course->forwardLifts()) {
         for (auto lift : course->lifts) {
-            lifts.push_back({lift});
+            auto &platform = lifts.emplace_back(MovingLift{lift});
+            if (lift.axis == Course::Lift::Track) {
+                platform.track = &course->liftTrack;
+            }
         }
     }
     clouds.assign(course->cloudZones.size(), {});
@@ -968,12 +971,12 @@ void Stage::place(const Course::Entrance *entry) {
         cameraLead -= unit / 2;
         entranceStep = false;
     }
-    if ((course->liftTower() || course->mushroomRun()) && !course->scrollPath.empty()) {
+    if ((course->liftTower() || course->mushroomRun() || course->switchbackCourse()) && !course->scrollPath.empty()) {
         if (course->retrySegment && entry && course->checkpoint && entry->id == course->checkpoint->entry) {
             scroll.segment = course->retrySegment;
         }
         const auto &start = course->scrollPath[scroll.segment];
-        cameraX = start.x - 128;
+        cameraX = std::max(course->left, start.x - 128);
         cameraY = std::max(course->top, start.y - 96);
         selectHeightMushrooms(cameraX);
         scroll.x.pos = cameraX * unit;
@@ -6838,14 +6841,18 @@ void PathScroll::select(std::span<const Course::ScrollPoint> points) {
     // FX_Atan2Idx uses seven fractional bits for the slope, unlike
     // the more precise angle lookup used by the player and enemies.
     int dx = b.x - a.x, dy = b.y - a.y;
-    if (!dx && dy < 0) {
-        y.target = -a.speed;
-        y.step = a.acceleration;
-        return;
-    }
-    int index = std::min(dx, dy) * 128 / std::max(dx, dy);
+    int ax = std::abs(dx), ay = std::abs(dy);
+    // The loader rejects coincident nodes. Reflect the angle before
+    // the 16-bit table lookup so negative slopes round the same way.
+    int index = std::min(ax, ay) * 128 / std::max(ax, ay);
     int angle = gAngleByRatioTable[index * 8];
-    auto [c, s] = turnAt(dx < dy ? 0x4000 - angle : angle);
+    if (ax < ay) {
+        angle = 0x4000 - angle;
+    }
+    if (dx < 0) {
+        angle = 0x8000 - angle;
+    }
+    auto [c, s] = turnAt(dy < 0 ? -angle : angle);
     auto project = [&](Axis &axis, int factor) {
         axis.target = scaled(a.speed, factor);
         if (axis.target) {
@@ -6871,9 +6878,29 @@ void PathScroll::advance(const Course &room) {
     if (room.liftTower()) {
         // The tower's nine path points drive the camera independently
         // of the lift, which only moves after its first rider lands.
-        y.velocity += std::clamp(y.target - y.velocity, -y.step, y.step);
+        int rate = std::abs(y.step);
+        y.velocity += std::clamp(y.target - y.velocity, -rate, rate);
         y.pos = std::max(y.pos + y.velocity, room.top * unit);
         if (y.pos > (point.y - 96) * unit) {
+            return;
+        }
+    } else if (room.switchbackCourse()) {
+        // AdvancePathOffset keeps the previous signed acceleration
+        // while braking on the axis that has stopped driving the view.
+        auto reached = [](Axis &axis, int start, int end, int goal) {
+            if (axis.target) {
+                int v = axis.velocity + axis.step;
+                axis.velocity = axis.target > 0 ? std::min(v, axis.target) : std::max(v, axis.target);
+            } else {
+                int v = axis.velocity - axis.step;
+                axis.velocity = axis.step > 0 ? std::max(v, 0) : std::min(v, 0);
+            }
+            axis.pos = std::clamp(axis.pos + axis.velocity, start * unit, end * unit);
+            return !axis.step || (axis.step > 0 ? axis.pos >= goal * unit : axis.pos <= goal * unit);
+        };
+        bool horizontal = reached(x, room.left, room.left + room.width - 256, point.x - 128);
+        bool vertical = reached(y, room.top, room.top + room.height - 192, point.y - 96);
+        if (!horizontal || !vertical) {
             return;
         }
     } else {
@@ -8035,6 +8062,28 @@ Controls Controls::bombBatterySecret(unsigned tick) {
                                      {12, 1},
                                      {475, 1, true}};
     return sprint<inputs>(tick - fork);
+}
+
+// World 7-7. Ride the first wheel, board the rail lift for the
+// switchback, then climb the second wheel to the flag.
+Controls Controls::skyRails(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {48, 1, true},  {204, 0},       {60, 1, true},  {24, -1},       {36, 1, true},  {228, 0, true}, {24, 1},
+        {12, 1, true},  {144, 0},       {36, 1},        {144, 0, true}, {12, 0},        {96, 0, true},  {24, 1},
+        {12, -1, true}, {264, 0, true}, {72, 1, true},  {48, -1, true}, {60, 1, true},  {48, -1},       {288, 1, true},
+        {12, 1},        {156, 1, true}, {276, 0, true}, {192, 1, true}, {12, 1},        {132, 1, true}, {12, 1},
+        {36, 0, true},  {36, 1, true},  {348, 0, true}, {24, -1, true}, {912, 0, true}, {12, 1},        {180, 1, true},
+        {12, -1},       {48, -1, true}, {12, -1},       {24, -1, true}, {24, 1},        {12, 0, true},  {12, 0},
+        {12, -1, true}, {12, 0},        {12, 0, true},  {12, 1},        {24, -1, true}, {60, 1},        {48, -1, true},
+        {516, 0, true}, {12, -1},       {12, 1},        {48, 1, true},  {24, 0},        {48, 1, true},  {48, -1},
+        {180, 0},       {36, 1},        {48, 0, true},  {24, -1, true}, {192, 0, true}, {24, 1},        {12, 1, true},
+        {804, 1},       {12, -1},       {12, 0},        {12, -1},       {12, 1, true},  {24, 1},        {36, 0},
+        {12, -1},       {60, 0},        {120, 0, true}, {12, -1, true}, {24, 1, true},  {12, 1},        {12, -1, true},
+        {132, 0},       {120, 0, true}, {24, 1},        {24, -1, true}, {84, 0, true},  {36, 1},        {12, -1, true},
+        {24, -1},       {24, 1},        {24, 0},        {132, 0, true}, {12, 1},        {156, 0, true}, {12, 0},
+        {252, 1, true}, {12, 1},        {468, 1, true}, {15, 1},
+    };
+    return sprint<inputs>(tick);
 }
 
 // World 7 tower. Enter through the ceiling pipe, descend for the
@@ -9656,7 +9705,7 @@ void Stage::advanceTilt(const Body &before) {
 // Bake TileFollower's half-pixel travel into the immutable course. Only the
 // first tile of each multi-tile bend contributes an arc. Joins are exact
 // pixel coordinates, independent of rounding in the intermediate turns.
-void Course::prepareSwingTracks() {
+void Course::prepareTileTracks() {
     struct Edge {
         Spawn a, b, centre{};
         int radius = 0, angle = 0, quarter = 0;
@@ -9703,10 +9752,7 @@ void Course::prepareSwingTracks() {
         std::int64_t dx = a.x - b.x, dy = a.y - b.y;
         return dx * dx + dy * dy;
     };
-    for (auto &at : swings) {
-        if (at.mushroom || !(at.settings & 16)) {
-            continue;
-        }
+    auto bake = [&](TileTrack &at) {
         // Walk both ways from the closest junction to find an end or
         // close a loop. Never follow an edge twice, even on malformed rails.
         auto unused = edges;
@@ -9721,7 +9767,7 @@ void Course::prepareSwingTracks() {
             }
         }
         if (best == 48 * 48) {
-            continue;
+            return;
         }
         auto walk = [&](Spawn end) {
             std::vector<Spawn> points;
@@ -9765,6 +9811,29 @@ void Course::prepareSwingTracks() {
         at.start = int(std::min_element(path.begin(), path.end(),
                                         [&](Spawn a, Spawn b) { return distance(a, origin) < distance(b, origin); }) -
                        path.begin());
+    };
+    for (auto &at : swings) {
+        if (!at.mushroom && (at.settings & 16)) {
+            bake(at);
+        }
+    }
+    if (switchbackCourse()) {
+        // Orient open rails along the initial direction of travel.
+        auto orient = [&](TileTrack &at, bool upward) {
+            bake(at);
+            if (at.path.size() < 2) {
+                return;
+            }
+            auto a = at.path.front(), b = at.path.back();
+            if (upward ? b.y > a.y : b.x < a.x) {
+                std::reverse(at.path.begin(), at.path.end());
+                at.start = int(at.path.size()) - 1 - at.start;
+            }
+        };
+        for (auto &at : wheelTracks) {
+            orient(at, false);
+        }
+        orient(liftTrack, true);
     }
 }
 
