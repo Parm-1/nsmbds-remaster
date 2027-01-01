@@ -4165,6 +4165,9 @@ struct Controls {
     static Controls bombBattery(unsigned tick);
     static constexpr unsigned bombBatterySecretTicks = 3941;
     static Controls bombBatterySecret(unsigned tick);
+    static constexpr unsigned fingerHouseTicks = 3339, fingerSecretTicks = 2896;
+    static Controls fingerHouse(unsigned tick);
+    static Controls fingerSecret(unsigned tick);
     static constexpr unsigned skyPipesTicks = 4985;
     static Controls skyPipes(unsigned tick);
     static constexpr unsigned waveRideTicks = 6614;
@@ -5737,6 +5740,8 @@ class Stage {
     void setRedTiles(bool solid);
     void setStairs(bool raised, unsigned step);
     void setTimedDoors(bool visible);
+    void setBlueTiles(bool active);
+    bool hubOpen = false;
     void advanceStairs(bool raised);
     bool advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight);
     size_t firstCurrent = 0, lastCurrent = 0;
@@ -6308,7 +6313,7 @@ public:
     struct Button {
         unsigned contacts = 0, remaining = 0;
         bool revealed = false, spent = false;
-        int drop = 0, speed = 0;
+        int drop = 0, speed = 0, shift = 0;
     };
     std::vector<Button> sandButtons;
     std::uint8_t castleSwitches = 0; // one permanent switch per puzzle view
@@ -6319,6 +6324,10 @@ public:
         bool raised = false;
     } stairs;
     bool timedDoors = false;
+    std::vector<std::int16_t> fingerAngles;
+    const Snowfield::FlyingCoin &hiddenBlock() const {
+        return snow.flying;
+    }
     unsigned short waterTimer = 0;
     unsigned waterTicks = 0, switchContacts = 0, submergedTicks = 0;
     static constexpr unsigned currentPauseTicks = 0x36 * 10;

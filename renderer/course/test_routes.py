@@ -810,6 +810,23 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for stone-tower')
 
+finger_house = route('finger-house')
+finger_secret = route('finger-house-secret')
+assert finger_house[:1493] == finger_secret[:1493]
+for name, replay, secret in [('finger-house', finger_house, False), ('finger-house-secret', finger_secret, True)]:
+    assert replay == route(name, '--course', '7-9')
+    result = dict(player='1992,224' if secret else '728,224', coins='1' if secret else '8', stomps='0', deaths='0',
+                  form='small', bonus_lives='0', final_course='7-9', final_area='3', final_view='1' if secret else '0',
+                  cleared='1', checkpoint='0', star_mask='0' if secret else '4', pipes='0', doors='3', side_exits='0',
+                  time_bonus='18050' if secret else '17550')
+    check_course_result(name, result)
+    for key in result:
+        try:
+            check_course_result(name, dict(result, **{key: 'wrong'}))
+        except SystemExit:
+            continue
+        raise AssertionError(f'Accepted incorrect {key} for {name}')
+
 sky_pipes = route('sky-pipes')
 assert sky_pipes == route('sky-pipes', '--course', '7-8')
 result = dict(player='1048,240', coins='21', stomps='0', deaths='0', form='small', bonus_lives='0',
@@ -1253,6 +1270,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (bomb_battery, 0xd172bb1c),
                        (battery_secret, 0x88574a44),
                        (stone_tower, 0x372f3b52),
+                       (finger_house, 0xf9d981b4),
+                       (finger_secret, 0xbccfeffc),
                        (sky_pipes, 0x25dfb564),
                        (wave_ride, 0x25809b0c),
                        (steer, 0x233961cc),

@@ -651,6 +651,7 @@ approach = (root / 'src/autoload_2/approach_target_values.cpp').read_text()
 tables(approach, ['gAngleByRatioTable'])
 parts.append(select(approach, r'^s16 ComputeAngleFromComponents\(.*?^\}').replace('FX_Div', 'pixelRatio'))
 parts.append(select(approach, r'^void ApproachTargetAngleByDivisorNoMin\(.*?^\}'))
+parts.append(select(approach, r'^s32 ApproachTargetAngleByDivisor\(.*?^\}'))
 parts.append(select(approach, r'^s32 ApproachTargetValueByFraction\(.*?^\}').replace('ScaleFixed12Rounded', 'scaled'))
 curve = (root / 'src/ov010/curve_weight.cpp').read_text()
 parts.append(select(curve, r'^s32 ComputeAngleFromSineRatio\(.*?^\}').replace(

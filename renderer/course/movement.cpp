@@ -390,6 +390,7 @@ void Stage::respawn(Form initial) {
     course = start;
     changes.clear();
     castleSwitches = 0;
+    hubOpen = false;
     outlines.clear();
     coinBlocks.clear();
     reserveBox = {reserveBox.power};
@@ -469,6 +470,9 @@ void Stage::place(const Course::Entrance *entry) {
         snow.reset(*course->snow, retryRoom != nullptr);
     } else if (!snow.drifts.empty()) {
         snow = {};
+    } else if (course->flyingSwitch) {
+        // A fresh visit to the lift room starts with an invisible block.
+        snow.flying = {};
     }
     tank = {};
     if (const auto &room = course->tankArena) {
@@ -652,11 +656,24 @@ void Stage::place(const Course::Entrance *entry) {
     jumpStage = jumpChain = turnTicks = turned = 0;
     dunes.assign(course->dunes.size(), Dune{roomRules.battery});
     sandButtons.assign(course->sandSwitches.size(), {});
+    fingerAngles.assign(course->fingers.size(), 0);
     if (course->mirrorChamber() || course->burnerHall()) {
         // Opening a brick and pressing its switch are separate events.
         const auto &at = course->sandSwitches.front();
         sandButtons.front().revealed = course->terrain.cells[(at.y + 16) / 16][at.x / 16] != 0x50;
         sandButtons.front().spent = castleSwitches & (1u << course->viewId);
+    }
+    // The permanent TileBlock in the five-door hall keeps its flag
+    // between views. A player may also leave after just hitting the brick.
+    if (auto index = course->stairs.doorSwitch; index && course->sandSwitches[*index].permanent) {
+        const auto &at = course->sandSwitches[*index];
+        auto &button = sandButtons[*index];
+        button.revealed = course->terrain.cells[(at.y + 16) / 16][at.x / 16] != 0x50;
+        if (hubOpen) {
+            button.contacts = 5;
+            button.remaining = 0x36 * 10;
+            setTimedDoors(true);
+        }
     }
     brickStep = brickDelay = 0;
     blueActive = false;
@@ -1325,8 +1342,8 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
     transit.targetY = y;
     if (source.door()) {
         door.entering = true;
-        door.house =
-            course->winterHouse() || course->ghostHouse() || course->ghostSideRoom() || course->ghostStairwell();
+        door.house = course->winterHouse() || course->fingerHouse() || course->ghostHouse() ||
+                     course->ghostSideRoom() || course->ghostStairwell();
         door.drop =
             (roomRules.battery && destination->mummyRoom()) || (course->skewerHall() && destination->skipperRoom()) ||
             (course->iceCastleHall() && destination->peteyRoom()) || (course->tankHall() && destination->tankRoom());
@@ -1551,19 +1568,31 @@ int Stage::Dune::line(int localX, int *angle, bool carried) const {
     return 0;
 }
 
-// Draw the two doors with six existing tiles each. The trigger is a
-// separate collider, so the display delay costs no actor submissions.
+void Stage::setBlueTiles(bool active) {
+    blueActive = active;
+    for (auto cell : course->blueTiles) {
+        auto from = blueActive ? cell.normal : cell.active;
+        if (course->terrain.cells[cell.row][cell.column] == from) {
+            replace(cell.column * tileSize, cell.row * tileSize, blueActive ? cell.active : cell.normal);
+        }
+    }
+}
+
+// Draw each door with six resident tiles. Its trigger is a separate
+// collider, so the display delay costs no actor submissions.
 void Stage::setTimedDoors(bool visible) {
     timedDoors = visible;
+    unsigned doorIndex = 0;
     for (auto index : course->passages) {
         const auto &entry = course->entrances[index];
         if (!entry.timed) {
             continue;
         }
+        const auto &background = course->doorBackgrounds[doorIndex++];
         for (unsigned i = 0; i < 6; ++i) {
             unsigned col = entry.x / 16 + i % 2;
             unsigned row = entry.y / 16 - 2 + i / 2;
-            course->terrain.cells[row][col] = std::uint16_t(visible ? 0x3a + i : 0);
+            course->terrain.cells[row][col] = std::uint16_t(visible ? 0x3a + i : background[i]);
             dirty.push_back({std::uint16_t(col), std::uint16_t(row)});
         }
     }
@@ -1603,7 +1632,7 @@ void Stage::advanceSand(const Body &before, bool lowering) {
     for (size_t i = 0; i < sandButtons.size(); ++i) {
         auto &state = sandButtons[i];
         const auto &at = course->sandSwitches[i];
-        int x = at.x * unit;
+        int x = at.x * unit + state.shift;
         if (state.spent) {
             continue;
         }
@@ -1628,7 +1657,7 @@ void Stage::advanceSand(const Body &before, bool lowering) {
         }
         bool overlap = p.x >= x - 4 * unit && p.x < x + 21 * unit;
         int surface = at.y + (state.drop >> 12) + (!at.hidden && !at.inverted && !course->ghostStairwell());
-        if (state.remaining && !--state.remaining) {
+        if (state.remaining && !at.permanent && !--state.remaining) {
             state.contacts = 0;
             if (at.blue && at.retracts) {
                 state.spent = true;
@@ -1657,6 +1686,7 @@ void Stage::advanceSand(const Body &before, bool lowering) {
                 continue;
             }
             state.remaining = duration;
+            hubOpen |= at.permanent;
         }
         // The lowering surface switches states on the event tick.
         // Displacement starts on its next update.
@@ -1739,12 +1769,14 @@ void Stage::advanceSand(const Body &before, bool lowering) {
     // No flag uses bit zero. Both P Switches keep it asserted while
     // active. Rewrite only on transitions and preserve pickups and hits.
     if (!course->blueTiles.empty() && blueActive != events[0]) {
-        blueActive = events[0];
-        for (auto cell : course->blueTiles) {
-            auto from = blueActive ? cell.normal : cell.active;
-            if (course->terrain.cells[cell.row][cell.column] == from) {
-                replace(cell.column * tileSize, cell.row * tileSize, blueActive ? cell.active : cell.normal);
-            }
+        setBlueTiles(events[0]);
+    }
+    if (!fingerAngles.empty()) {
+        auto &block = snow.flying.body;
+        for (size_t i = 0; i < fingerAngles.size(); ++i) {
+            auto at = course->fingers[i];
+            s16 angle = ComputeAngleFromComponents(block.y - (at.y + 12) * unit, at.x * unit - block.x) - 0x4000;
+            ApproachTargetAngleByDivisor(&fingerAngles[i], angle, 16, 0x2000, 0x100);
         }
     }
     if (course->stairs.event) {
@@ -2508,6 +2540,9 @@ void Stage::transfer() {
         }
         if (redTicks) {
             setRedTiles(false);
+        }
+        if (blueActive && course->fingerHouse()) {
+            setBlueTiles(false);
         }
         if (timedDoors) {
             setTimedDoors(false);
@@ -8157,6 +8192,160 @@ Controls Controls::bombBatterySecret(unsigned tick) {
                                      {12, 1},
                                      {475, 1, true}};
     return sprint<inputs>(tick - fork);
+}
+
+// World 7 Ghost House. Follow the hands to the moving switch block,
+// start the lifts and take the high door to the P Switch hall.
+Controls Controls::fingerHouse(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {60, 1, true},
+        {6, 1},
+        {6, 1, true},
+        {6, 1},
+        {12, -1},
+        {6, 0},
+        {6, -1},
+        {42, -1, true},
+        {6, -1},
+        {6, 0, true},
+        {6, -1},
+        {12, 1},
+        {6, -1, true},
+        {6, 1},
+        {55, 1, true, -1},
+        {20, -1, true, -1},
+        {5, -1, false, -1},
+        {5, 1, false, -1},
+        {184, 0},
+        {18, 1},
+        {48, 1, true},
+        {6, 1},
+        {6, 1, true},
+        {6, 1},
+        {30, -1},
+        {18, -1, true},
+        {24, 0, true},
+        {24, 1},
+        {6, -1, true},
+        {6, 0, true},
+        {6, -1, true},
+        {12, 0, true},
+        {6, -1},
+        {6, -1, true},
+        {18, 1},
+        {6, -1},
+        {18, 1},
+        {66, 1, true},
+        {6, 1},
+        {60, -1, true},
+        {6, 0},
+        {24, 1, true},
+        {24, -1, true},
+        {6, -1},
+        {18, 1, true},
+        {12, 0},
+        {6, 1, true},
+        {6, 0, true},
+        {6, 1, true},
+        {18, 0},
+        {6, 1},
+        {18, 0, true},
+        {42, -1, true},
+        {6, -1},
+        {18, 1, true},
+        {6, -1, true},
+        {6, 0},
+        {12, -1},
+        {24, 1, true},
+        {12, -1, true},
+        {6, 1},
+        {6, 1, true},
+        {18, 1},
+        {6, -1},
+        {6, -1, true},
+        {12, -1},
+        {10, 1, false, -1},
+        {20, -1, true, -1},
+        {30, 0, true, -1},
+        {5, 0, false, -1},
+        {187, 0},
+        {15, 1, true},
+        {5, 0, true},
+        {10, -1},
+        {5, -1, true},
+        {5, 1},
+        {5, -1},
+        {5, 1},
+        {5, -1, true},
+        {158, 1},
+        {27, 1, true},
+        {18, 1},
+        {108, 1, true},
+        {9, 1},
+        {7, 1, true},
+        {21, 1},
+        {21, 1, true},
+        {28, 1},
+        {196, 1, true},
+        {7, -1, true},
+        {7, 1},
+        {10, 1, true},
+        {10, 0},
+        {150, -1},
+        {10, 0},
+        {196, 1, false, -1},
+        {7, 0, false, -1},
+        {311, 0},
+        {57, 1},
+        {493, 1, true},
+    };
+    return sprint<inputs>(tick);
+}
+
+// Turn left at the P Switch and grow the vine to the secret door.
+Controls Controls::fingerSecret(unsigned tick) {
+    constexpr unsigned switchTick = 1493;
+    static constexpr Run left[] = {
+        {56, -1},
+        {7, 0},
+        {28, -1, true},
+        {7, -1},
+        {35, 0, true},
+        {7, -1},
+        {7, 0},
+        {7, -1, true},
+        {7, 0, true},
+        {42, 1},
+        {10, 1, true},
+        {10, -1, true},
+        {20, 1, true},
+        {10, -1, true},
+        {5, -1},
+        {10, -1, true},
+        {10, 0, true},
+        {17, 0},
+        {24, 1},
+        {12, 0, true},
+        {12, -1, true},
+        {24, 1},
+        {36, 0, true},
+        {6, 1},
+        {24, 1, true},
+        {6, 1},
+        {6, 1, false, -1},
+        {12, 1, true, -1},
+        {12, 1, false, -1},
+        {18, 1, true, -1},
+        {11, 1, false, -1},
+        {10, 1, true, -1},
+        {20, 1, false, -1},
+        {5, 1, true, -1},
+        {5, 0, false, -1},
+        {299, 0},
+        {70, 1},
+        {496, 1, true},
+    };
+    return tick < switchTick ? fingerHouse(tick) : sprint<left>(tick - switchTick);
 }
 
 // World 7-A. Climb through the connected pipes in the vertical room,
@@ -14932,7 +15121,7 @@ void Stage::step(Controls input) {
     } else if (course->waterSwitch && course->underwater) {
         advanceCurrentSwitch(before);
     }
-    if (!growingBlocks.empty()) {
+    if (!growingBlocks.empty() || course->flyingSwitch) {
         advanceBlocks(before, old.x, diving);
     }
     if (lowering && before.grounded && !p.grounded && p.vy > 0 && !groundTimer) {

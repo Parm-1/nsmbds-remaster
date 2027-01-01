@@ -444,6 +444,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.entrances.push_back(
             {word(e, 0), word(e, 2), e[8], e[18], e[14], e[15], dest, e[12], {word(e, 4), word(e, 6)}});
     }
+    // The hall uses standing arrivals for its two backtracking
+    // doors. The floor tile still accepts Up as a door action.
+    if (c.fingerHouse() && address.area == 2) {
+        for (auto &e : c.entrances) {
+            if (!e.type && e.targetArea && (e.id == 4 || e.id == 5)) {
+                e.type = 2;
+            }
+        }
+    }
     c.pipePoints.clear();
     if (c.skyPipes() && address.area == 2) {
         // Path entrances repurpose the area and course bytes for direction
@@ -843,6 +852,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.bricks = {};
     c.blueTiles.clear();
     c.stairs = {};
+    c.doorBackgrounds.clear();
+    c.fingers.clear();
+    c.flyingSwitch.reset();
     unsigned doorEvent = 0;
     unsigned placed = 0;
     for (size_t i = 0; i < c.objects; ++i) {
@@ -935,6 +947,34 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         unsigned kind = word(entry, 0);
+        if (c.fingerHouse()) {
+            if (x < c.left || x >= c.left + c.width || y < c.top || y >= c.top + c.height) {
+                continue;
+            }
+            unsigned event = word(entry, 6), param = dword(entry, 8);
+            if (kind == 0x124 && event && event <= 255 && param < 256) {
+                // FlagEntrance stores an entry ID in its settings. All
+                // five hub destinations use standing starts in this area.
+                require(c.find(param) && (!doorEvent || doorEvent == event), "Unknown Ghost House door");
+                doorEvent = event;
+                auto index = unsigned(c.entrances.size());
+                c.entrances.push_back({x, y, 256 + index, c.viewId, 2, 0, address.area, param, {}, true});
+                c.passages.push_back(index);
+            } else if (kind == 0x123 && param == 0x100000 && event) {
+                c.sandSwitches.push_back({{x, y - 16, event}, false, true, false, false, true});
+            } else if (kind == 0x6b && param == 0x100 && event) {
+                c.sandSwitches.push_back({{x, y, event}, false});
+            } else if (kind == 0x42 && !event && param == 0x100) {
+                c.sandSwitches.push_back({{x, y, 0}, false, false, false, true});
+            } else if (kind == 0x122 && event == 1 && param == 0x10110004) {
+                c.flyingSwitch = {x + 8, y + 16};
+                c.sandSwitches.push_back({{x, y - 16, event}, false, true});
+            } else if (kind == 0x109 && param == 1 && !event) {
+                c.fingers.push_back({x + 16, y + 16});
+            } else if (kind == 0x44 && event == 1 && param == 0x10000602) {
+                c.lifts.push_back({Course::Lift::Vertical, x, y, 48, 96, -1, 0x1000});
+            }
+        }
         // CloudPlatform's first control point lies eight pixels left of
         // the sprite. The wide landing cloud begins outside the view.
         if (kind == 0x143 &&
@@ -1245,7 +1285,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             address.area == 2 && kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
         }
-        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse() || c.graveyard()) &&
+        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse() || c.fingerHouse() ||
+             c.graveyard()) &&
             kind == 0x11c && !word(entry, 6) && !dword(entry, 8)) {
             c.pumpkins.push_back({x + 8, y + 16});
         }
@@ -1254,7 +1295,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Image-based BalloonTeresa. The large model and scripted
         // variants have separate movement, collision and resource rules.
-        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse() || c.graveyard()) &&
+        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse() || c.fingerHouse() ||
+             c.graveyard()) &&
             kind == 0x26 && !word(entry, 6) && !dword(entry, 8)) {
             c.boos.push_back({x + 8, y + 16});
         }
@@ -2432,7 +2474,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // Switch blocks are actor records. Their brick is absent from the
     // tile layer until the actor is instantiated.
     for (auto &button : c.sandSwitches) {
-        if (button.hidden) {
+        if (button.hidden && !c.flyingSwitch) {
             auto row = (button.y + 16) / 16, col = button.x / 16;
             require(unsigned(row) < std::size(t.cells) && unsigned(col) < std::size(t.cells[0]),
                     "Switch block outside tile map");
@@ -2484,15 +2526,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
     }
-    if (c.stairs.event) {
-        require(set == 0x17, "Unknown stair tileset");
-        if (doorEvent) {
-            auto it = std::ranges::find(c.sandSwitches, doorEvent, &Course::Switch::event);
-            require(it != c.sandSwitches.end() && it->hidden, "Missing timed door switch");
-            c.stairs.doorSwitch = it - c.sandSwitches.begin();
-        }
-        // The two timed openings occupy empty cells. The six panels
-        // of a regular house door are already in the resident atlas.
+    if (doorEvent) {
+        auto it = std::ranges::find(c.sandSwitches, doorEvent, &Course::Switch::event);
+        require(it != c.sandSwitches.end(), "Missing timed door switch");
+        c.stairs.doorSwitch = it - c.sandSwitches.begin();
+        // Some panels cover decorative posts. Restore the original
+        // tile IDs when the flag expires or the player leaves the room.
         for (auto index : c.passages) {
             const auto &entry = c.entrances[index];
             if (!entry.timed) {
@@ -2501,10 +2540,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             require(c.stairs.doorSwitch && entry.x >= c.left && entry.x + 32 <= c.left + c.width &&
                         entry.y >= c.top + 32 && entry.y + 16 <= c.top + c.height,
                     "Invalid timed door");
+            auto &background = c.doorBackgrounds.emplace_back();
             for (int i = 0; i < 6; ++i) {
-                require(!t.cells[entry.y / 16 - 2 + i / 2][entry.x / 16 + i % 2], "Occupied timed door");
+                background[i] = t.cells[entry.y / 16 - 2 + i / 2][entry.x / 16 + i % 2];
+                require(!t.flags[background[i]], "Occupied timed door");
+                writer.used.set(0x3a + i);
             }
         }
+    }
+    if (c.stairs.event) {
+        require(set == 0x17, "Unknown stair tileset");
         std::array<u8, 0x3400> images{};
         image(lookup(gTileImageFileIds, set), images.data(), images.size());
         bakeStairs(c, images, writer.used);
@@ -2723,14 +2768,16 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                              (room.finalHall() && (room.viewId == 6 || room.viewId == 7) && e.targetArea == 2));
             // The side rooms share an area but use separate views. Match
             // the return link before making a cross-area door traversable.
-            bool stairwell = room.ghostHouse() && e.timed && e.targetArea == 2 && e.targetId == 0;
+            bool stairwell = (room.ghostHouse() && e.timed && e.targetArea == 2 && e.targetId == 0) ||
+                             (room.fingerHouse() && ((room.address.area == 1 && e.targetArea == 2 && e.targetId == 0) ||
+                                                     (room.address.area == 2 && e.targetArea == 1 && !e.targetId)));
             // Two one-way doors lead to different views of the last area.
             // Each arrival has its own goal and no return passage.
-            bool outside =
-                e.door() && e.targetArea == 3 &&
-                ((room.winterHouse() && ((room.address.area == 1 && e.targetId == 0) ||
-                                         (room.address.area == 2 && room.viewId == 1 && e.targetId == 1))) ||
-                 (room.ghostStairwell() && e.targetId == 0) || (room.ghostHouse() && e.timed && e.targetId == 1));
+            bool outside = e.door() && e.targetArea == 3 &&
+                           ((room.winterHouse() && ((room.address.area == 1 && e.targetId == 0) ||
+                                                    (room.address.area == 2 && room.viewId == 1 && e.targetId == 1))) ||
+                            room.fingerHouse() || (room.ghostStairwell() && e.targetId == 0) ||
+                            (room.ghostHouse() && e.timed && e.targetId == 1));
             bool house = e.door() && !e.timed &&
                          ((room.ghostHouse() && e.targetArea == 2) || (room.ghostSideRoom() && e.targetArea == 1) ||
                           (room.winterHouse() && ((room.address.area == 1 && e.targetArea == 2) ||
@@ -2755,7 +2802,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             if (exit && exit->view == target->viewId &&
                 (exit->acceptsPassage(door) || (!door && plainPipeExit(*target, *exit))) &&
                 (!arena || target->towerBoss || target->bridge) &&
-                (!stairwell || (target->ghostStairwell() && !exit->type)) &&
+                (!stairwell || ((target->ghostStairwell() || target->fingerHouse()) && !exit->type)) &&
                 (!outside || (target->ghostExit() && exit->door() && target->viewId == e.targetId && target->goal &&
                               target->goal->secret == (e.targetId == 1))) &&
                 (!house || (exit->door() && exit->targetArea == room.address.area && exit->targetId == e.id &&

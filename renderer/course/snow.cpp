@@ -206,6 +206,37 @@ void Stage::advanceBlocks(const Body &before, int view, bool diving) {
         }
         return false;
     };
+    if (course->flyingSwitch) {
+        auto &f = snow.flying;
+        auto &b = f.body;
+        using Flying = Snowfield::FlyingCoin;
+        if (f.phase == Flying::Waiting) {
+            auto at = *course->flyingSwitch;
+            b = {at.x * unit, at.y * unit, -0xa00, 0};
+            f.phase = Flying::Flight;
+            f.hold = 0xc0;
+        }
+        if (f.phase == Flying::Flight) {
+            // FlyingBlock with the finger target bit suppresses the
+            // vertical wave. Selector one starts with half a period.
+            if (!--f.hold) {
+                f.hold = WaveHoldTimerStartValues[1];
+                b.vx = -b.vx;
+            }
+            b.x += b.vx;
+            if (p.vy < 0 && p.x > b.x - 14 * unit && p.x < b.x + 12 * unit && before.y - height() >= b.y &&
+                p.y - height() <= b.y) {
+                p.y = b.y + height();
+                p.vy = 0;
+                f.strike(true);
+                auto &button = sandButtons.front();
+                button.revealed = true;
+                button.shift = b.x - course->flyingSwitch->x * unit;
+            }
+        } else {
+            contact(b.x, b.x, b.y - 16 * unit, b.y - 16 * unit, b.y, b.y, f.rider, true);
+        }
+    }
     if (field && field->flyingCoin) {
         using Flying = Snowfield::FlyingCoin;
         auto &f = snow.flying;

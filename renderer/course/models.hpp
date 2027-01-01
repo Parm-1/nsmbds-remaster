@@ -71,6 +71,8 @@ class Models {
         g3::Actor bend;
     };
     std::unique_ptr<Winter> winter;
+    std::array<std::vector<g3::Actor>, 2> finger;
+    g3::Actor revealedBlock;
     std::array<g3::Actor, 2> growing;
     void drawGrowing(Course::Spawn, const Snowfield::Growing &, g3::Camera);
     void drawSnow(const Stage &, g3::Camera);

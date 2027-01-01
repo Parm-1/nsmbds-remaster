@@ -1551,6 +1551,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned warpWorld = 0;
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
+    bool hasFingers = false;
     bool hasSnails = false, hasBeetles = false, hasBuzzy = false, hasBats = false, winterRoom = false,
          hasHammer = false, hasThrower = false, hasBrothers = false, hasVolcano = false, hasSnake = false,
          hasBellows = false, shootingPlants = false;
@@ -1653,8 +1654,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             doors |= std::ranges::any_of(room->passages, [&](auto index) {
                 const auto &e = room->entrances[index];
-                return e.door() && (e.targetArea == room->address.area || room->ironHall() || room->ghostHouse() ||
-                                    room->ghostStairwell() || room->ghostSideRoom() || room->winterHouse());
+                return e.door() &&
+                       (e.targetArea == room->address.area || room->ironHall() || room->ghostHouse() ||
+                        room->ghostStairwell() || room->ghostSideRoom() || room->winterHouse() || room->fingerHouse());
             });
             hasBroozers |= !room->broozers.empty();
             hasCrows |= !room->crows.empty();
@@ -1714,6 +1716,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasBrothers |= !room->brothers.empty();
             hasThrower |= room->boomerangBro.has_value() || !room->brothers.empty();
             winterRoom |= room->snow.has_value();
+            hasFingers |= !room->fingers.empty();
             hasHammer |= room->snow && room->snow->hammerHere;
             for (auto &hopper : room->hoppers) {
                 stackHeights |= 1u << hopper.heads;
@@ -1772,8 +1775,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
                     room->groundPlants.size() + (room->hasPlantShots() ? Stage::maxPlantShots : 0) +
                     3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
-                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
-                    bool(room->waterSwitch || room->redSwitch));
+                    room->fingers.size() + bool(room->flyingSwitch) + 3 * room->currents.size() + room->dunes.size() +
+                    room->sandSwitches.size() + bool(room->water) + bool(room->waterSwitch || room->redSwitch));
         }
     }
     if (winterRoom) {
@@ -4390,6 +4393,30 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             return cache.append(p, 1.f);
         });
     }
+    if (hasFingers) {
+        // Finger::DrawObject applies the same eighth turn about X to
+        // both clips. Bake it once and share the meshes across the row.
+        Model hand(gpu, cart.file(FILE_ENEMY_FINGER_NSBMD), 0, 0x5e000, 0x15000);
+        auto clips = Resource{cart.file(FILE_ENEMY_FINGER_NSBCA)}.at(20);
+        constexpr unsigned parents[] = {0, 0};
+        for (unsigned i = 0; i < finger.size(); ++i) {
+            auto clip = clips.item(i);
+            auto &frames = finger[i];
+            frames.resize(clip.u16(4));
+            for (unsigned frame = 0; frame < frames.size(); ++frame) {
+                Pose p(Pose::View::Front);
+                for (int v : {4096, 0, 0, 0, 2896, 2896, 0, -2896, 2896}) {
+                    p.send(0x1a, v);
+                }
+                p.animate(clip, frame, parents, true);
+                hand.shape(p, 1, 0, 0);
+                auto &mesh = frames[frame];
+                mesh = cache.append(p, 1.f);
+                mesh.yaw = true;
+            }
+        }
+        revealedBlock = cache.quad(cache.sprite(gpu, blocks, 4 * 256), 0);
+    }
     if (winterRoom || hasGrowingBlocks) {
         // Slot 9, table 5 entries 19 and 20 (tile offsets 0x32 and 0x34).
         for (unsigned i = 0; i < 2; ++i) {
@@ -6463,9 +6490,28 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 mesh.scaleY = lift / float(Body::unit);
             }
         }
+        if (!stage.fingerAngles.empty()) {
+            const auto &f = stage.hiddenBlock();
+            bool tracking = f.phase == Snowfield::FlyingCoin::Flight;
+            for (size_t i = 0; i < stage.fingerAngles.size(); ++i) {
+                auto at = room.fingers[i];
+                if (outside(at, 32, 32)) {
+                    continue;
+                }
+                bool check = tracking && std::abs(f.body.x - at.x * Body::unit) < 32 * Body::unit;
+                const auto &poses = finger[check ? 0 : 1];
+                auto &mesh = visible.emplace_back(poses[stage.ticks % poses.size()]);
+                mesh.turn = fixedTurn(stage.fingerAngles[i]);
+                mesh.anchor = {float(at.x - int(view.x)), float(at.y - int(view.y)), 1, 0.66f};
+            }
+            if (f.phase == Snowfield::FlyingCoin::Used) {
+                add(revealedBlock, f.body, 1, 0.42f);
+            }
+        }
         for (size_t i = 0; i < stage.sandButtons.size(); ++i) {
             auto at = room.sandSwitches[i];
             const auto &state = stage.sandButtons[i];
+            at.x += state.shift >> 12;
             at.y += state.drop >> 12;
             if (outside(at, 24, 32) || (at.hidden && !state.revealed) || state.spent ||
                 (at.blue && at.retracts && state.remaining && state.remaining <= 540 - 8)) {

@@ -13019,6 +13019,72 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     return main.address;
 }
 
+static Address fingerHouseRoute(const Cartridge &cart) {
+    Level level(cart, {7, 9, 1});
+    auto &hub = level.start();
+    CHECK(level.areas().size() == 9 && hub.passages.size() == 5 && hub.doorBackgrounds.size() == 5);
+    CHECK(hub.terrain.cells[28][63] == 0x164 && hub.terrain.cells[30][63] == 0x174);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    for (bool secret : {false, true}) {
+        s.restart();
+        unsigned ticks = secret ? Controls::fingerSecretTicks : Controls::fingerHouseTicks;
+        bool climbed = false;
+        for (unsigned t = 1; t <= ticks; ++t) {
+            s.step(secret ? Controls::fingerSecret(t - 1) : Controls::fingerHouse(t - 1));
+            CHECK(!s.dying() && !s.deaths && s.cleared() == (t == ticks));
+            CHECK(s.starCoinMask == (!secret && t >= 2091 ? 4u : 0u));
+            CHECK(s.blueActive == (t >= 1493 && t < (secret ? 2168u : 2033u)));
+            climbed |= s.net.active;
+            if (t == 182 || t == 183) {
+                CHECK(s.timedDoors == (t == 183));
+                CHECK(hub.terrain.cells[28][63] == (t == 183 ? 0x3a : 0x164));
+            } else if (t == 269) {
+                CHECK(s.sandButtons.front().remaining == 540);
+            } else if (t == 455) {
+                CHECK(s.room().viewId == 2 && s.fingerAngles.size() == 14 && s.lifts.size() == 2);
+                CHECK(hub.terrain.cells[28][63] == 0x164 && hub.terrain.cells[30][63] == 0x174);
+            } else if (t == 536 || t == 537) {
+                CHECK(s.sandButtons.front().revealed == (t == 537));
+                CHECK((s.hiddenBlock().phase == Snowfield::FlyingCoin::Used) == (t == 537));
+                CHECK(!s.lifts.front().active);
+            } else if (t == 1050) {
+                CHECK(s.lifts.front().active && s.sandButtons.front().remaining);
+            } else if (t == 1493) {
+                CHECK(s.room().address.area == 2 && s.room().boos.size() == 2 && s.room().hasVine());
+                CHECK(s.room().terrain.cells[23][20] == 0x56 && s.room().terrain.cells[23][19] == 0x50);
+            } else if (secret && t == 1932) {
+                CHECK(s.net.vineX == 328 && s.room().terrain.cells[23][20] == 0x18);
+            } else if (secret && t == 2168) {
+                auto hall = level.destination(2, 0, true);
+                CHECK(hall && hall->terrain.cells[23][19] == 0x22);
+            }
+            for (const auto &actor : models.draw(s, s.camera())) {
+                CHECK(gpu.coverage.valid(actor));
+            }
+            s.dirty.clear();
+        }
+        CHECK(climbed == secret && s.doors == 3 && !s.transfers && !s.stomps && !s.atCheckpoint());
+        CHECK(s.room().goal->secret == secret && s.coins == (secret ? 1u : 8u));
+        CHECK(s.player.column() == (secret ? 1992 : 728) && s.player.row() == 224);
+        CHECK(s.goal.timeBonus == (secret ? 18050u : 17550u));
+    }
+    // Take the lower return door instead of starting the lifts.
+    s.restart();
+    for (unsigned t = 0; t < 455; ++t) {
+        s.step(Controls::fingerHouse(t));
+    }
+    s.player = {448 * Body::unit, 496 * Body::unit, 0, 2 * Body::unit, true};
+    for (unsigned t = 0; t < 300 && s.doors < 2; ++t) {
+        s.step({0, true, false, -1});
+    }
+    CHECK(&s.room() == &hub && s.timedDoors && hub.terrain.cells[28][63] == 0x3a);
+    s.restart();
+    CHECK(!s.timedDoors && !s.doors && hub.terrain.cells[28][63] == 0x164);
+    return hub.address;
+}
+
 static Address skyPipesRoute(const Cartridge &cart) {
     Level level(cart, {7, 8, 1});
     CHECK(level.areas().size() == 3);
@@ -14539,6 +14605,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
+    clears.push_back(fingerHouseRoute(cart));
     clears.push_back(skyPipesRoute(cart));
     clears.push_back(waveRideRoute(cart));
     clears.push_back(steerRoute(cart));
@@ -14584,7 +14651,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=26 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=27 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
