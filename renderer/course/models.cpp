@@ -5194,12 +5194,12 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
             }
         }
         for (auto &pad : stage.launchers) {
-            float x = pad.top.x - int(view.x), y = pad.top.y + 12 - int(view.y);
-            if (x < -22 || x > 278 || y < -16 || y > 216) {
+            int x = pad.top.x - int(view.x), y = pad.top.y + 12 - int(view.y);
+            if (unsigned(x + 22) > 300 || unsigned(y + 16) > 232) {
                 continue;
             }
             auto draw = launcher;
-            draw.anchor = {x, y, 1, 0.56f};
+            draw.anchor = {float(x), float(y), 1, 0.56f};
             draw.turn = fixedTurn(pad.returning ? pad.angle : stage.spin.idleAngle);
             draw.scaleY = -pad.depression / 4096.f;
             visible.push_back(draw);
@@ -5300,12 +5300,14 @@ void Models::drawMushrooms(const Stage &stage, g3::Camera view) {
         }
     }
     for (auto &s : stage.activeSprings()) {
-        float x = s.x - view.x, y = s.y - view.y;
-        if (x < -48 || x > 304 || y < -s.height - 12 || y > 196) {
+        // The camera origin is unsigned. A spring can still overlap the
+        // viewport after its attachment point leaves the top or left.
+        int x = s.x - int(view.x), y = s.y - int(view.y);
+        if (unsigned(x + 48) > 352 || y < -s.height - 12 || y > 196) {
             continue;
         }
         auto draw = springs[s.height / 16 - 1];
-        draw.anchor = {x, y, 1, 0.65f};
+        draw.anchor = {float(x), float(y), 1, 0.65f};
         draw.scaleY = s.displacement / 4096.f;
         visible.push_back(draw);
     }

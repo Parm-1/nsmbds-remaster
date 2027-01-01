@@ -1880,7 +1880,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // Both use the top surface as their origin in course space.
         // RotatingPlatform::TryInitOnCreate uses the flag handles.
         // The submerged room's 0x1800 pad has no enabling flag.
-        if (kind == 0x5f && !word(entry, 6) && (!dword(entry, 8) || (c.spinRiver() && dword(entry, 8) == 0x1800))) {
+        if (kind == 0x5f && !word(entry, 6) &&
+            (!dword(entry, 8) || ((c.spinRiver() || c.skySpin()) && dword(entry, 8) == 0x1800))) {
             c.launchers.push_back({x + 8, y});
         }
         // The upright P Switches in 4-6, 4-A, 5-A and 5-B are single-use. Both the brick
@@ -2062,10 +2063,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.tornadoCourse() ||
         c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() ||
         c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() ||
-        c.hasVine() || c.skyVine() || c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() ||
-        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() ||
-        c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
-        c.vineSwamp() || !c.ropes.empty()) {
+        c.hasVine() || c.skySpin() || c.skyVine() || c.iceFields() || c.brickCourse() || c.cliffCourse() ||
+        c.tideCourse() || c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() ||
+        c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() ||
+        c.snakeTower() || webs || c.vineSwamp() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

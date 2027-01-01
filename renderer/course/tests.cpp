@@ -2864,6 +2864,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool swampRide = mode == "--verify-swamp-ride";
     bool cloudClimb = mode == "--verify-cloud-climb";
     bool eelCrossing = mode == "--verify-eel-crossing";
+    bool skySpin = mode == "--verify-sky-spin";
     bool skySecret = mode == "--verify-sky-vine-secret";
     bool skyVine = skySecret || mode == "--verify-sky-vine";
     bool vineWheels = mode == "--verify-vine-wheels";
@@ -3002,11 +3003,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = skyVine || swingPath || cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges ||
-                    wigglerTrail || swampRide || sandSpin || brickRun || vineRoom || pulseCaps || iceFields ||
-                    spinRiver || sharks || striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) ||
-                    iceGate || shaft || reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud ||
-                    chute || oasis || wheels || blocks || drift || iron || shore;
+    bool isolated = skySpin || skyVine || swingPath || cloudClimb || eelCrossing || vineWheels || deepSwamp ||
+                    bombBridges || wigglerTrail || swampRide || sandSpin || brickRun || vineRoom || pulseCaps ||
+                    iceFields || spinRiver || sharks || striders || jumpingFish || pipeMaze || warp ||
+                    (mirror && !rescueRun) || iceGate || shaft || reserve || (treetops && !treetopsRun) || hall ||
+                    walls || desert || cloud || chute || oasis || wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -3023,7 +3024,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
     Level level(cart,
-                {skyVine ? 7u
+                {skySpin || skyVine ? 7u
                  : (mirror || snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray ||
                     crusher || cistern || graveyard) &&
                          !fenceRun
@@ -3043,7 +3044,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : vineWheels                             ? 7u
                  : deepSwamp || skyVine                   ? 6u
                  : bombBridges                            ? 5u
-                 : wigglerTrail                           ? 4u
+                 : wigglerTrail || skySpin                ? 4u
                  : sandSpin || brickRun                   ? 7u
                  : vineRoom                               ? 5u
                  : pulseCaps                              ? 5u
@@ -3377,6 +3378,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (eelCrossing) {
         ticks = Controls::eelCrossingTicks;
         controls = Controls::eelCrossing;
+    } else if (skySpin) {
+        ticks = Controls::skySpinTicks;
+        controls = Controls::skySpin;
     } else if (skyVine) {
         ticks = skySecret ? Controls::skyVineSecretTicks : Controls::skyVineTicks;
         controls = skySecret ? Controls::skyVineSecret : Controls::skyVine;
@@ -3555,6 +3559,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 4 && !stage.sideExits);
         CHECK(stage.starCoinMask == 7 && stage.coins == 26 && stage.stomps == 1);
         CHECK(stage.player.column() == 680 && stage.player.row() == 240);
+    } else if (skySpin) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.room().goal && !stage.room().goal->secret && stage.room().viewId == 1);
+        CHECK(stage.transfers == 1 && !stage.sideExits && stage.starCoinMask == 7 && stage.coins == 17);
+        CHECK(stage.player.column() == 2136 && stage.player.row() == 560);
     } else if (skyVine) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && stage.room().goal->secret == skySecret &&
@@ -4302,6 +4311,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-swamp-ride",
     "--verify-cloud-climb",
     "--verify-eel-crossing",
+    "--verify-sky-spin",
     "--verify-sky-vine",
     "--verify-sky-vine-secret",
     "--verify-vine-wheels",

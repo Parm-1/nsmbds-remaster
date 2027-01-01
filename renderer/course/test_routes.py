@@ -780,6 +780,18 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for vine-wheels')
 
+sky_spin = route('sky-spin')
+assert sky_spin == route('sky-spin', '--course', '7-4')
+result = dict(player='2136,560', coins='17', stomps='0', deaths='0', form='small', bonus_lives='0',
+              final_course='7-4', final_area='1', final_view='1', cleared='1', checkpoint='1', star_mask='7', pipes='1', side_exits='0')
+check_course_result('sky-spin', result)
+for key in result:
+    try:
+        check_course_result('sky-spin', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for sky-spin')
+
 pulse_caps = route('pulse-caps')
 assert pulse_caps == route('pulse-caps', '--course', '5-5')
 result = dict(player='3384,480', coins='10', stomps='1', deaths='0', form='small', bonus_lives='0',
@@ -1139,6 +1151,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (sky_vine, 0x9ac708b7),
                        (sky_secret, 0x336ec63),
                        (vine_wheels, 0xf9f4e4aa),
+                       (sky_spin, 0xb9a0d177),
                        (pulse_caps, 0xaceac354),
                        (ice_fields, 0xeebd4fcc),
                        (spin_river, 0x225814ec),

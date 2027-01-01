@@ -12860,6 +12860,58 @@ static Address eelCrossingRoute(const Cartridge &cart) {
     return level.start().address;
 }
 
+static Address skySpinRoute(const Cartridge &cart) {
+    Level level(cart, {7, 4, 1});
+    auto &main = level.start();
+    CHECK(main.skySpin() && main.checkpoint && main.starCoins.size() == 3);
+    CHECK(main.launchers.size() == 10 && main.springs.size() == 7 && main.ring);
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    // The spring at (200, 1728) extends in both directions. Its
+    // origin can be outside the camera even while the mesh overlaps.
+    auto seesSpring = [&](int x, int y) {
+        auto view = s.camera();
+        view.x = 200 - x;
+        view.y = 1728 - y;
+        return std::ranges::any_of(models.draw(s, view), [&](const auto &draw) {
+            return draw.anchor[0] == x && draw.anchor[1] == y && draw.anchor[3] == 0.65f;
+        });
+    };
+    CHECK(seesSpring(-24, 32) && seesSpring(48, -12) && seesSpring(-24, -12));
+    CHECK(!seesSpring(-49, 32) && !seesSpring(48, -49));
+
+    unsigned launches = 0;
+    for (unsigned t = 1; t <= Controls::skySpinTicks; ++t) {
+        bool driven = s.spin.driven;
+        s.step(Controls::skySpin(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::skySpinTicks));
+        CHECK(s.atCheckpoint() == (t >= 2178));
+        CHECK(s.starCoinMask == (t < 895 ? 0u : t < 1330 ? 1u : t < 2871 ? 3u : 7u));
+        CHECK(s.transfers == unsigned(t >= 3311) && s.room().viewId == s.transfers);
+        launches += driven && s.spin.active;
+        if (t == 1218 || t == 2005 || t == 2122 || t == 2819 || t == 3170) {
+            CHECK(s.spin.active && s.player.vy == -0x4000);
+        } else if (t == 2454) {
+            CHECK(!s.spin.active && s.player.vy == -0x4000);
+        } else if (t == 3311) {
+            CHECK(!s.spin.active && s.launchers.size() == 2 && s.springs.empty());
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(launches == 8 && s.coins == 17 && !s.extraLives);
+    CHECK(s.room().goal && !s.room().goal->secret && s.goal.points == 400 && !s.sideExits);
+    CHECK(s.player.column() == 2136 && s.player.row() == 560);
+    s.restart();
+    CHECK(&s.room() == &main && !s.spin.active && !s.spin.driven && !s.starCoinMask && !s.atCheckpoint());
+    CHECK(std::ranges::all_of(s.launchers,
+                              [](const auto &pad) { return !pad.occupied && !pad.returning && !pad.depression; }));
+    return main.address;
+}
+
 static Address skyVineRoute(const Cartridge &cart) {
     Level level(cart, {7, 6, 1});
     auto &main = level.start();
@@ -13956,6 +14008,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(eelCrossingRoute(cart));
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
+    clears.push_back(skySpinRoute(cart));
     clears.push_back(skyVineRoute(cart));
     clears.push_back(vineWheelsRoute(cart));
     clears.push_back(deepSwampRoute(cart));
@@ -13994,7 +14047,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=18 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=19 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

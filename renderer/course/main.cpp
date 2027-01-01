@@ -133,6 +133,7 @@ constexpr Route routes[] = {
     {"wiggler-trail", Controls::wigglerTrail, Controls::wigglerTrailTicks, "4-4"},
     {"bomb-bridges", Controls::bombBridges, Controls::bombBridgesTicks, "4-5"},
     {"deep-swamp", Controls::deepSwamp, Controls::deepSwampTicks, "4-6"},
+    {"sky-spin", Controls::skySpin, Controls::skySpinTicks, "7-4"},
     {"sky-vine", Controls::skyVine, Controls::skyVineTicks, "7-6"},
     {"sky-vine-secret", Controls::skyVineSecret, Controls::skyVineSecretTicks, "7-6"},
     {"vine-wheels", Controls::vineWheels, Controls::vineWheelsTicks, "4-7"},
@@ -289,7 +290,7 @@ struct Options {
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
                         "sand-spin, swing-path, swamp-ride, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, "
-                        "deep-swamp, sky-vine, sky-vine-secret, vine-wheels, brick-run, "
+                        "deep-swamp, sky-spin, sky-vine, sky-vine-secret, vine-wheels, brick-run, "
                         "pulse-caps-stars, "
                         "pulse-caps, "
                         "ice-fields, "
@@ -481,7 +482,8 @@ struct Options {
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|swing-path|swamp-ride|cloud-climb|"
-                       "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|sky-vine|sky-vine-secret|vine-wheels|brick-"
+                       "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|sky-spin|sky-vine|sky-vine-secret|vine-"
+                       "wheels|brick-"
                        "run|pulse-"
                        "caps-stars|"
                        "pulse-caps|"
