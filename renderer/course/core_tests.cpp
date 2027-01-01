@@ -16344,7 +16344,9 @@ static void benchmarkModels(const Cartridge &cart) {
                   << " indices=" << expected[1] << " poses=" << expected[2] << " samples=" << samples.size()
                   << " median_cpu_ms=" << samples[samples.size() / 2] << '\n';
     };
+    measure("balance", {8, 5, 1}, 1);
     measure("reef", {3, 3, 1}, 1);
+    measure("swim-carry", {2, 4, 1}, 1);
     measure(reefReplay.name, {1, 1, 1}, reefReplay.count);
 }
 

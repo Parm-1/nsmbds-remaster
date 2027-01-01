@@ -1191,6 +1191,7 @@ struct Cache {
         return finish(a, base);
     }
 
+    template <bool fixedUV = false>
     g3::Actor append(Pose &pose, float scale, size_t fixedVertices = 0) {
         unsigned base = vertices.size();
         auto f = pose.geometry.frame();
@@ -1212,7 +1213,7 @@ struct Cache {
             if (fixedVertices) {
                 v.position[3] = i < fixedVertices ? 0.f : 1.f;
             }
-            remap[i] = table.insert(vertices, base, v);
+            remap[i] = fixedUV ? table.insertTextured(vertices, base, v) : table.insert(vertices, base, v);
         }
         g3::Actor a{unsigned(indices.size()), unsigned(f.indices.size()), {}};
         indices.resize(indices.size() + f.indices.size());
@@ -1620,7 +1621,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool wheels = false, boardPresent = false, hasShaft = false, shifting = false, squares = false, balls = false,
          pendulum = false, bossDoor = false;
     size_t capacity = 0;
+    size_t linkedCourses = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
+        linkedCourses += at != &level;
         for (auto &room : at->areas()) {
             launches |= !room->launchers.empty();
             if (room->warp) {
@@ -1871,6 +1874,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     auto headBank = Model::upload(gpu, headData, 0x8000, 0x2000);
     Model enemy(gpu, cart.file(FILE_ENEMY_KURIBO_NSBMD), 0, 0x10000, 0x4000);
     Cache cache;
+    // Each joint key adds about 1,020 vertices across both player sizes.
+    // Reserve in units of 1,024 vertices, rounding up the larger banks
+    // (88 carry keys, 28 swimming carry keys). Allow for shared props
+    // plus a smaller increment per linked course. These are hints only.
+    size_t vertexBlocks = 64 + (carry ? 96 : 0) + (swimming ? 48 : 0) + (swimCarry ? 32 : 0);
+    vertexBlocks += (ledges ? 64 : 0) + (warpWorld ? 96 : 0) + 32 * linkedCourses;
+    cache.vertices.reserve(1024 * vertexBlocks);
     // The two models share their TEX0 banks. Only the larger body
     // uses joint 8 as the initial matrix for its display list.
     auto poses = [&](Character &character, bool big, bool squatOnly = false) {
@@ -1883,7 +1893,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             // The large mesh stores the eye shape second.
             head.shape(p, 15, big, 0);
             head.shape(p, 15, !big, 4);
-            return cache.append(p, big ? 2.f : 1.125f);
+            // Body and head keep the same texture coordinates across poses.
+            return cache.append<true>(p, big ? 2.f : 1.125f);
         };
         if (squatOnly) {
             character.stoop = player(motion, 14, 0);

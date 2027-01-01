@@ -1,4 +1,5 @@
 #include "g3/geometry.hpp"
+#include "g3/vertex_table.hpp"
 #include "g3_ports.hpp"
 #include "g3_state.h"
 #include "check.hpp"
@@ -198,7 +199,38 @@ static void lighting() {
     CHECK(f.vertices[2].rgba == 0xff800000);
 }
 
+static void texturedVertices() {
+    g3::VertexTable table;
+    std::vector<g3::Vertex> vertices(3);
+    const unsigned base = vertices.size();
+    g3::Vertex a{{1, 2, 3, 1}, 0.5f, -1, 0xff112233, 7, 9};
+    // All of these share a UV bucket. Positions can converge in one
+    // pose, but lighting and material boundaries must still survive.
+    table.reset(6);
+    auto insert = [&](g3::Vertex v) { return table.insertTextured(vertices, base, v); };
+    CHECK(insert(a) == 0);
+    auto b = a;
+    b.position[0] = 2;
+    CHECK(insert(b) == 1);
+    auto c = a;
+    c.rgba ^= 1;
+    CHECK(insert(c) == 2);
+    auto d = a;
+    d.texture += 1;
+    CHECK(insert(d) == 3);
+    auto e = a;
+    e.paletteMode += 1;
+    CHECK(insert(e) == 4);
+    CHECK(insert(a) == 0 && insert(b) == 1 && insert(e) == 4);
+    CHECK(vertices.size() == base + 5);
+    table.reset(2);
+    unsigned next = vertices.size();
+    CHECK(table.insertTextured(vertices, next, b) == 0);
+    CHECK(table.insertTextured(vertices, next, a) == 1);
+}
+
 int main() {
+    texturedVertices();
     lighting();
     indexedShapes();
     neutralLighting();

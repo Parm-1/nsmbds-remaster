@@ -2930,7 +2930,13 @@ On Linux x86-64 with GCC 14.2 at `-O3`, Callgrind counted instructions from the 
 
 The texture and palette writes, vertices, indices and pose tables matched byte for byte for a direct World 3-3 start and each route length from one through 19 courses. The [geometry tests](../tests/geometry.cpp) also compare indexed triangles, material changes and the state inherited by the next shape against the original decoder.
 
-Measure this part of loading on your CPU from the repository root with your own USA cartridge dump.
+#### Measuring player animation load time
+
+Body and head vertices move as the player changes pose. Their texture coordinates stay fixed. The [vertex table](../include/g3/vertex_table.hpp) uses those coordinates to find candidates and compares all 36 bytes before reusing a projected vertex. Two joints that meet in one pose can still separate in the next.
+
+The loader estimates temporary vertex capacity from the animation banks and the number of linked courses. Both player sizes together add about 1,020 vertices per key. For example, World 8-5 uses 138,656 vertices. Reserving 163,840 slots up front avoids repeatedly copying the growing array. The array can grow if the estimate is low. Only the filled portion reaches the graphics backend.
+
+Run the model benchmark from the repository root with your own USA cartridge dump. The four cases cover ground carries in World 8-5, swimming in World 3-3, both sets of carrying animations in World 2-4 and 19 courses loaded together in `reef-run`.
 
 ```sh
 build/linux/course/g3_course_core_tests --benchmark-models "$rom"
@@ -4076,7 +4082,7 @@ Automatic and instanced modes use the same bounds calculation for tile coverage 
 
 The portable model loader keeps lighting channels ready between material writes. For a single white light in slot zero with grayscale ambient and diffuse colors and no specular or emission term, it evaluates brightness once and copies the rounded result to all three channels. Changes to light color or material take effect on the next normal. The light mask still latches at the start of each primitive. Other materials process enabled lights in register order and skip the specular calculation for a zero coefficient. This work occurs when preparing poses on the CPU, before the Vulkan mesh upload.
 
-When compacting a pose, the loader chooses a lookup bucket from the vertex position. It still compares all 36 bytes before reusing a vertex so texture seams, normals, colors and materials stay distinct.
+When compacting a pose, the loader chooses a lookup bucket from the vertex position or, for the [player body and head](#measuring-player-animation-load-time), the texture coordinates. It still compares all 36 bytes before reusing a vertex so texture seams, normals, colors and materials stay distinct.
 
 The [vertex shader](../shaders/actor.vert) reads 28 bytes per instance for the transform, palette and animation flags. In automatic and fixed modes, a 20-byte indirect command precedes each instance in a 48-byte record. Instanced mode writes separate commands with the first instance and instance count. Both streams occupy the same upload allocation. Devices with multi-draw indirect and indirect first instances can issue adjacent draws that share a scissor in one call. Other Vulkan 1.1 devices use a single indirect draw or direct indexed draws with the same instance ranges.
 
