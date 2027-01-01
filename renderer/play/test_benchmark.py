@@ -504,9 +504,28 @@ class CourseBenchmark(unittest.TestCase):
         self.assertEqual(calls, ds + [True, True] + ds)
         cpu = sum((180 if skip == 8306 else 90) * n for skip, n in segments) / ticks
         self.assertIn(f'Median process_cpu_us per tick  melonDS {cpu:.2f}  g3_course 90.00', log.getvalue())
+        self.assertIn(f'Native process CPU time per tick vs melonDS  {90 / cpu - 1:+.1%}', log.getvalue())
         if window:
+            self.assertNotIn('headless throughput', log.getvalue())
             self.assertIn('Median paced_us per tick  melonDS 20000.00  g3_course 100.00', log.getvalue())
             self.assertIn('Median ticks/s  melonDS 50.00', log.getvalue())
+
+    def test_course_report(self):
+        def row(us, cpu):
+            return dict(main_cpu_us=1, process_cpu_us=cpu, mean_us=us)
+
+        samples = {'melonDS': [row(6000, 5000), row(10000, 7000)],
+                   'g3_course': [row(500, 800), row(1500, 1000)]}
+        with redirect_stdout(StringIO()) as log:
+            benchmark.report_course(samples, None)
+        self.assertIn('Native headless throughput vs melonDS  8.00x', log.getvalue())
+        self.assertIn('Observed range over 2 pairs  6.67x to 12.00x', log.getvalue())
+        self.assertIn('Native process CPU time per tick vs melonDS  -85.0%', log.getvalue())
+        self.assertIn('melonDS 125.0  g3_course 1000.0', log.getvalue())
+        for invalid in (0, -1, float('nan'), float('inf')):
+            samples['g3_course'][0] = row(invalid, 1)
+            with self.assertRaises(SystemExit), redirect_stdout(StringIO()):
+                benchmark.report_course(samples, None)
 
     def test_alternating_order(self):
         self.compare()

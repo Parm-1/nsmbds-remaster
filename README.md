@@ -327,6 +327,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 The [cannon replays](renderer/course/README.md#warp-cannons) use the native course benchmark. The five mapped rooms take 726 ticks each. The spare room takes 786.
 
+The headless report divides the median melonDS time per gameplay tick by the native median. A value of 2× means twice the throughput for that replay. The range shows the smallest and largest ratios observed in paired runs. Negative process CPU changes mean the native player used less CPU time per tick, including software Vulkan workers. The paced window test reports actual tick rates and CPU time because the frame limiter caps throughput.
+
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames at the castle drop, the beach pipes and the tower arena door. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
 ## How the Vulkan renderer reduces work

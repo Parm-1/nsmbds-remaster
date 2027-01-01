@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Benchmark the DS graphics backends or run the standalone course with matching inputs."""
 import argparse
+import math
 from pathlib import Path
 import re
 import statistics
@@ -798,15 +799,40 @@ def compare_course(args, player, movie):
             if expected.setdefault(name, signature) != signature:
                 raise SystemExit(f'{name} device, state or pixels changed across runs. Discarding timings.')
             samples[name].append(fields)
+    report_course(samples, window)
+
+
+def report_course(samples, window):
+    """Compare whole players over the same inputs, after repeatability checks."""
+    medians = {}
     for metric in ('main_cpu_us', 'process_cpu_us', 'mean_us'):
-        medians = [f'{name} {statistics.median(float(f[metric]) for f in group):.2f}'
-                   for name, group in samples.items()]
+        values = {}
+        for name, group in samples.items():
+            times = [float(f[metric]) for f in group]
+            if any(not math.isfinite(t) or t < 0 or (metric == 'mean_us' and t == 0) for t in times):
+                raise SystemExit(f'Invalid {name} {metric}. Discarding timings.')
+            values[name] = statistics.median(times)
+        medians[metric] = values
         label = 'paced_us' if window and metric == 'mean_us' else metric
-        print(f'Median {label} per tick  ' + '  '.join(medians))
+        print(f'Median {label} per tick  ' + '  '.join(f'{k} {v:.2f}' for k, v in values.items()))
+    cpu = medians['process_cpu_us']
+    if cpu['melonDS']:
+        change = cpu['g3_course'] / cpu['melonDS'] - 1
+        print(f'Native process CPU time per tick vs melonDS  {change:+.1%}')
     if window:
+        # Pacing intentionally limits both players. It cannot measure headroom.
         print('Median ticks/s  ' + '  '.join(
             f'{name} {statistics.median(1e6 / float(f["mean_us"]) for f in group):.2f}'
             for name, group in samples.items()))
+        return
+    elapsed = medians['mean_us']
+    print('Ticks/s from median elapsed time  ' + '  '.join(f'{k} {1e6 / v:.1f}' for k, v in elapsed.items()))
+    ratio = elapsed['melonDS'] / elapsed['g3_course']
+    print(f'Native headless throughput vs melonDS  {ratio:.2f}x')
+    if len(samples['melonDS']) > 1:
+        pairs = [float(ds['mean_us']) / float(native['mean_us'])
+                 for ds, native in zip(samples['melonDS'], samples['g3_course'])]
+        print(f'Observed range over {len(pairs)} pairs  {min(pairs):.2f}x to {max(pairs):.2f}x')
 
 
 def main():
