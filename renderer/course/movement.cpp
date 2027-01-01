@@ -13945,6 +13945,12 @@ void Stage::resolveShellHits(bool afterPlayer) {
             if (&other == &shell || other.phase == Phase::Flipped || !overlaps(other.body, koopaBox(other))) {
                 continue;
             }
+            // Active slides share the same update pass. An earlier
+            // shell already tested this pair or spent its hit on a
+            // walker. Newly kicked shells (age zero) skipped that test.
+            if (other.phase == Phase::Slide && other.age && &other < &shell) {
+                continue;
+            }
             int dx = other.body.x - b.x;
             if (course->wrapMask != -1) {
                 int half = (course->wrapMask + 1) / 2;

@@ -2811,6 +2811,21 @@ static void shellChains() {
         CHECK(s.koopas[0].chain == hit && !s.extraLives && s.enemies.empty());
     }
 
+    s.koopas.push_back({{s.koopas[0].body.x + 12 * u, 160 * u}, true, -1});
+    s.step({});
+    CHECK(s.extraLives == 1 && s.koopas[0].chain == 8 && s.koopas.back().phase == Phase::Flipped);
+
+    // The first shell hits a Goomba. Its collider stays disabled for
+    // the rest of the tick, even when a second shell reaches it.
+    s.restart();
+    s.koopas = {slide(80, 1), slide(100, -1)};
+    s.enemies.emplace_back(78 * u, 160 * u);
+    s.step({});
+    CHECK(s.enemies.empty() && s.koopas[0].chain == 1 && !s.koopas[1].chain);
+    CHECK(s.koopas[0].phase == Phase::Slide && s.koopas[1].phase == Phase::Slide);
+    s.step({});
+    CHECK(s.koopas[0].phase == Phase::Flipped && s.koopas[1].phase == Phase::Flipped);
+
     // Compact a culled entry before resolving a hit. Reverse the
     // storage order to check both directions through the active list.
     for (int sign : {-1, 1}) {
