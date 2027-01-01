@@ -20,6 +20,24 @@ Green tiles mark clears, red flags mark secret exits and the three coin slots sh
 
 The [selector](selector.cpp) reads the 85 playable map nodes in the order generated from the decompilation. It rebuilds availability on opening and uses the existing Vulkan display path for a 256 × 192 menu. Gameplay stops while the window waits for events. Navigating the menu reads no course data from the cartridge. The selected course loads on confirmation.
 
+### Star Coin gates
+
+Press **M** and select a gold coin tile. **Enter** asks whether to spend five Star Coins. Press **Enter** again to open the path or **Esc** to cancel. Buying the path keeps the selector open. Press **Enter** on the unlocked course to play. **M** returns to the current attempt. A purchase leaves your resume point, inventory and earned coin history intact.
+
+The coin icon shows all Star Coins earned on completed courses. **LEFT** shows what you can still spend after a purchase. Recollecting a remembered Star Coin never increases this balance. With `--progress`, the purchase is saved immediately. If the write fails, the path stays closed and your balance stays intact. Resolve the problem and press Enter to retry.
+
+| Course | Cartridge slot | When the board appears |
+|---|---|---|
+| 1-A | 1-6 | Clear 1-4 |
+| 3-A | 3-4 | Reach World 3 |
+| 4-A | 4-7 | Clear World 4 Tower |
+| 5-A | 5-5 | Clear 5-1 |
+| 5-B | 5-6 | Clear World 5 Tower normally |
+| 6-A | 6-7 | Reach World 6 |
+| 6-B | 6-8 | Clear the second World 6 Tower |
+
+The [build script](port.py) extracts the seven course gates, their prices and approach paths from the [decompilation](../../src/ov008/world_map_scene.cpp). The selector skips gates leading to Toad Houses. It calculates the spendable balance from earned Star Coins and purchased paths when you use the selector. The gameplay loop keeps its original collection counters.
+
 ### Native course saves
 
 Use the same command to start a new campaign or continue the last one. Choose a different filename for another player.
@@ -34,14 +52,14 @@ Add `--course 7-4` to revisit a course using your saved inventory. Your next cle
 
 **If saving fails**, the game stays open. Check the terminal, fix the problem and press **S** at the clear prompt. Keep the file in a writable directory. The player creates an adjacent `.tmp` file exclusively, closes it, checks that the previous record is unchanged and renames it into place. If a crash leaves a temporary file, close all players and move the temporary file aside before retrying. A changed or damaged record is never silently reset. Use a different filename to start fresh.
 
-The [native format](progress.cpp) is separate from the DS player's `.g3.sav`. Version 1 uses a 124-byte little-endian record for the USA A2DE cartridge. It stores normal and secret clears and three Star Coin bits per course, plus a CRC-32 for accidental corruption. The selector uses these flags even when progress is kept only in memory.
+The [native format](progress.cpp) is separate from the DS player's `.g3.sav`. Both versions use a 124-byte little-endian record for the USA A2DE cartridge. The first purchase upgrades a version 1 file to version 2. Byte 14 holds the seven path flags in table order, starting at the low bit. Earlier players cannot read version 2 files. It stores normal and secret clears and three Star Coin bits per course, plus a CRC-32 for accidental corruption. The selector uses these flags even when progress is kept only in memory.
 
 ```sh
 build/linux/course/g3_course_progress_tests "$rom"
 build/linux/course/g3_course_selector_tests "$rom"
 ```
 
-The [progress tests](progress_tests.cpp) cover corrupt and partial files, concurrent writers and both exit types. With a cartridge they save after 1-1, reopen the file, and compare all 2,956 updates of 1-2 with uninterrupted play before checking the saved destination in 1-3.
+The [selector tests](selector_tests.cpp) check each gate and replay the 1-4 clear, 1-A purchase and 1-A clear. The [progress tests](progress_tests.cpp) cover corrupt and partial files, blocked purchases, concurrent writers and both exit types. With a cartridge they save after 1-1, reopen the file, and compare all 2,956 updates of 1-2 with uninterrupted play before checking the saved destination in 1-3.
 
 ### Revisiting a course
 
@@ -62,7 +80,7 @@ The exit report's `star_mask` and `star_coins` describe this attempt. `total_sta
 | 7-5 | 7-6 | World 7-A (`7-8`) |
 | 7-6 | Back to 7-4 | 7-7 |
 
-The [map code](../../src/ov008/world_map.cpp) focuses on a node when a path opens. The [build script](port.py) reads both focus indices for every course in the [map tables](../../src/ov008/world_map_scene.cpp). The port uses that focus as the next destination. For a pipe it follows the connection to the course beside the other end. A cannon reads the world number from its actor. The 192-byte lookup table adds no per-frame map traversal. The build checks the destinations against the ungated paths revealed by the map tables. Free map navigation, Star Coin gates and Mini Mario branches remain incomplete. Some secret flags still need playable routes.
+The [map code](../../src/ov008/world_map.cpp) focuses on a node when a path opens. The [build script](port.py) reads both focus indices for every course in the [map tables](../../src/ov008/world_map_scene.cpp). The port uses that focus as the next destination. For a pipe it follows the connection to the course beside the other end. A cannon reads the world number from its actor. The 192-byte lookup table adds no per-frame map traversal. The build checks the destinations against the ungated paths revealed by the map tables. Free map navigation, Toad House gates and Mini Mario branches remain incomplete. Some secret flags still need playable routes.
 
 [Live play](course_session.hpp) retains the validated cartridge in memory and prepares the next course on Enter. Its reachable rooms and actor poses stay resident for pipe and door transfers. During a course change, the simulation restores the old cells and the renderer replaces the model bank. The player resets the frame deadline after loading. Timed replays still prepare the specified course chain up front and release the cartridge before timing.
 
@@ -225,11 +243,12 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | Enter | Continue after a [normal or secret clear](#interactive-course-progression) |
 | R | Release the [reserve item](#reserve-items) shown between the counters |
 | Home | Restart the current course at its entrance |
+| M | Choose a course or open a [Star Coin gate](#star-coin-gates) |
 | S | Retry a failed [native save](#native-course-saves) at the clear prompt |
 | P | Pause or resume |
 | C | Tint terrain with the base solid flag (`0x10000`) |
 | F11 | Toggle full-screen with 4:3 framing |
-| Escape | Quit |
+| Escape | Cancel a gate purchase, close the selector or quit during play |
 
 Use `--fullscreen` for the desktop resolution or `--window-height 720`, `1080`, `1440` or `2160` for a 16:9 window. The [complete 4:3 view](../README.md#display-modes) fits inside it with black bars. The default `--scale 1` keeps all original 256 × 192 pixels. `--scale 2` through `12` increase internal character resolution. A 4K display does not require a high internal scale.
 

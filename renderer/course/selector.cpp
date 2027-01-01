@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "selector.hpp"
-#include <bit>
+#include "gates.hpp"
 #include <stdexcept>
 #include <string_view>
 
@@ -13,6 +13,15 @@ constexpr Node nodes[8][12] = {
 #include "selector.inc"
 };
 
+unsigned gateIndex(Address a) {
+    for (unsigned i = 0; i < std::size(gates); ++i) {
+        if (gates[i].world == a.world && gates[i].target == a.course) {
+            return i;
+        }
+    }
+    return std::size(gates);
+}
+
 Node at(unsigned world, unsigned cursor) {
     // Available only after a direct start. World 6 has no mapped cannon.
     if (world == 6 && cursor == 11) {
@@ -23,7 +32,40 @@ Node at(unsigned world, unsigned cursor) {
 } // namespace
 
 bool CourseSelector::open(Address a) const {
-    return a.world - 1 < available.size() && a.course - 1 < 12 && (available[a.world - 1] & (1u << (a.course - 1)));
+    if (a.world - 1 >= available.size() || a.course - 1 >= 12) {
+        return false;
+    }
+    if (available[a.world - 1] & (1u << (a.course - 1))) {
+        return true;
+    }
+    // A purchase can take effect while this selector remains open.
+    auto i = gateIndex(a);
+    return i < std::size(gates) && (progress.paidPaths & (1u << i));
+}
+
+unsigned CourseSelector::price(Address a) const {
+    auto i = gateIndex(a);
+    if (i == std::size(gates) || !available[a.world - 1] || open(a)) {
+        return 0;
+    }
+    const auto &gate = gates[i];
+    if (gate.source) {
+        auto flags = progress.courses[(gate.world - 1) * 12 + gate.source - 1];
+        unsigned exits = (gate.exits & 1 ? CourseProgress::normal : 0) | (gate.exits & 2 ? CourseProgress::secret : 0);
+        if (!(flags & exits)) {
+            return 0;
+        }
+    }
+    return gate.cost;
+}
+
+CourseProgress CourseSelector::purchase(const CourseProgress &buyer) const {
+    if (&buyer != &progress || !price() || !affordable()) {
+        throw std::logic_error("Star Coin path unavailable");
+    }
+    auto result = buyer;
+    result.paidPaths |= 1u << gateIndex(selected());
+    return result;
 }
 
 void CourseSelector::unlock(Address a) {
@@ -47,6 +89,11 @@ CourseSelector::CourseSelector(const CourseProgress &state, Address current, boo
     unlock({1, 1, 1});
     unlock(current);
     unlock(state.next);
+    for (unsigned i = 0; i < std::size(gates); ++i) {
+        if (state.paidPaths & (1u << i)) {
+            unlock({gates[i].world, gates[i].target, 1});
+        }
+    }
     for (unsigned i = 0; i < state.courses.size(); ++i) {
         unsigned flags = state.courses[i];
         if (!flags) {
@@ -88,7 +135,7 @@ bool CourseSelector::move(int direction) {
     auto previous = cursor;
     do {
         cursor = (cursor + (direction < 0 ? 11 : 1)) % 12;
-    } while (!open(selected()));
+    } while (!open(selected()) && !price());
     return cursor != previous;
 }
 
@@ -195,16 +242,21 @@ struct Canvas {
         bar(0, 164, 256, 1, 0x375474);
     }
 
-    void tile(int x, int y, unsigned kind, bool enabled, bool chosen, unsigned flags) {
+    void tile(int x, int y, unsigned kind, bool enabled, bool chosen, unsigned flags, unsigned cost) {
         Color edge = chosen ? 0xb35818 : ink;
-        Color fill = chosen ? gold : !enabled ? 0x40658a : flags ? 0x35b283 : 0xf1faff;
+        Color fill = chosen ? gold : cost ? 0xffac55 : !enabled ? 0x40658a : flags ? 0x35b283 : 0xf1faff;
         if (chosen) {
             y -= 2;
         }
         panel(x - 1, y + 1, 36, 34, ink);
         panel(x, y, 34, 33, edge);
         panel(x + 1, y + 1, 32, 29, fill);
-        bar(x + 4, y + 1, 26, 2, chosen ? white : !enabled ? 0x7196b2 : flags ? 0x85edb8 : white);
+        bar(x + 4, y + 1, 26, 2, chosen || cost ? white : !enabled ? 0x7196b2 : flags ? 0x85edb8 : white);
+        if (cost) {
+            medal(x + 5, y + 8, true);
+            number(x + 20, y + 8, cost, ink, 2);
+            return;
+        }
         if (!enabled) {
             panel(x + 12, y + 8, 10, 11, 0xa8c8dd);
             panel(x + 14, y + 10, 6, 8, fill);
@@ -243,16 +295,22 @@ std::string_view name(unsigned kind) {
 }
 } // namespace
 
-void CourseSelector::paint(Screen &screen, bool confirm) const {
+void CourseSelector::paint(Screen &screen, bool confirm, bool failed) const {
     Canvas c{screen};
     c.sky(world);
-    for (unsigned i = 0; i < 8; ++i) {
-        c.panel(108 + i * 10, 9, 7, 9, world == i + 1 ? gold : available[i] ? white : 0x335471);
+    unsigned total = progress.earned();
+    unsigned balance = progress.balance();
+    if (total != balance) {
+        c.text(108, 10, "LEFT", white);
+        for (unsigned i = 0, div = 100; i < 3; ++i, div /= 10) {
+            c.number(141 + i * 12, 6, balance / div, gold, 2);
+        }
+    } else {
+        for (unsigned i = 0; i < 8; ++i) {
+            c.panel(108 + i * 10, 9, 7, 9, world == i + 1 ? gold : available[i] ? white : 0x335471);
+        }
     }
-    unsigned total = 0;
-    for (auto flags : progress.courses) {
-        total += std::popcount(flags & 7u);
-    }
+    unsigned cost = price();
     c.medal(195, 6, true);
     for (unsigned i = 0, div = 100; i < 3; ++i, div /= 10) {
         c.number(214 + i * 12, 6, total / div, white, 2);
@@ -270,29 +328,50 @@ void CourseSelector::paint(Screen &screen, bool confirm) const {
         unsigned flags = progress.courses[(world - 1) * 12 + node.slot - 1];
         int offset = i < 6 ? 0 : 20 * (12 - int(count));
         c.tile(11 + offset + (i % 6) * 40, 38 + (i / 6) * 40, node.kind, open({world, node.slot, 1}), cursor == i,
-               flags);
+               flags, price({world, node.slot, 1}));
     }
     c.panel(6, 119, 244, 44, ink);
     c.panel(8, 121, 240, 40, navy);
     auto node = at(world, cursor);
     unsigned flags = progress.courses[(world - 1) * 12 + node.slot - 1];
-    if (confirm) {
+    if (failed) {
+        c.text(16, 126, "SAVE FAILED", gold, 2);
+        c.text(16, 147, "NO CHARGE - ENTER TO RETRY", white);
+    } else if (confirm && cost) {
+        c.text(16, 126, "SPEND", gold, 2);
+        c.number(88, 126, cost, gold, 2);
+        c.text(112, 126, "STAR COINS?", gold, 2);
+        c.text(16, 147, "OPEN PATH TO", white);
+        c.number(94, 147, world, white);
+        c.text(100, 147, "-", white);
+        c.text(106, 147, name(node.kind), white);
+    } else if (confirm) {
         c.text(16, 126, "LEAVE COURSE?", gold, 2);
         c.text(16, 147, "UNSAVED PICKUPS WILL BE LOST", white);
     } else {
         c.number(16, 127, world, white, 2);
         c.text(28, 127, "-", white, 2);
         c.text(40, 127, name(node.kind), white, 2);
-        bool normal = flags & CourseProgress::normal, secret = flags & CourseProgress::secret;
-        c.text(16, 148,
-               normal && secret ? "BOTH EXITS"
-               : secret         ? "SECRET EXIT"
-               : normal         ? "CLEARED"
-                                : "OPEN",
-               0x91edcc);
-        if (node.kind != 16) {
-            for (unsigned i = 0; i < 3; ++i) {
-                c.medal(175 + i * 21, 133, flags & (1 << i));
+        if (cost) {
+            c.text(16, 148, affordable() ? "OPEN FOR" : "NEED", gold);
+            c.number(70, 148, cost, gold);
+            c.text(82, 148, "STAR COINS", gold);
+            c.text(175, 127, "BALANCE", white);
+            for (unsigned i = 0, div = 100; i < 3; ++i, div /= 10) {
+                c.number(178 + i * 12, 139, balance / div, gold, 2);
+            }
+        } else {
+            bool normal = flags & CourseProgress::normal, secret = flags & CourseProgress::secret;
+            c.text(16, 148,
+                   normal && secret ? "BOTH EXITS"
+                   : secret         ? "SECRET EXIT"
+                   : normal         ? "CLEARED"
+                                    : "OPEN",
+                   0x91edcc);
+            if (node.kind != 16) {
+                for (unsigned i = 0; i < 3; ++i) {
+                    c.medal(175 + i * 21, 133, flags & (1 << i));
+                }
             }
         }
     }
@@ -306,9 +385,11 @@ void CourseSelector::paint(Screen &screen, bool confirm) const {
         c.text(24, 175, "COURSE", white);
         c.text(80, 175, "WORLD", white);
     }
-    c.panel(122, 171, 37, 15, gold);
-    c.text(126, 175, "ENTER", ink);
-    c.text(164, 175, "PLAY", white);
+    if (!cost || affordable()) {
+        c.panel(122, 171, 37, 15, gold);
+        c.text(126, 175, "ENTER", ink);
+        c.text(164, 175, failed ? "RETRY" : cost ? (confirm ? "YES" : "OPEN") : "PLAY", white);
+    }
     c.panel(198, 171, 24, 15, 0x96c7e6);
     c.text(201, 175, "ESC", ink);
     c.text(226, 175, "BACK", white);

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "progress.hpp"
+#include "gates.hpp"
+#include "selector.hpp"
 #include <bit>
 #include <cstdio>
 #include <fstream>
@@ -10,7 +12,7 @@ namespace native {
 namespace {
 namespace fs = std::filesystem;
 using Record = CourseProgress::Record;
-constexpr std::uint8_t header[]{'G', '3', 'C', 'P', 'A', '2', 'D', 'E', 1};
+constexpr std::uint8_t header[]{'G', '3', 'C', 'P', 'A', '2', 'D', 'E'};
 constexpr size_t checksum = 120;
 constexpr Form forms[]{Form::Small, Form::Super, Form::Fire};
 constexpr Reward reserves[]{Reward::None, Reward::Mushroom, Reward::Flower};
@@ -97,6 +99,29 @@ void replace(const fs::path &path, const std::optional<Record> &expected, const 
 }
 } // namespace
 
+unsigned CourseProgress::earned() const {
+    unsigned total = 0;
+    for (auto flags : courses) {
+        total += std::popcount(flags & 7u);
+    }
+    return total;
+}
+
+unsigned CourseProgress::spent() const {
+    unsigned total = 0;
+    for (unsigned i = 0; i < std::size(gates); ++i) {
+        if (paidPaths & (1u << i)) {
+            total += gates[i].cost;
+        }
+    }
+    return total;
+}
+
+unsigned CourseProgress::balance() const {
+    auto total = earned(), used = spent();
+    return total > used ? total - used : 0;
+}
+
 void CourseProgress::clear(const Stage &s) {
     const auto &a = s.home->address;
     if (!s.cleared() || !Address::areaCount(a.world, a.course)) {
@@ -139,6 +164,9 @@ void CourseProgress::restore(Stage &s) const {
 CourseProgress::Record CourseProgress::encode() const {
     Record bytes{};
     std::copy(std::begin(header), std::end(header), bytes.begin());
+    // Preserve version 1 byte for byte until the first purchase.
+    bytes[8] = paidPaths ? 2 : 1;
+    bytes[14] = paidPaths;
     bytes[9] = next.world;
     bytes[10] = next.course;
     bytes[11] = coins;
@@ -152,11 +180,12 @@ CourseProgress::Record CourseProgress::encode() const {
 }
 
 CourseProgress CourseProgress::decode(const Record &bytes) {
-    if (!std::equal(std::begin(header), std::end(header), bytes.begin())) {
-        throw std::runtime_error("Expected native A2DE progress version 1. DS saves are separate");
+    if (!std::equal(std::begin(header), std::end(header), bytes.begin()) || bytes[8] != (bytes[14] ? 2 : 1)) {
+        throw std::runtime_error("Expected native A2DE progress version 1 or 2. DS saves are separate");
     }
     if (get(bytes, checksum) != crc(bytes) || !Address::areaCount(bytes[9], bytes[10]) || bytes[11] >= 100 ||
-        bytes[12] >= std::size(forms) || bytes[13] >= std::size(reserves) || bytes[14] || bytes[15]) {
+        bytes[12] >= std::size(forms) || bytes[13] >= std::size(reserves) || (bytes[14] >> std::size(gates)) ||
+        bytes[15]) {
         throw std::runtime_error("Invalid native progress data");
     }
     CourseProgress state;
@@ -173,6 +202,10 @@ CourseProgress CourseProgress::decode(const Record &bytes) {
         }
         state.courses[i] = flags;
     }
+    state.paidPaths = bytes[14];
+    if (state.spent() > state.earned()) {
+        throw std::runtime_error("Native progress spends more Star Coins than earned");
+    }
     return state;
 }
 
@@ -185,7 +218,19 @@ ProgressFile::ProgressFile(fs::path file) : path(std::move(file)) {
 
 void ProgressFile::save(const Stage &stage) {
     progress.clear(stage);
-    auto bytes = progress.encode();
+    write(progress);
+}
+
+void ProgressFile::purchase(const CourseSelector &menu) {
+    // A clear is retained in memory on failure. A paid unlock is optional
+    // and only becomes visible once the replacement succeeds.
+    auto next = menu.purchase(progress);
+    write(next);
+    progress = next;
+}
+
+void ProgressFile::write(const CourseProgress &snapshot) {
+    auto bytes = snapshot.encode();
     std::optional<Record> expected;
     if (original) {
         expected = original->encode();
@@ -194,6 +239,6 @@ void ProgressFile::save(const Stage &stage) {
         }
     }
     replace(path, expected, bytes);
-    original = progress;
+    original = snapshot;
 }
 } // namespace native

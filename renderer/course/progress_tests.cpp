@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "progress.hpp"
+#include "selector.hpp"
 #include "../tests/check.hpp"
 #include <chrono>
 #include <fstream>
@@ -55,6 +55,11 @@ void format() {
     reject(bad);
     bad = state;
     bad.courses[0] = 0x80;
+    reject(bad);
+    bad = state;
+    bad.paidPaths = 0x80;
+    reject(bad);
+    bad.paidPaths = 3;
     reject(bad);
     bad = state;
     bad.reserve = Reward::Boo;
@@ -127,6 +132,52 @@ void files(const fs::path &dir) {
     CHECK(last.next.world == 8 && last.next.course == 12 && last.next.area == 1);
 }
 
+void purchases(const fs::path &dir) {
+    auto path = dir / "gate.g3progress";
+    auto temp = dir / "gate.g3progress.tmp";
+    CourseProgress start;
+    start.courses[0] = start.courses[1] = CourseProgress::normal | 7;
+    start.courses[3] = CourseProgress::normal;
+    start.next = {1, 5, 1};
+    auto bytes = start.encode();
+    CHECK(bytes[8] == 1 && !bytes[14]);
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+    ProgressFile file(path), stale(path);
+    CourseSelector menu(file.current(), start.next, false);
+    CourseSelector other(stale.current(), start.next, false);
+    CHECK(menu.move(1) && other.move(1) && menu.price() == 5);
+    expectError<std::logic_error>([&] { file.purchase(other); });
+    std::ofstream(temp) << "busy";
+    expectError<std::runtime_error>([&] { file.purchase(menu); });
+    CHECK(fs::file_size(temp) == 4 && !menu.open(menu.selected()));
+    CHECK(file.current().balance() == 6 && ProgressFile(path).current().encode() == bytes);
+    fs::remove(temp);
+    file.purchase(menu);
+    CHECK(menu.open(menu.selected()) && file.current().balance() == 1 && file.saved()->balance() == 1);
+    CHECK(file.current().next.course == 5 && file.current().earned() == 6 && file.current().courses == start.courses);
+    CHECK(file.current().encode()[8] == 2 && file.current().encode()[14] == 1);
+    expectError<std::logic_error>([&] { file.purchase(menu); });
+    expectError<std::runtime_error>([&] { stale.purchase(other); });
+    CHECK(!fs::exists(temp) && !other.open(other.selected()) && stale.current().balance() == 6);
+    ProgressFile fresh(path);
+    CHECK(fresh.current().encode() == file.current().encode() && fs::file_size(path) == 124);
+    CourseSelector recovered(fresh.current(), fresh.current().next, false);
+    CHECK(recovered.open({1, 6, 1}));
+    auto room = std::make_unique<Course>();
+    room->address = {1, 6, 1};
+    room->width = 512;
+    room->height = 192;
+    Stage stage(*room);
+    fresh.current().restore(stage);
+    CHECK(stage.totalStars() == 6);
+    room->goal = Course::Goal{400, 96, false};
+    stage.goal.phase = Finish::Clear;
+    stage.starCoinMask = 3;
+    fresh.save(stage);
+    ProgressFile last(path);
+    CHECK(last.current().balance() == 3 && last.current().earned() == 8 && last.current().spent() == 5);
+}
+
 void resume(const fs::path &dir, const Cartridge &cart) {
     auto path = dir / "campaign.g3progress";
     Level start(cart, {1, 1, 1});
@@ -170,6 +221,7 @@ int main(int argc, char **argv) try {
     Scratch scratch;
     format();
     files(scratch.dir);
+    purchases(scratch.dir);
     if (argc == 2) {
         resume(scratch.dir, Cartridge(argv[1]));
     }

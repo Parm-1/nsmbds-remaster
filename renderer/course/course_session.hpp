@@ -33,6 +33,9 @@ public:
 
     void select(const Cartridge &cart, g3::ActorUpload &gpu, std::optional<FrameChanges> &changes, bool nearMask,
                 const CourseSelector &menu, const CourseProgress &progress) {
+        if (!menu.open(menu.selected())) {
+            throw std::logic_error("Course path is still closed");
+        }
         auto next = std::make_unique<Level>(cart, menu.selected());
         progress.enter(stage, *next);
         replace(cart, gpu, changes, nearMask, std::move(next));

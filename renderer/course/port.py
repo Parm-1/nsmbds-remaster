@@ -106,6 +106,7 @@ def course_routes(last):
     # for a secret clear. Direction and exit-list order alone do not give
     # these destinations (notably the two flags in 7-5 and 7-6).
     exits = {}
+    gates = []
     for w, nodes in node_tables.items():
         body = select(scene, rf'^WorldMapNodeRevealPosition gWorld{w}NodePositionsAndReveals\[\d+\] = (.*?);')
         # Cross-check course destinations against the free paths that
@@ -120,6 +121,29 @@ def course_routes(last):
         focus = re.findall(r'\}\},\s*\{(\d+),\s*(\d+)\}', body)
         if len(focus) != len(nodes) or len(reveals) != len(nodes):
             raise SystemExit(f'Incomplete World {w} reveal table')
+        # Keep only boards leading to courses, excluding Toad Houses.
+        # A junction on path 0 is accessible on entering the world.
+        # Other boards appear when the upstream exit reveals the branch.
+        for path, entry in enumerate(paths):
+            if len(entry) < 3 or not int(entry[2], 0) & gated:
+                continue
+            branches = [(slot, int(edge[0], 0)) for node, slot, kind in menu[w - 1]
+                        for edge in records(nodes[node][0]) if int(edge[0], 0) != end
+                        and int(edge[1], 0) == path and int(nodes[int(edge[0], 0)][3], 0) == 20]
+            if not branches:
+                continue
+            (target, junction), = branches
+            sources = [(slot, which) for node, slot, _ in menu[w - 1]
+                       for which, ids in enumerate(reveals[node]) if path in (int(x, 0) for x in ids.split(','))]
+            if sources:
+                origin, = {slot for slot, _ in sources}
+                flags = sum(1 << which for _, which in sources)
+            elif any(int(e[0], 0) == 0 and int(e[1], 0) == 0 for e in records(nodes[junction][0])):
+                origin = flags = 0
+            else:
+                raise SystemExit(f'No reveal for World {w} gate {path}')
+            gates.append((w, target, origin, flags, int(entry[1], 0)))
+
         for i, row in enumerate(nodes):
             bits = int(row[4], 0) if len(row) > 4 else 0
             if not bits & has_course:
@@ -170,7 +194,7 @@ def course_routes(last):
                     raise SystemExit(f'Normal reveal disagrees with the route to {world}-{slot}')
                 order.append((world, slot, node))
                 if (world, slot) == last:
-                    return order, exits, menu
+                    return order, exits, menu, gates
             if bits & travel:
                 world = next_world(world)
                 break
@@ -183,7 +207,14 @@ def course_routes(last):
                     break
 
 
-order, exits, menu = course_routes(last=(8, 12))
+order, exits, menu, gates = course_routes(last=(8, 12))
+# The bit positions in version 2 progress files must stay stable.
+if [(w, slot) for w, slot, *_ in gates] != [(1, 6), (3, 4), (4, 7), (5, 5), (5, 6), (6, 7), (6, 8)]:
+    raise SystemExit('Unexpected Star Coin gate order')
+if any(cost != 5 for *_, cost in gates):
+    raise SystemExit('Unexpected Star Coin gate price')
+rows = ['    {' + ', '.join(map(str, gate)) + '},' for gate in gates]
+Path(sys.argv[1]).with_name('gates.inc').write_text('\n'.join(rows) + '\n')
 # Preserve map node order. World 6's spare cannon is a direct-start
 # course, so it has no entry among the 85 map nodes.
 rows = ['    {' + ', '.join(f'{{{slot}, {kind}}}' for _, slot, kind in world) + '},' for world in menu]

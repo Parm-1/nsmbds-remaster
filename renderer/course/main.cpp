@@ -548,7 +548,7 @@ struct Options {
                        "NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n"
                        "Press M in live play to choose an unlocked course.\n"
-                       "--progress FILE resumes native play and saves at each clear. --course overrides the start.\n"
+                       "--progress FILE saves clears and Star Coin purchases. --course overrides the start.\n"
                        "During interactive play press R to release the item between the counters.\n";
                 std::exit(0);
             } else {
@@ -649,13 +649,13 @@ double cpuMicros(clockid_t clock) {
 // While the selector owns the display, leave gameplay and its most recent
 // Vulkan frame untouched. Only rebuild the LCD on a selection change.
 bool chooseCourse(g3::SDLWindow &window, g3::Vulkan &renderer, native::CourseSelector &menu, native::Address current,
-                  bool cleared, bool &quit) {
+                  bool cleared, bool &quit, auto &&purchase) {
     auto pixels = std::make_unique<native::CourseSelector::Screen>();
-    bool confirm = false, redraw = true, repaint = true;
+    bool confirm = false, failed = false, redraw = true, repaint = true;
     for (;;) {
         if (repaint && !(SDL_GetWindowFlags(window.handle()) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))) {
             if (redraw) {
-                menu.paint(*pixels, confirm);
+                menu.paint(*pixels, confirm, failed);
             }
             renderer.present(false, false, pixels->data(), pixels->data());
             redraw = repaint = false;
@@ -677,6 +677,11 @@ bool chooseCourse(g3::SDLWindow &window, g3::Vulkan &renderer, native::CourseSel
             continue;
         }
         auto key = e.key.keysym.sym;
+        if (key == SDLK_ESCAPE && confirm && menu.price()) {
+            confirm = failed = false;
+            redraw = repaint = true;
+            continue;
+        }
         if (key == SDLK_ESCAPE || key == SDLK_m) {
             return false;
         }
@@ -684,6 +689,24 @@ bool chooseCourse(g3::SDLWindow &window, g3::Vulkan &renderer, native::CourseSel
             window.toggleFullscreen();
             repaint = true;
         } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+            if (menu.price()) {
+                if (!menu.affordable()) {
+                    continue;
+                }
+                if (!confirm) {
+                    confirm = true;
+                } else {
+                    try {
+                        purchase();
+                        confirm = failed = false;
+                    } catch (const std::exception &error) {
+                        std::cerr << "Could not open Star Coin path: " << error.what() << '\n';
+                        failed = true;
+                    }
+                }
+                redraw = repaint = true;
+                continue;
+            }
             auto dest = menu.selected();
             if (cleared || confirm) {
                 return true;
@@ -863,7 +886,14 @@ int main(int argc, char **argv) try {
                         const auto &campaign = progress ? progress->current() : localProgress;
                         auto current = stage->room().address;
                         native::CourseSelector menu(campaign, current, stage->cleared());
-                        if (chooseCourse(*window, renderer, menu, current, stage->cleared(), quit)) {
+                        auto purchase = [&] {
+                            if (progress) {
+                                progress->purchase(menu);
+                            } else {
+                                localProgress = menu.purchase(localProgress);
+                            }
+                        };
+                        if (chooseCourse(*window, renderer, menu, current, stage->cleared(), quit, purchase)) {
                             renderer.wait();
                             session->select(*cart, renderer, changes, nearMask, menu, campaign);
                             actors = {};
