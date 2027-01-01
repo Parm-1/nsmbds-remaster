@@ -2256,7 +2256,7 @@ build/linux/course/g3_course_tests --verify-deep-swamp "$rom" --scale 4 --compac
 
 The replay collects three Star Coins and 27 regular coins, stomps four enemies and reaches the normal flag without a death. The [course tests](core_tests.cpp) also check a death during the dive and a checkpoint retry. [Dossy](../../src/ov047/dossy.cpp) uses a larger model here than in World 4-1. The native player reads its scale from the same table for drawing and collision. It shares the 46-point path between the initial ride and the checkpoint start at index 31. [Waypoint flags](../../src/ov010/path_progress_tracker.cpp) control head height independently of the speed boost.
 
-The replay takes the bonus room route. The direct crossing, map-dependent flying blocks, particle effects, exact animation blending and timing against a DS remain unverified.
+The CPU tests also ride past the bonus pipe and jump to the far bank. That route collects two Star Coins and uses just the exit pipe. Map-dependent flying blocks, particle effects, exact animation blending and timing against a DS remain unverified.
 
 ### World 5-1 snow
 

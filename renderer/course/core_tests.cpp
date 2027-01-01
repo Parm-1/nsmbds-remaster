@@ -12868,7 +12868,20 @@ static Address deepSwampRoute(const Cartridge &cart) {
     CHECK(room.pipePlants.size() == 10 && room.starCoins.size() == 2 && room.ring);
     CHECK(room.sandSwitches.size() == 1 && room.blueTiles.size() == 33);
     CHECK(room.redSwitch && room.redSwitch->inverted && room.redTiles.size() == 2);
-    Resources gpu;
+    struct SwampResources : Resources {
+        void loadActors(std::span<const g3::Vertex> vertices, std::span<const g3::Index> indices,
+                        std::span<const g3::ActorPose> poses) override {
+            Resources::loadActors(vertices, indices, poses);
+            bool found = false;
+            for (const auto &v : vertices) {
+                if ((v.texture & 0xffff) == 0x70000 / 8) {
+                    CHECK((v.texture & 0xf0000) == 0xf0000);
+                    found = true;
+                }
+            }
+            CHECK(found);
+        }
+    } gpu;
     Models models(cart, gpu, level);
     Stage s(level);
     unsigned boosts = 0, clips = 0;
@@ -12902,6 +12915,23 @@ static Address deepSwampRoute(const Cartridge &cart) {
     CHECK(boosts == 3 && clips == 15 && s.stomps == 4 && s.coins == 27);
     CHECK(s.room().goal && !s.room().goal->secret && !s.sideExits && s.room().viewId == 1);
     CHECK(s.player.column() == 1560 && s.player.row() == 240);
+
+    // Stay aboard past the bonus pipe. Move forward as the last
+    // ceiling plant extends, then jump from the far bank to the exit.
+    s.restart();
+    constexpr unsigned fork = 5140;
+    static constexpr Controls::Run direct[] = {{622, 0}, {18, 1},       {380, 0}, {90, 1},       {60, 1, true},
+                                               {272, 1}, {34, 1, true}, {18, 1},  {496, 1, true}};
+    for (unsigned t = 0; t < 7130; ++t) {
+        s.step(t < fork ? Controls::deepSwamp(t) : Controls::sprint<direct>(t - fork));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == 7129));
+        if (t == 6249) {
+            CHECK(s.swimmer.stopped && s.swimmer.target == 45 && !s.redTicks);
+        }
+    }
+    CHECK(s.transfers == 1 && s.starCoinMask == 3 && s.coins == 17 && s.atCheckpoint());
+    CHECK(s.room().goal && !s.room().goal->secret && !s.sideExits);
 
     // Stay aboard during the dive, then retry and run off after the
     // checkpoint. Only the second death selects the later path start.

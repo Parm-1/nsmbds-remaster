@@ -2139,7 +2139,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             for (unsigned t = 0; t < Path::frames; ++t) {
                 Pose pose(Pose::View::Front);
                 pose.animate(clip, t, parents, true);
-                dossy.shape(pose, 4, 0, 0);
+                // mat_dossy mirrors both axes. Repeating the base
+                // texture without the flips hides the eyes.
+                dossy.shape(pose, 4, 0, 0, 0xf0000);
                 auto mesh = cache.append(pose, float(swimmerScale) / Body::unit);
                 mesh.yaw = true;
                 swimPoses.push_back(mesh);
