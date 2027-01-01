@@ -18,7 +18,7 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov010/content_object.cpp" "${root}/src/ov010/countdown_timer.cpp" "${root}/src/ov011/file_table_slot_oam_entries.cpp"
         "${root}/src/ov000/tile_contact.cpp" "${root}/include/ov000/tile_contact.h" "${root}/include/main/text_reader_and_canvas.h"
         "${root}/src/ov000/tile_contact_tile_pairs.cpp" "${root}/src/ov010/slot_shakes.cpp"
-        "${root}/include/ov011/slot_player_facing_power_acceleration.h"
+        "${root}/include/ov011/slot_player_facing_power_acceleration.h" "${root}/include/ov011/slot_player_state.h"
         "${root}/src/ov054/counter_digit_gauge_cell_oam_entries.cpp" "${root}/src/ov000/course_scene.cpp"
         "${root}/src/ov012/goal_flag.cpp" "${root}/src/ov054/star_coin.cpp" "${root}/src/ov089/seesaw.cpp" "${root}/src/autoload_2/sine_table.cpp"
         "${root}/src/ov000/reactive_object.cpp" "${root}/src/ov000/sub_screen_panel.cpp" "${root}/src/ov010/projectile.cpp"

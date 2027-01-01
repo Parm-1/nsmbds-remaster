@@ -108,7 +108,7 @@ void Stage::advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int half
                 bat.phase = Swooper::Gone;
             } else if (diving || (!p.grounded && p.vy > 0 && p.y < b.y - 8 * unit)) {
                 bat.phase = Swooper::Gone;
-                ++stomps;
+                scoreStomp();
                 if (!diving) {
                     bounceFromEnemy();
                 }

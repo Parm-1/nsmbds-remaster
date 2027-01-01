@@ -498,7 +498,7 @@ void Stage::advanceCloud(CloudRider &r, const Course::SpawnZone &zone, int viewF
         player.y - 2 * halfHeight < b.y) {
         if (star || diving || (!player.grounded && player.vy > 0 && player.y - top < 8 * unit)) {
             if (!star && !diving) {
-                ++stomps;
+                scoreStomp(StompScore::High);
                 bounceFromEnemy();
             }
             r.phase = CloudRider::Falling;

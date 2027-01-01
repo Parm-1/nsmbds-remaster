@@ -132,7 +132,7 @@ void Stage::advanceStriders(int viewX, const Body &before) {
             } else if (p.vy >= 0 && before.y <= y - 2 * unit) {
                 bounceFromEnemy();
                 pound = {};
-                ++stomps;
+                scoreStomp();
                 s.phase = S::Gone;
             } else if (hitHazard()) {
                 return;

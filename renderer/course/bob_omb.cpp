@@ -186,7 +186,7 @@ void Stage::advanceBobOmbs(Course::ViewOrigin view, int halfWidth, int halfHeigh
                 kick(player.x > p.x);
             }
         } else if (diving || (!player.grounded && player.vy >= 0 && player.y <= p.y - 8 * unit)) {
-            ++stomps;
+            scoreStomp();
             bounceFromEnemy();
             p.vx = p.vy = 0;
             b.yaw = gFacingAngleY[b.left];

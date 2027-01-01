@@ -2777,6 +2777,70 @@ static void paratroopas() {
     CHECK(stage.koopas.at(0).phase == Phase::Walk && stage.koopas.at(0).body.vx == 0x800);
 }
 
+static void stompChains() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 144;
+    room->terrain.flags[1] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 32, 1);
+    Stage s(*room);
+    // A fresh Goomba walks under each rebound. Leave the player's
+    // trajectory alone between hits and let the last bounce land.
+    s.player = {80 * u, 143 * u, 0, 3 * u};
+    for (unsigned hit = 1; hit <= 9; ++hit) {
+        s.enemies.emplace_back(80 * u, 160 * u);
+        for (unsigned t = 0; !s.enemies.empty() && t < 120; ++t) {
+            s.step({});
+        }
+        CHECK(s.enemies.empty() && s.player.vy < 0 && s.stomps == hit);
+        CHECK(s.stompChain() == std::min(hit, 8u) && s.extraLives == (hit < 8 ? 0 : hit - 7));
+    }
+    for (unsigned t = 0; !s.player.grounded && t < 120; ++t) {
+        s.step({});
+    }
+    CHECK(s.player.grounded && !s.stompChain() && s.stomps == 9 && s.extraLives == 2);
+
+    // A Sledge Bro uses the shorter reward table for its own hit.
+    // Kicking a shell counts toward the next hit without a stomp.
+    room->brothers.push_back({{200, 160}, Course::BrotherSpawn::Sledge});
+    s.restart();
+    auto bounce = [&] {
+        s.player = {80 * u, 143 * u, 0, 3 * u};
+        s.enemies.emplace_back(80 * u, 160 * u);
+        s.step({});
+        CHECK(s.player.vy < 0 && s.enemies.empty());
+    };
+    for (int i = 0; i < 4; ++i) {
+        bounce();
+    }
+    CHECK(!s.extraLives && s.stompChain() == 4);
+    s.player = {200 * u, 119 * u, 0, 3 * u};
+    s.step({});
+    CHECK(s.brothers.at(0).defeated && s.extraLives == 1 && s.stompChain() == 5);
+    bounce();
+    CHECK(s.extraLives == 1 && s.stompChain() == 6);
+    s.koopas.push_back({{92 * u, 160 * u}, false, 1, Koopa::Phase::Rest});
+    s.player = {80 * u, 150 * u, 0, -u};
+    s.step({});
+    CHECK(s.koopas[0].playerKick && !s.koopas[0].chain && s.stompChain() == 7 && s.stomps == 6);
+    // The moving shell takes the next Goomba first. Its hit belongs
+    // to its own chain, so only the following rebound earns a life.
+    s.enemies.emplace_back(100 * u, 160 * u);
+    s.step({});
+    CHECK(s.enemies.empty() && s.koopas[0].chain == 1 && s.stompChain() == 7 && s.extraLives == 1);
+    bounce();
+    CHECK(s.extraLives == 2 && s.stompChain() == 8 && s.stomps == 7);
+    s.restart();
+    CHECK(!s.stompChain() && !s.stomps && !s.extraLives);
+    bounce();
+    room->underwater = true;
+    s.step({});
+    CHECK(!s.stompChain() && s.stomps == 1);
+}
+
 static void shellChains() {
     using Phase = Koopa::Phase;
     constexpr int u = Body::unit;
@@ -9791,8 +9855,10 @@ static Address brigadeRoute(const Cartridge &cart, bool linked) {
     unsigned hash = 2166136261u, skipped = 0;
     auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
     bool ledge = false, launch = false, hammer = false, fire = false, boomerang = false;
+    unsigned longestChain = 0;
     for (unsigned t = 0; t < Controls::brigadeTicks; ++t) {
         s.step(linked ? Controls::brigadeRun(Controls::volcanoRunTicks + t) : Controls::brigade(t));
+        longestChain = std::max(longestChain, s.stompChain());
         if (!linked && (t + 1 == 380 || t + 1 == 730)) {
             CHECK(std::ranges::any_of(s.koopas,
                                       [](const auto &k) { return k.phase == Koopa::Phase::Flipped && !k.age; }));
@@ -9843,6 +9909,7 @@ static Address brigadeRoute(const Cartridge &cart, bool linked) {
             }
         }
     }
+    CHECK(longestChain == (linked ? 4u : 2u));
     CHECK(ledge && launch && hammer && fire && boomerang);
     CHECK(s.ring.collected == 255);
     CHECK(s.starCoinMask == 7 && s.completedStars == (linked ? 41u : 0u));
@@ -10667,8 +10734,10 @@ static Address graveyardRoute(const Cartridge &cart, bool linked) {
     CHECK(s.room().batteries.back().top() == 627 && s.room().starCoins.size() == 2);
     FrameChanges changes(s.room().terrain);
     unsigned hash = 2166136261u, peak = 0, largeTicks = 0, phases = 0, skipped = 0;
+    unsigned longestChain = 0;
     for (unsigned t = 0; t < Controls::graveyardTicks; ++t) {
         s.step(linked ? Controls::graveyardRun(offset + t) : Controls::graveyard(t));
+        longestChain = std::max(longestChain, s.stompChain());
         CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == Controls::graveyardTicks));
         auto f = changes.prepare(models, s, s.camera(), !s.dirty.empty());
         s.dirty.clear();
@@ -10692,6 +10761,7 @@ static Address graveyardRoute(const Cartridge &cart, bool linked) {
         mix(s.player.y);
         mix(f.actors.size());
     }
+    CHECK(longestChain == 5);
     CHECK(peak == 3 && largeTicks == 179 && phases == 127 && skipped == 57 && hash == 0x829808f2);
     CHECK(s.player.column() == 4136 && s.player.row() == 736 && s.atCheckpoint() && !s.remainingFixed());
     CHECK(s.stomps == 9 && s.starCoinMask == 6 && s.completedStars == (linked ? 29u : 0u));
@@ -11655,8 +11725,10 @@ static Address peteyRoute(const Cartridge &cart, bool linked) {
     std::optional<FrameChanges> changes;
     const Course *room = nullptr;
     unsigned count = linked ? Controls::peteyRunTicks - offset : Controls::peteyTicks;
+    unsigned longestChain = 0;
     for (unsigned t = 0; t < count; ++t) {
         s.step(linked ? Controls::peteyRun(t + offset) : Controls::petey(t));
+        longestChain = std::max(longestChain, s.stompChain());
         CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == count));
         if (&s.room() != room) {
             room = &s.room();
@@ -11697,6 +11769,7 @@ static Address peteyRoute(const Cartridge &cart, bool linked) {
             CHECK(next.phase == Petey::Wake);
         }
     }
+    CHECK(longestChain == 5);
     CHECK(hash == (linked ? 0x8abf0a7eu : 0xd5fe7ba2u));
     CHECK(s.room().peteyRoom() && s.atCheckpoint() && s.doors == 1 && s.starCoinMask == 1);
     CHECK(s.petey.phase == Petey::Victory && s.petey.damage == 90 && s.stomps == 13);
@@ -13137,8 +13210,10 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     for (bool secret : {false, true}) {
         unsigned ticks = secret ? Controls::bombBatterySecretTicks : Controls::bombBatteryTicks;
         auto controls = secret ? Controls::bombBatterySecret : Controls::bombBattery;
+        unsigned longestChain = 0;
         for (unsigned t = 1; t <= ticks; ++t) {
             s.step(controls(t - 1));
+            longestChain = std::max(longestChain, s.stompChain());
             CHECK(!s.dying() && !s.deaths && s.cleared() == (t == ticks));
             CHECK(s.atCheckpoint() == (t >= 976));
             CHECK(s.starCoinMask == (t < 702 ? 0u : t < 1762 ? 1u : 5u));
@@ -13176,6 +13251,7 @@ static Address bombBatteryRoute(const Cartridge &cart) {
             }
             s.dirty.clear();
         }
+        CHECK(longestChain == 4);
         CHECK(s.room().goal && s.room().goal->secret == secret && !s.extraLives);
         CHECK(s.transfers == (secret ? 2u : 0u) && !s.sideExits);
         CHECK(s.goal.points == (secret ? 800u : 200u) && s.coins == (secret ? 38u : 23u));
@@ -16642,6 +16718,7 @@ int main(int argc, char **argv) {
     overhang();
     paratroopas();
     shells();
+    stompChains();
     shellChains();
     starContacts();
     groundPound();

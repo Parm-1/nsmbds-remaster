@@ -412,6 +412,15 @@ life = select(reactive, r'if \(scoreIndex != (\d+)\) \{\s+AddScore\(slot, gScore
 if limit != life:
     raise SystemExit('Shell chain and 1-Up score no longer coincide')
 parts.append(f'constexpr unsigned shellLife = {life};')
+# ResolvePlayerStomp and StartSlideFromStriker use the player's chain.
+# Score kind 1 uses the shorter AddScoreAtPosition table.
+state = (root / 'include/ov011/slot_player_state.h').read_text()
+stomp_limit = select(state, r'^#define SLOT_PLAYER_STATE_STOMP_CHAIN_LIMIT (\d+)$')
+stomp_cap = select(state, r'^#define SLOT_PLAYER_STATE_STOMP_CHAIN_CLAMP (\d+)$')
+high_life = select(reactive, r'if \(scoreIndex < (\d+)\) \{\s+AddScore\(slot, gScoresAtPosition\[')
+if not (0 < int(high_life) <= int(stomp_cap) == int(life) <= int(stomp_limit) <= 255):
+    raise SystemExit('Recheck player stomp chain limits and 1-Up thresholds')
+parts.append(f'constexpr unsigned stompLife = {stomp_cap}, highStompLife = {high_life};')
 rest = select(koopa, r'BOOL KoopaTroopa::AdvanceUntilCounterEnds\(\) \{.*?mStateCounter = (0x[0-9a-f]+);')
 parts.append(f'constexpr unsigned shellDuration = {rest};')
 hop = select(koopa, r'BOOL KoopaTroopa::AdvanceJumpOnLanding\(\) \{(.*?)^\}')

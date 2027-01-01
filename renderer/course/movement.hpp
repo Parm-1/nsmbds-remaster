@@ -5924,6 +5924,12 @@ class Stage {
     void advanceCloud(CloudRider &, const Course::SpawnZone &, int viewFixed, int halfWidth, int halfHeight,
                       bool diving);
     void advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight);
+    enum class StompScore { Normal, High };
+    void advanceStompChain(StompScore score);
+    void scoreStomp(StompScore score = StompScore::Normal) {
+        ++stomps;
+        advanceStompChain(score);
+    }
     void bounceFromEnemy();
     void walkPokey(Body &b);
     bool landOnLift(Body &b, int oldY, bool controlled);
@@ -5972,6 +5978,7 @@ class Stage {
     unsigned pipeTimer = 60, pipeStep = 0;
     void emitWalker(int viewY);
     bool held = false, startFall = false, afterStomp = false;
+    std::uint8_t stompChainCount = 0;
     int landing = -1;
     bool runHeld = false, jumping = false;
     unsigned jumpStage = 0, jumpChain = 0;
@@ -6453,6 +6460,9 @@ public:
     bool useReserve();
     int facing = 1;
     unsigned coins = 0, stomps = 0, deaths = 0, stride = 0, ticks = 0;
+    unsigned stompChain() const {
+        return stompChainCount;
+    }
     std::vector<Course::Spawn> dirty;
     unsigned transfers = 0, sideExits = 0;
     std::bitset<Course::placedCapacity> placedCoinMask;

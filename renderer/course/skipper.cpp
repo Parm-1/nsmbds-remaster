@@ -365,7 +365,7 @@ void Stage::advanceSurfaceFish(int left, const Body &before, bool diving) {
             } else if (!spiny && f.phase == F::Jump && (diving || (before.y <= b.y && player.vy >= 0))) {
                 bounceFromEnemy();
                 pound = {};
-                ++stomps;
+                scoreStomp();
                 defeated = true;
             } else if (hitHazard()) {
                 return;

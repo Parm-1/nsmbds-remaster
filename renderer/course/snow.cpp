@@ -477,7 +477,7 @@ void Stage::advanceSpikes(const Course::Snowfield &field, int view, const Body &
                 e.state = Spike::Gone;
                 if (!star && !diving) {
                     bounceFromEnemy();
-                    ++stomps;
+                    scoreStomp();
                 }
             } else if (hitHazard()) {
                 return;
@@ -591,7 +591,7 @@ void Stage::advanceBrothers(int view, const Body &before, bool diving) {
                 e.gone = true;
                 if (!star && !diving) {
                     bounceFromEnemy();
-                    ++stomps;
+                    scoreStomp(StompScore::High);
                 }
             } else if (hitHazard()) {
                 return;
