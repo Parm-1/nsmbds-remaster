@@ -198,6 +198,29 @@ void Stage::advanceRegion() {
     }
 }
 
+// ITekkyu rotates once per 512 updates. The entry step preserves
+// the initial quarter turn. A culled pivot restarts on re-entry.
+void SpikeBallMotion::advance(const Course::SpikeBall &at, Course::ViewOrigin view) {
+    if (at.x < view.x - 112 || at.x > view.x + 368) {
+        active = false;
+        return;
+    }
+    turn = active ? std::uint16_t(turn + at.step) : at.phase;
+    active = true;
+}
+
+bool SpikeBallMotion::touches(const Course::SpikeBall &at, int x, int y, int halfWidth) const {
+    if (!active || std::abs(at.x * unit - x) > 104 * unit) {
+        return false;
+    }
+    // UpdateColliderAndPointsFromAngle places the circular collider
+    // three pixels below the centre of the 72-pixel arm's outer joint.
+    auto [c, s] = fixedTurn(turn);
+    std::int64_t dx = at.x * unit + 72 * c - x, dy = (at.y + 3) * unit - 72 * s - y;
+    std::int64_t radius = 16 * unit + halfWidth;
+    return dx * dx + dy * dy < radius * radius;
+}
+
 void Stage::advanceFireHazards(Course::ViewOrigin view, int halfWidth, int halfHeight) {
     int x = player.x, y = player.y - halfHeight;
     if (ledge.below()) {
@@ -206,6 +229,14 @@ void Stage::advanceFireHazards(Course::ViewOrigin view, int halfWidth, int halfH
         y = player.y + offset.y;
     }
     bool contact = false;
+    for (size_t i = 0; i < spikeBalls.size(); ++i) {
+        auto &motion = spikeBalls[i];
+        auto &at = course->spikeBalls[i];
+        motion.advance(at, view);
+        if (!star && !contact) {
+            contact = motion.touches(at, x, y, halfWidth);
+        }
+    }
     for (size_t i = 0; i < burners.size(); ++i) {
         auto &motion = burners[i];
         const auto &jet = course->burners[i];

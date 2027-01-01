@@ -351,6 +351,12 @@ struct Course {
     bool volcanoShaft() const {
         return address.world == 8 && address.course == 6 && address.area == 1;
     }
+    bool snakeHall() const {
+        return address.world == 7 && address.course == 11 && address.area == 1;
+    }
+    bool thunderRoom() const {
+        return address.world == 7 && address.course == 11 && address.area == 2;
+    }
     bool swingHall() const {
         return address.world == 4 && address.course == 10 && address.area == 1;
     }
@@ -375,10 +381,10 @@ struct Course {
                skipperRoom() || snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() ||
                iceFields() || brickCourse() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() ||
                pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() ||
-               swingHall() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() ||
-               wigglerCourse() || bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() ||
-               peteyRoom() || liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() ||
-               stoneTower() || finalHall() || frameArena() || netArena() ||
+               swingHall() || snakeHall() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() ||
+               graveyard() || wigglerCourse() || bombBattery() || bombCave() || vineSwamp() || swampCourse() ||
+               scuttleCourse() || peteyRoom() || liftTower() || spikeTower() || lavaTower() || crusherTower() ||
+               snakeTower() || stoneTower() || finalHall() || frameArena() || netArena() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
@@ -392,10 +398,10 @@ struct Course {
                skewerHall() || skipperRoom() || snowCourse() || frostCourse() || iceHills() || pulseCourse() ||
                vineRoom() || iceFields() || brickCourse() || winterHouse() || cliffCourse() || tideCourse() ||
                pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() ||
-               swingHall() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() ||
-               wigglerCourse() || bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() ||
-               spikeTower() || lavaTower() || crusherTower() || snakeTower() || stoneTower() || finalHall() ||
-               peteyRoom();
+               swingHall() || snakeHall() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() ||
+               graveyard() || wigglerCourse() || bombBattery() || bombCave() || vineSwamp() || swampCourse() ||
+               scuttleCourse() || spikeTower() || lavaTower() || crusherTower() || snakeTower() || stoneTower() ||
+               finalHall() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -512,6 +518,7 @@ struct Course {
             int x, y, z;
         };
     };
+    std::optional<CastleArena> thunderArena;
     struct KuriboArena : CastleArena {
         int right = 0;
         Spawn button{};
@@ -999,7 +1006,9 @@ struct Course {
     // PathTileChain in the second World 8 tower. The ordinary and
     // checkpoint entries share one list of tile-aligned positions.
     struct SnakePath {
-        static constexpr unsigned length = 8, tile = 0x28;
+        static constexpr unsigned tile = 0x28;
+        unsigned length = 0;
+        std::shared_ptr<const SnakePath> second;
         std::vector<Spawn> cells;
         unsigned checkpoint = 0;
         std::array<Spawn, 3> starters{};
@@ -1020,6 +1029,12 @@ struct Course {
         }
     };
     std::vector<IronBall> ironBalls;
+    struct SpikeBall {
+        int x, y;
+        std::uint16_t phase;
+        int step;
+    };
+    std::vector<SpikeBall> spikeBalls;
     struct Burner {
         int x, y;
         std::int8_t dx, dy;

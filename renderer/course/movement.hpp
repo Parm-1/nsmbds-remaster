@@ -4172,6 +4172,8 @@ struct Controls {
     static Controls frameTower(unsigned tick);
     static constexpr unsigned swingCastleTicks = 5189;
     static Controls swingCastle(unsigned tick);
+    static constexpr unsigned thunderCastleTicks = 9350;
+    static Controls thunderCastle(unsigned tick);
     static constexpr unsigned fingerHouseTicks = 3339, fingerSecretTicks = 2896;
     static Controls fingerHouse(unsigned tick);
     static Controls fingerSecret(unsigned tick);
@@ -5161,14 +5163,20 @@ struct SnakeBlock {
     unsigned head = 0, offset = 0, finish = 0;
     bool running = false;
     Course::Spawn position(const Path &path, unsigned part) const;
-    bool visible(unsigned part) const {
+    bool visible(unsigned part, unsigned length) const {
         if (!finish) {
-            return !part || part == Path::length - 1;
+            return !part || part == length - 1;
         }
         return finish <= 50 + 120 + part * 4;
     }
 };
 
+struct SpikeBallMotion {
+    std::uint16_t turn = 0;
+    bool active = false;
+    void advance(const Course::SpikeBall &at, Course::ViewOrigin view);
+    bool touches(const Course::SpikeBall &at, int x, int y, int halfWidth) const;
+};
 struct BurnerMotion {
     static constexpr unsigned frames = 60;
     int scale = 0; // Q12 along both axes
@@ -5398,6 +5406,46 @@ struct Tank {
         pilot = next;
         age = 0;
     }
+};
+
+struct Thunder {
+    enum Phase : std::uint8_t {
+        Absent,
+        Approach,
+        Intro,
+        Circle,
+        Swoop,
+        Charge,
+        Throw,
+        Hurt,
+        Recover,
+        Defeat,
+        Key,
+        Victory
+    };
+    Phase phase = Absent;
+    Body body{}, key{}, shell{};
+    unsigned frame = 0, damage = 0, attack = 0, immune = 0;
+    int facing = -1, center = 0, target = 0, swoop = 0, strike = 0;
+    bool pounded = false;
+    static constexpr unsigned lengths[] = {15, 18, 30, 80, 11, 14, 40, 16, 80};
+    static constexpr unsigned signal = 209;
+    void start(Phase next) {
+        phase = next;
+        frame = 0;
+    }
+    bool locksPlayer() const {
+        return phase == Intro || phase == Victory;
+    }
+    bool holdsClock() const {
+        return locksPlayer() || phase == Defeat || phase == Key;
+    }
+    unsigned clip() const;
+    unsigned pose() const;
+    int scale() const;
+    void nextAttack(int mid);
+    void fly(int left, int right);
+    bool lightning() const;
 };
 
 struct Kuribo {
@@ -5689,6 +5737,8 @@ class Stage {
     void sealCastle(const Course::CastleArena &room, unsigned t);
     void tankSequence();
     void advanceTank(const Body &before, bool diving);
+    void thunderSequence();
+    void advanceThunder(const Body &before, bool diving);
     void kuriboSequence();
     void advanceKuribo(const Body &before, bool diving);
     void peteySequence();
@@ -5853,7 +5903,7 @@ class Stage {
     int stoneSpawnX = 0;
     std::array<int, 4> stoneWindow{};
     void advanceSkewers(Course::ViewOrigin view, bool contact);
-    void advanceSnake(const Body &before);
+    void advanceSnake(const Body &before, const Course::SnakePath &path, SnakeBlock &chain);
     void advanceRegion();
     void setRegionLoop(bool active);
     void advanceFireHazards(Course::ViewOrigin view, int halfWidth, int halfHeight);
@@ -5951,6 +6001,7 @@ public:
     std::vector<RollingLog> rollingLogs;
     CastleBoss castle;
     SandWorm worm;
+    Thunder thunder;
     Kuribo kuribo;
     Petey petey;
     Tank tank;
@@ -6314,7 +6365,8 @@ public:
     std::vector<unsigned> activeStones;
     // Each synchronized group has its own clock. The supported rooms
     // have at most twelve live tips across both groups.
-    SnakeBlock snake;
+    SnakeBlock snake, secondSnake;
+    std::vector<SpikeBallMotion> spikeBalls;
     std::vector<BurnerMotion> burners;
     std::vector<FirebarMotion> firebars;
     struct Region {

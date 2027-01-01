@@ -2866,6 +2866,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool eelCrossing = mode == "--verify-eel-crossing";
     bool batterySecret = mode == "--verify-bomb-battery-secret";
     bool bombBattery = batterySecret || mode == "--verify-bomb-battery";
+    bool thunderCastle = mode == "--verify-thunder-castle";
     bool swingCastle = mode == "--verify-swing-castle";
     bool frameTower = mode == "--verify-frame-tower";
     bool turntableHouse = mode == "--verify-turntable-house";
@@ -3017,13 +3018,13 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = swingCastle || frameTower || turntableHouse || fingerHouse || skyPipes || waveRide || steer ||
-                    cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine || swingPath ||
-                    cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail || swampRide ||
-                    sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks || striders ||
-                    jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft || reserve ||
-                    (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis || wheels ||
-                    blocks || drift || iron || shore;
+    bool isolated = thunderCastle || swingCastle || frameTower || turntableHouse || fingerHouse || skyPipes ||
+                    waveRide || steer || cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine ||
+                    swingPath || cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail ||
+                    swampRide || sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks ||
+                    striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft ||
+                    reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis ||
+                    wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -3040,8 +3041,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
     Level level(cart,
-                {fingerHouse || skyPipes || waveRide || steer || cloudRails || skyRails || stoneTower || bombBattery ||
-                         skySpin || skyVine
+                {thunderCastle || fingerHouse || skyPipes || waveRide || steer || cloudRails || skyRails ||
+                         stoneTower || bombBattery || skySpin || skyVine
                      ? 7u
                  : (mirror || snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray ||
                     crusher || cistern || graveyard) &&
@@ -3059,7 +3060,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : striders || jumpingFish || pipeMaze || shore || (treetops && !treetopsRun)                       ? 3u
                  : (spinRiver || desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
                                                                                                          : 1u,
-                 swingCastle                              ? 10u
+                 thunderCastle                            ? 11u
+                 : swingCastle                            ? 10u
                  : frameTower                             ? 9u
                  : turntableHouse                         ? 8u
                  : fingerHouse                            ? 9u
@@ -3412,6 +3414,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (bombBattery) {
         ticks = batterySecret ? Controls::bombBatterySecretTicks : Controls::bombBatteryTicks;
         controls = batterySecret ? Controls::bombBatterySecret : Controls::bombBattery;
+    } else if (thunderCastle) {
+        ticks = Controls::thunderCastleTicks;
+        controls = Controls::thunderCastle;
     } else if (swingCastle) {
         ticks = Controls::swingCastleTicks;
         controls = Controls::swingCastle;
@@ -3637,6 +3642,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
               stage.stomps == (batterySecret ? 14u : 10u));
         CHECK(stage.player.column() == (batterySecret ? 840 : 5128) &&
               stage.player.row() == (batterySecret ? 1008 : 496));
+    } else if (thunderCastle) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
+        CHECK(stage.room().thunderRoom() && stage.thunder.phase == Thunder::Victory && stage.thunder.damage == 150);
+        CHECK(stage.doors == 1 && !stage.transfers && stage.stomps == 3 && stage.starCoinMask == 7 &&
+              stage.coins == 11);
+        CHECK(stage.player.column() == 1172 && stage.player.row() == 224 && stage.goal.timeBonus == 16400);
     } else if (swingCastle) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
         CHECK(stage.room().kuriboRoom() && stage.kuribo.phase == Kuribo::Victory && stage.kuribo.damage == 270);
@@ -4446,6 +4457,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-eel-crossing",
     "--verify-bomb-battery",
     "--verify-bomb-battery-secret",
+    "--verify-thunder-castle",
     "--verify-swing-castle",
     "--verify-frame-tower",
     "--verify-turntable-house",

@@ -13019,6 +13019,59 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     return main.address;
 }
 
+static Address thunderCastleRoute(const Cartridge &cart) {
+    Level level(cart, {7, 11, 1});
+    auto &hall = level.start();
+    CHECK(level.areas().size() == 2 && hall.snakeHall() && hall.checkpoint);
+    CHECK(hall.snake.length == 10 && hall.snake.second && hall.snake.second->length == 10);
+    CHECK(hall.thwomps.size() == 2 && hall.sparks.size() == 2 && hall.spikeBalls.size() == 5 &&
+          hall.burners.size() == 8);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    bool bolt = false, egg = false;
+    for (unsigned t = 1; t <= Controls::thunderCastleTicks; ++t) {
+        s.step(Controls::thunderCastle(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::thunderCastleTicks));
+        CHECK(s.atCheckpoint() == (t >= 2513));
+        CHECK(s.starCoinMask == (t < 755 ? 0 : t < 4061 ? 1 : t < 6309 ? 3 : 7));
+        auto &boss = s.thunder;
+        if (t == 755) {
+            CHECK(s.snake.running && !s.secondSnake.running);
+        } else if (t == 4061) {
+            CHECK(s.secondSnake.running);
+        } else if (t == 7027) {
+            CHECK(s.room().thunderRoom() && boss.phase == Thunder::Intro);
+        } else if (t == 8638) {
+            CHECK(boss.phase == Thunder::Key);
+        }
+        bolt |= boss.phase == Thunder::Charge && boss.lightning();
+        egg |= boss.shell.x != 0;
+        CHECK(boss.damage == 50u * (unsigned(t >= 7617) + unsigned(t >= 7960) + unsigned(t >= 8462)));
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(bolt && egg && s.thunder.phase == Thunder::Victory && s.doors == 1 && !s.transfers && !s.sideExits);
+    CHECK(s.player.column() == 1172 && s.player.row() == 224 && s.goal.timeBonus == 16400);
+    CHECK(s.coins == 11 && !s.extraLives && s.stomps == 3);
+    s.restart();
+    CHECK(s.thunder.phase == Thunder::Absent && !s.thunder.damage && !s.snake.running && !s.secondSnake.running);
+    // Jump ahead of the chain at the first Star Coin. Landing on
+    // the spikes below must hurt even when the chain is moving.
+    for (unsigned i = 0; i < 726; ++i) {
+        s.step(Controls::thunderCastle(i));
+    }
+    for (unsigned i = 726; i < 799; ++i) {
+        int dir = i < 744 || (i >= 786 && i < 794) ? 0 : i >= 762 && i < 770 ? -1 : 1;
+        bool jump = i < 744 || (i >= 750 && i < 756) || (i >= 786 && i < 794);
+        s.step({dir, true, jump, 0});
+    }
+    CHECK(s.dying() && s.deaths == 1 && s.starCoinMask == 1);
+    return hall.address;
+}
+
 static Address swingCastleRoute(const Cartridge &cart) {
     Level level(cart, {4, 10, 1});
     auto &hall = level.start();
@@ -14782,6 +14835,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
+    clears.push_back(thunderCastleRoute(cart));
     clears.push_back(swingCastleRoute(cart));
     clears.push_back(frameTowerRoute(cart));
     clears.push_back(turntableHouseRoute(cart));
@@ -14831,7 +14885,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=30 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=31 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

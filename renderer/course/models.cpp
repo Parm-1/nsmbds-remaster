@@ -1572,6 +1572,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned batteryHeights = 0;
     bool magnum = false, hasCrows = false, hasBroozers = false, hasPumpkins = false, paragoombas = false,
          columns = false, ledges = false, missiles = false, nets = false, frames = false, vines = false;
+    bool thunderFight = false;
     bool kuriboFight = false, wormFight = false, peteyFight = false, tankFight = false, waterFight = false,
          hasSkewers = false, hasTilt = false, hasIslets = false, hasFirebars = false, hasLogs = false,
          hasPoison = false, hasWhomps = false;
@@ -1596,7 +1597,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasFingers = false, hasTurntables = false, hasBalloons = false;
     bool hasSnails = false, hasBeetles = false, hasBuzzy = false, hasBats = false, winterRoom = false,
          hasHammer = false, hasThrower = false, hasBrothers = false, hasVolcano = false, hasSnake = false,
-         hasBellows = false, shootingPlants = false;
+         hasThwomps = false, hasSpikeBalls = false, hasSparks = false, hasBellows = false, shootingPlants = false;
     bool riverLifts = false, hasStriders = false, rolling = false, foliage = false;
     bool wheels = false, boardPresent = false, hasShaft = false, shifting = false, squares = false, balls = false,
          pendulum = false, bossDoor = false;
@@ -1679,6 +1680,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             wormFight |= room->sandArena.has_value();
             bossDoor |= room->batteryHall() || room->skewerHall();
+            thunderFight |= room->thunderArena.has_value();
             kuriboFight |= bool(room->kuriboArena);
             peteyFight |= bool(room->peteyArena);
             tankFight |= room->tankArena.has_value();
@@ -1698,9 +1700,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             doors |= std::ranges::any_of(room->passages, [&](auto index) {
                 const auto &e = room->entrances[index];
-                return e.door() && (e.targetArea == room->address.area || room->ironHall() || room->swingHall() ||
-                                    room->ghostHouse() || room->ghostStairwell() || room->ghostSideRoom() ||
-                                    room->winterHouse() || room->fingerHouse() || room->turntableHouse());
+                return e.door() &&
+                       (e.targetArea == room->address.area || room->ironHall() || room->swingHall() ||
+                        room->snakeHall() || room->ghostHouse() || room->ghostStairwell() || room->ghostSideRoom() ||
+                        room->winterHouse() || room->fingerHouse() || room->turntableHouse());
             });
             hasBroozers |= !room->broozers.empty();
             hasCrows |= !room->crows.empty();
@@ -1755,6 +1758,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 liftWidths |= 1u << 4;
             }
             desertActors |= !room->spiked.empty();
+            hasSpikeBalls |= !room->spikeBalls.empty();
+            hasThwomps |= !room->thwomps.empty();
+            hasSparks |= !room->sparks.empty() || room->thunderRoom();
             hasSnake |= !room->snake.cells.empty();
             hasVolcano |= !room->kabombs.empty();
             hasBrothers |= !room->brothers.empty();
@@ -1790,24 +1796,25 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             capacity = std::max(
                 capacity,
-                cloudPieces + 4 * bool(room->kuriboArena) + 4 * room->skipperArena.has_value() +
-                    2 * bool(room->peteyArena) + room->rightSigns.size() + room->surfaceJumpers.size() +
-                    room->spinyFishZones.size() + !room->chomps.empty() + room->sharkCapacity() + room->bumpers.size() +
-                    room->fishCapacity() + room->bloopers.size() + (room->morays ? room->morays->eels.size() : 0) +
-                    room->pumpkins.size() + room->broozers.size() + room->boos.size() + room->ghostSideRoom() +
-                    room->kelp.size() + room->ceilingSpinies.size() + 2 * room->drawbridges.size() +
-                    2 * room->bobOmbs.size() + (room->bombPipes.empty() ? 0 : 16) + room->whirlpools.size() +
-                    9 * !room->wavePath.empty() + 5 * room->wigglers.size() + room->walkers.size() +
-                    (room->walkerPipe || !room->ceilingPipes.empty() ? 8 : 0) + room->koopas.size() +
-                    (room->maskedArena() ? 12 : 0) + (room->snake.cells.empty() ? 0 : Course::SnakePath::length) +
-                    room->mushrooms.size() + room->heightMushrooms.size() + room->pulses.size() +
-                    room->launchers.size() + 12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
+                cloudPieces + 14 * room->thunderArena.has_value() + 4 * bool(room->kuriboArena) +
+                    4 * room->skipperArena.has_value() + 2 * bool(room->peteyArena) + room->rightSigns.size() +
+                    room->surfaceJumpers.size() + room->spinyFishZones.size() + !room->chomps.empty() +
+                    room->sharkCapacity() + room->bumpers.size() + room->fishCapacity() + room->bloopers.size() +
+                    (room->morays ? room->morays->eels.size() : 0) + room->pumpkins.size() + room->broozers.size() +
+                    room->boos.size() + room->ghostSideRoom() + room->kelp.size() + room->ceilingSpinies.size() +
+                    2 * room->drawbridges.size() + 2 * room->bobOmbs.size() + (room->bombPipes.empty() ? 0 : 16) +
+                    room->whirlpools.size() + 9 * !room->wavePath.empty() + 5 * room->wigglers.size() +
+                    room->walkers.size() + (room->walkerPipe || !room->ceilingPipes.empty() ? 8 : 0) +
+                    room->koopas.size() + (room->maskedArena() ? 12 : 0) + room->snake.length +
+                    (room->snake.second ? room->snake.second->length : 0) + room->mushrooms.size() +
+                    room->heightMushrooms.size() + room->pulses.size() + room->launchers.size() +
+                    12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
                     (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() + room->decks.size() +
-                    room->thwomps.size() + room->dryBones.size() + 4 * room->growingBlocks.size() +
-                    room->barrelCenters.size() + room->crows.size() + batteryActors + room->bulletCapacity() +
-                    3 * room->pendulum.has_value() + 5 * room->vines.size() + flames + 2 * room->burners.size() +
-                    room->skewers.size() + 2 * room->tiltPlatform.has_value() + 2 * room->islets.size() +
-                    room->rollingLogs.size() + bool(room->poison) + bool(room->swamp) +
+                    room->spikeBalls.size() + room->thwomps.size() + room->dryBones.size() +
+                    4 * room->growingBlocks.size() + room->barrelCenters.size() + room->crows.size() + batteryActors +
+                    room->bulletCapacity() + 3 * room->pendulum.has_value() + 5 * room->vines.size() + flames +
+                    2 * room->burners.size() + room->skewers.size() + 2 * room->tiltPlatform.has_value() +
+                    2 * room->islets.size() + room->rollingLogs.size() + bool(room->poison) + bool(room->swamp) +
                     5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
                     2 * room->striders.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
                     (room->rails ? room->rails->starts.size() : 0) + 7 * room->dryBridge() + 2 * room->shiftingShaft() +
@@ -2595,7 +2602,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             });
         }
     }
-    if (nets) {
+    if (hasSparks) {
         Model ball(gpu, cart.file(FILE_ENEMY_BILIKYU_NSBMD), 0, 0x6d000, 0x17e20);
         Pose pose(Pose::View::Front);
         constexpr unsigned bones[] = {0, 0, 1, 1, 1};
@@ -2681,8 +2688,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || maskedFight || bridgeFight || bossDoor || kuriboFight || wormFight || waterFight || peteyFight ||
-        tankFight) {
+    if (fight || maskedFight || bridgeFight || bossDoor || thunderFight || kuriboFight || wormFight || waterFight ||
+        peteyFight || tankFight) {
         arena = std::make_unique<Arena>();
         auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_B_NSBMD).subspan(4));
         Model panel(gpu, data, 0, 0x50000, 0xd000);
@@ -2705,7 +2712,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || maskedFight || bridgeFight || kuriboFight || wormFight || waterFight || peteyFight || tankFight) {
+    if (fight || maskedFight || bridgeFight || thunderFight || kuriboFight || wormFight || waterFight || peteyFight ||
+        tankFight) {
         Model rival(gpu, cart.file(FILE_ENEMY_KOOPA_JR_NSBMD), 0, 0x51000, 0xe000);
         auto clips = Resource{cart.file(FILE_ENEMY_KOOPAJR_NSBCA)}.at(20);
         bool mask = false;
@@ -2739,7 +2747,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         };
         if (fight) {
             prepare(*arena);
-        } else if (bridgeFight || kuriboFight || wormFight || waterFight || peteyFight || tankFight) {
+        } else if (bridgeFight || thunderFight || kuriboFight || wormFight || waterFight || peteyFight || tankFight) {
             bake(arena->run, 7);
         }
         if (maskedFight) {
@@ -2824,7 +2832,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (kuriboFight || wormFight || waterFight || peteyFight || tankFight) {
+    if (thunderFight || kuriboFight || wormFight || waterFight || peteyFight || tankFight) {
         Model key(gpu, cart.file(FILE_ENEMY_KOOPA_KEY_NSBMD), 0, 0x5ce00, 0x17600);
         Pose drop(Pose::View::Front);
         drop.send(0x13, 0);
@@ -3190,6 +3198,43 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         board = cache.append(p, 1.f);
         board.rotateZ = true;
     }
+    if (thunderFight) {
+        Model model(gpu, cart.file(FILE_ENEMY_THUNDER_JUGEM_NSBMD), 0, 0x58000, 0x14400);
+        auto clips = Resource{cart.file(FILE_ENEMY_THUNDER_JUGEM_NSBCA)}.at(20);
+        constexpr unsigned parents[] = {0, 0, 1, 0, 3, 4, 0, 0, 0, 0, 0, 0};
+        for (unsigned i = 0; i < thunderClips.size(); ++i) {
+            auto &poses = thunderClips[i];
+            poses.resize(Thunder::lengths[i]);
+            bakeClip(poses, clips.item(i), Pose::View::Front, parents, true, [&](Pose &p) {
+                model.shape(p, 7, 0, 1, 0x30000, 0);
+                model.shape(p, 7, 1, 2, 0x30000, 2);
+                model.shape(p, 6, 4, 2, 0x30000, 2);
+                model.shape(p, 11, 2, 0, 0x30000, 1);
+                model.shape(p, 11, 3, 2, 0x30000, 2);
+                return cache.append(p, 1.f);
+            });
+        }
+    }
+    if (hasSpikeBalls) {
+        Model ball(gpu, cart.file(FILE_ENEMY_I_TEKKYU_NSBMD), 0, 0x54000, 0x14000);
+        Pose pose(Pose::View::Front);
+        constexpr unsigned parents[] = {0, 0};
+        pose.animate(Resource{cart.file(FILE_ENEMY_I_TEKKYU_NSBCA)}.at(20).item(0), 0, parents, true);
+        ball.shape(pose, 0, 2, 1, 0x30000, 0);
+        ball.shape(pose, 1, 4, 0, 0x30000, 1);
+        ball.shape(pose, 1, 3, 2, 0x30000, 2);
+        spikeBall = cache.append(pose, 1.f);
+        spikeBall.rotateZ = true;
+    }
+    if (hasThwomps) {
+        Model block(gpu, cart.file(FILE_ENEMY_DOSSUN_NSBMD), 0, 0x68000, 0x16000);
+        for (unsigned i = 0; i < thwomp.size(); ++i) {
+            Pose p(Pose::View::Front);
+            p.send(0x13, 0);
+            block.shape(p, 0, 0, i, 0x30000, i);
+            thwomp[i] = cache.append(p, 1.f);
+        }
+    }
     if (hall) {
         castle = std::make_unique<Castle>();
         auto lava = unpack(cart.file(FILE_ENEMY_YOGAN_TEXANIM1_NSBTX).subspan(4));
@@ -3217,15 +3262,6 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             board.shape(p, 0, 0, 0, 0xf0000);
             castle->deck = cache.append(p, 1.f);
             castle->deck.rotateZ = true;
-        }
-        if (!hall->thwomps.empty()) {
-            Model block(gpu, cart.file(FILE_ENEMY_DOSSUN_NSBMD), 0, 0x68000, 0x16000);
-            for (unsigned i = 0; i < castle->thwomp.size(); ++i) {
-                Pose p(Pose::View::Front);
-                p.send(0x13, 0);
-                block.shape(p, 0, 0, i, 0x30000, i);
-                castle->thwomp[i] = cache.append(p, 1.f);
-            }
         }
         if (!hall->ropes.empty()) {
             Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
@@ -3405,7 +3441,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             desert->spiny[i] = cache.append(p, 1.f);
         }
     }
-    if (cloudActors || pipeActors) {
+    if (cloudActors || pipeActors || thunderFight) {
         sky = std::make_unique<CloudModels>();
         auto animate = [&](auto &poses, Bytes motion, unsigned index, auto draw) {
             auto clip = Resource{motion}.at(20).item(index);
@@ -3418,15 +3454,17 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         };
         // Pipe plants share the pose builder with Lakitu. Only rooms
         // with a cloud zone need the rider, egg and Spiny banks.
-        if (cloudActors) {
-            Model rider(gpu, cart.file(FILE_ENEMY_JUGEM_BODY_NSBMD), 0, 0x5b280, 0x148a0);
-            Model cloud(gpu, cart.file(FILE_ENEMY_JUGEM_CLOUD_NSBMD), 0, 0x5b6a0, 0x14a40);
+        if (cloudActors || thunderFight) {
             auto data = unpack(cart.file(0x5b0).subspan(4));
             Model egg(gpu, data, 0, 0x5bea0, 0x14cc0);
             Pose ball(Pose::View::Front);
             ball.send(0x13, 0);
             egg.shape(ball, 0, 0, 0);
             sky->egg = cache.append(ball, 0x1b00 / 4096.f);
+        }
+        if (cloudActors) {
+            Model rider(gpu, cart.file(FILE_ENEMY_JUGEM_BODY_NSBMD), 0, 0x5b280, 0x148a0);
+            Model cloud(gpu, cart.file(FILE_ENEMY_JUGEM_CLOUD_NSBMD), 0, 0x5b6a0, 0x14a40);
             auto driver = [&](Pose &p, Resource clip, unsigned frame) {
                 constexpr unsigned parent[]{0, 0, 1, 0, 3, 0};
                 p.animate(clip, frame, parent, true);
@@ -5008,20 +5046,35 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
         }
     }
     if (stage.hasMechanisms(Stage::SnakeBlocks)) {
-        const auto &snake = stage.snake;
-        const auto &path = stage.room().snake;
-        for (unsigned part = 0; part < path.length; part += snake.finish ? 1 : path.length - 1) {
-            if (!snake.visible(part)) {
-                continue;
+        auto drawSnake = [&](const SnakeBlock &snake, const Course::SnakePath &path) {
+            for (unsigned part = 0; part < path.length; part += snake.finish ? 1 : path.length - 1) {
+                if (!snake.visible(part, path.length)) {
+                    continue;
+                }
+                auto at = snake.position(path, part);
+                float x = float(at.x) / Body::unit - view.x, y = float(at.y) / Body::unit - view.y;
+                if (x > -16 && x < 256 && y > -16 && y < 192) {
+                    auto &draw = visible.emplace_back(snakeBlock);
+                    draw.anchor = {x + 8, y + 16, 1, 0.44f};
+                    draw.paletteShift += stage.room().paletteIndex * (Cache::paletteStride / 16);
+                }
             }
-            auto at = snake.position(path, part);
-            float x = float(at.x) / Body::unit - view.x, y = float(at.y) / Body::unit - view.y;
-            if (x > -16 && x < 256 && y > -16 && y < 192) {
-                auto &draw = visible.emplace_back(snakeBlock);
-                draw.anchor = {x + 8, y + 16, 1, 0.44f};
-                draw.paletteShift += stage.room().paletteIndex * (Cache::paletteStride / 16);
-            }
+        };
+        auto &first = stage.room().snake;
+        drawSnake(stage.snake, first);
+        if (first.second) {
+            drawSnake(stage.secondSnake, *first.second);
         }
+    }
+    for (size_t i = 0; i < stage.spikeBalls.size(); ++i) {
+        auto &motion = stage.spikeBalls[i];
+        if (!motion.active) {
+            continue;
+        }
+        auto &at = stage.room().spikeBalls[i];
+        auto &draw = visible.emplace_back(spikeBall);
+        draw.anchor = {float(at.x) - view.x, float(at.y) - view.y, 1, 0.42f};
+        draw.turn = fixedTurn(motion.turn);
     }
     if (stage.hasMechanisms(Stage::Burners)) {
         for (size_t i = 0; i < stage.burners.size(); ++i) {
@@ -5308,6 +5361,22 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
         }
     }
     if (stage.hasMechanisms(Stage::Crushers)) {
+        for (size_t i = 0; i < stage.thwomps.size(); ++i) {
+            auto at = stage.room().thwomps[i];
+            int x = at.x - int(view.x);
+            if (x < -36 || x > 292) {
+                continue;
+            }
+            auto &t = stage.thwomps[i];
+            float y = t.y / float(Body::unit) - view.y;
+            if (y < 0 || y > 264) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(thwomp[t.face()]);
+            draw.scaleY = (at.big ? 0x1666 : 0xb33) / float(Body::unit);
+            draw.anchor = {float(x + t.shake()), y, draw.scaleY, 0.36f};
+        }
+
         for (size_t i = 0; i < stage.whomps.size(); ++i) {
             const auto &w = stage.whomps[i];
             const auto &at = stage.room().whomps[i];
@@ -6000,6 +6069,22 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                         add(set.bomb[(b.fuse / 2) % set.bomb.size()], b, b.vx > 0 ? -1 : 1, 0.4f);
                     }
                 }
+            }
+        }
+        if (const auto &room = stage.room().thunderArena) {
+            auto &s = stage.thunder;
+            if (!castleScene(s, room->marker) && s.scale()) {
+                auto draw = thunderClips[s.clip()][s.pose()];
+                draw.scaleY = s.scale() / float(Body::unit);
+                add(draw, s.body, s.facing * draw.scaleY, 0.42f, 56);
+                if (s.lightning()) {
+                    for (int y = s.body.y + 16 * Body::unit; y <= room->marker.y * Body::unit; y += 18 * Body::unit) {
+                        add(electricity[(s.frame >> 1) & 1], {s.strike, y}, 1, 0.38f);
+                    }
+                }
+            }
+            if (s.shell.x) {
+                add(sky->egg, s.shell, 1, 0.4f);
             }
         }
         if (const auto &room = stage.room().kuriboArena) {
@@ -6832,21 +6917,6 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 draw.scaleY = deck.halfWidth / 64.f;
                 draw.anchor = {float(x), float(y), draw.scaleY, 0.52f};
                 draw.turn = fixedTurn(deck.angle(stage.ticks));
-            }
-            for (size_t i = 0; i < stage.thwomps.size(); ++i) {
-                auto at = stage.room().thwomps[i];
-                int x = at.x - int(view.x);
-                if (x < -36 || x > 292) {
-                    continue;
-                }
-                auto &t = stage.thwomps[i];
-                float y = t.y / float(Body::unit) - view.y;
-                if (y < 0 || y > 264) {
-                    continue;
-                }
-                auto &draw = visible.emplace_back(castle->thwomp[t.face()]);
-                draw.scaleY = (at.big ? 0x1666 : 0xb33) / float(Body::unit);
-                draw.anchor = {float(x + t.shake()), y, draw.scaleY, 0.36f};
             }
             float y = stage.lavaHeight / float(Body::unit) - 2 - float(view.y);
             if (y < 196 && y >= -32) {

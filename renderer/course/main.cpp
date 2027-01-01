@@ -138,6 +138,7 @@ constexpr Route routes[] = {
     {"turntable-house", Controls::turntableHouse, Controls::turntableHouseTicks, "4-8"},
     {"frame-tower", Controls::frameTower, Controls::frameTowerTicks, "4-9"},
     {"swing-castle", Controls::swingCastle, Controls::swingCastleTicks, "4-10"},
+    {"thunder-castle", Controls::thunderCastle, Controls::thunderCastleTicks, "7-11"},
     {"finger-house", Controls::fingerHouse, Controls::fingerHouseTicks, "7-9"},
     {"finger-house-secret", Controls::fingerSecret, Controls::fingerSecretTicks, "7-9"},
     {"sky-pipes", Controls::skyPipes, Controls::skyPipesTicks, "7-8"},
@@ -310,7 +311,7 @@ struct Options {
                         "wave-ride, steer, cloud-rails, "
                         "cloud-rails-bonus, "
                         "sky-rails, "
-                        "stone-tower, sky-spin, "
+                        "thunder-castle, stone-tower, sky-spin, "
                         "sky-vine, "
                         "sky-vine-secret, "
                         "vine-wheels, brick-run, "
@@ -506,7 +507,8 @@ struct Options {
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|swing-path|swamp-ride|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|bomb-battery|bomb-battery-secret|stone-"
-                       "tower|frame-tower|swing-castle|turntable-house|finger-house|finger-house-secret|sky-pipes|wave-"
+                       "thunder-castle|tower|frame-tower|swing-castle|turntable-house|finger-house|finger-house-secret|"
+                       "sky-pipes|wave-"
                        "ride|steer|"
                        "cloud-rails|"
                        "cloud-rails-bonus|"

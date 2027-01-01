@@ -334,9 +334,10 @@ Stage::Stage(Course &room) : home(&room), course(&room) {
 }
 bool Stage::canAdvance() const {
     return cleared() && level && level->nextCourse() &&
-           (kuribo.phase == Kuribo::Victory || tank.phase == Tank::Victory || petey.phase == Petey::Victory ||
-            skipper.phase == Skipper::Victory || boss.phase == TowerBoss::Gone || castle.phase == CastleBoss::Victory ||
-            worm.phase == SandWorm::Victory || course->warp || (course->goal && !course->goal->secret));
+           (thunder.phase == Thunder::Victory || kuribo.phase == Kuribo::Victory || tank.phase == Tank::Victory ||
+            petey.phase == Petey::Victory || skipper.phase == Skipper::Victory || boss.phase == TowerBoss::Gone ||
+            castle.phase == CastleBoss::Victory || worm.phase == SandWorm::Victory || course->warp ||
+            (course->goal && !course->goal->secret));
 }
 
 bool Stage::advance() {
@@ -416,9 +417,9 @@ void Stage::place(const Course::Entrance *entry) {
     // including respawns and same-area transfers.
     // Boss sequences and swallowed players can take over the course
     // clock. A waiting pursuer may activate much later in the room.
-    roomRules.encounter = course->towerBoss || course->bridge || course->kuriboArena || course->tankArena ||
-                          course->peteyArena || course->skipperArena || course->sandArena || course->warp ||
-                          !course->chomps.empty();
+    roomRules.encounter = course->towerBoss || course->bridge || course->thunderArena || course->kuriboArena ||
+                          course->tankArena || course->peteyArena || course->skipperArena || course->sandArena ||
+                          course->warp || !course->chomps.empty();
     // A side pipe can be tried every grounded tick. Only a source
     // entrance in this view can resolve a pipe or a door. The level
     // is attached after the first place() call.
@@ -440,7 +441,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.pushRight = course->ironHall() || roomRules.battery || course->stairs.event;
     roomRules.spikeFloor = course->stoneTower() || course->stoneArena() || course->crusherTower() ||
                            course->crusherArena() || course->snakeTower() || course->secondTower() ||
-                           course->burnerHall() || course->tiltPlatform.has_value();
+                           course->snakeHall() || course->burnerHall() || course->tiltPlatform.has_value();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
     roomRules.launchCamera = roomRules.cloud || roomRules.nets || course->swingCourse() || course->tornadoCourse() ||
@@ -482,6 +483,11 @@ void Stage::place(const Course::Entrance *entry) {
         tank.body = {room->home.x * unit, room->home.y * unit};
         tank.left = room->left;
         tank.bombs.reserve(4);
+    }
+    thunder = {};
+    if (auto &room = course->thunderArena) {
+        thunder.start(Thunder::Approach);
+        thunder.body = {room->home.x * unit, room->home.y * unit};
     }
     kuribo = {};
     if (auto &room = course->kuriboArena) {
@@ -953,36 +959,47 @@ void Stage::place(const Course::Entrance *entry) {
         chainChomps.push_back({post});
     }
     snake = {};
+    secondSnake = {};
     if (!course->snake.cells.empty()) {
-        const auto &path = course->snake;
-        // Allow the reset log to hold both tile writes at each step.
-        changes.reserve(changes.size() + 2 * path.cells.size() + 64);
-        snake.head = (retryRoom == course ? path.checkpoint : 0) + path.length - 1;
-        for (unsigned i = 0; i < path.length - 1; ++i) {
-            auto at = path.cells[snake.head - i];
-            replace(at.x * unit, at.y * unit, path.tile);
+        const auto &first = course->snake;
+        size_t cells = first.cells.size() + (first.second ? first.second->cells.size() : 0);
+        changes.reserve(changes.size() + 2 * cells + 64);
+        auto start = [&](SnakeBlock &chain, const auto &path) {
+            chain.head = (retryRoom == course ? path.checkpoint : 0) + path.length - 1;
+            for (unsigned i = 0; i < path.length - 1; ++i) {
+                auto at = path.cells[chain.head - i];
+                replace(at.x * unit, at.y * unit, path.tile);
+            }
+        };
+        start(snake, first);
+        if (first.second) {
+            start(secondSnake, *first.second);
         }
     }
+    spikeBalls.assign(course->spikeBalls.size(), {});
     burners.assign(course->burners.size(), {});
     firebars.assign(course->firebars.size(), {});
     region = {};
     roomRules.skewers = !course->skewers.empty();
-    roomRules.mechanisms =
-        (!course->snake.cells.empty() ? SnakeBlocks : 0u) | (!chainChomps.empty() ? ChainPosts : 0u) |
-        (!firebars.empty() ? Firebars : 0u) | (!burners.empty() ? Burners : 0u) |
-        (course->snow || course->shaftLift || course->shiftingShaft() || course->jumpBoard || !squares.empty() ||
-                 roomRules.chains
-             ? SnowAndLifts
-             : 0u) |
-        (!batteries.empty() ? CannonMounts : 0u) |
-        (roomRules.skewers || !course->whomps.empty() || course->whompPatrol || !course->ironBalls.empty() ? Crushers
-                                                                                                           : 0u) |
-        (!wheels.empty() || !seesaws.empty() || !course->stones.empty() || !course->launchers.empty()
-             ? WheelsAndLaunchers
-             : 0u);
+    roomRules.mechanisms = (!course->snake.cells.empty() ? SnakeBlocks : 0u) |
+                           (!chainChomps.empty() ? ChainPosts : 0u) | (!firebars.empty() ? Firebars : 0u) |
+                           (!burners.empty() ? Burners : 0u) |
+                           (course->snow || course->shaftLift || course->shiftingShaft() || course->jumpBoard ||
+                                    !squares.empty() || roomRules.chains
+                                ? SnowAndLifts
+                                : 0u) |
+                           (!batteries.empty() ? CannonMounts : 0u) |
+                           (!thwomps.empty() || roomRules.skewers || !course->whomps.empty() || course->whompPatrol ||
+                                    !course->ironBalls.empty()
+                                ? Crushers
+                                : 0u) |
+                           (!wheels.empty() || !seesaws.empty() || !course->stones.empty() || !course->launchers.empty()
+                                ? WheelsAndLaunchers
+                                : 0u);
     // Only test room-wide spawn data here. The per-frame pass still
     // evaluates the live state of each group in its original order.
-    roomRules.contacts = (eruption ? EruptionContact : 0u) | (hasMechanisms(Firebars | Burners) ? FireContact : 0u) |
+    roomRules.contacts = (eruption ? EruptionContact : 0u) |
+                         ((hasMechanisms(Firebars | Burners) || !spikeBalls.empty()) ? FireContact : 0u) |
                          (!swoopers.empty() || !groundPlants.empty() ? SewerContact : 0u) |
                          (!ceilingSpinies.empty() ? CeilingContact : 0u) | (course->hasBombs() ? BombContact : 0u) |
                          (!course->wigglers.empty() ? WigglerContact : 0u) | (course->webs ? WebContact : 0u) |
@@ -1131,7 +1148,7 @@ void Stage::place(const Course::Entrance *entry) {
         advanceBones(viewOrigin().y, false);
     }
     if ((roomRules.sewer || roomRules.battery || course->mummyRoom() || course->skipperRoom() || course->peteyRoom() ||
-         course->tankRoom() || course->kuriboRoom()) &&
+         course->tankRoom() || course->kuriboRoom() || course->thunderRoom()) &&
         entry && !entry->slideEntry()) {
         facing = at.x <= course->left + course->width / 2 ? 1 : -1;
         cameraX = at.x - 128;
@@ -1367,6 +1384,7 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
             (roomRules.battery && destination->mummyRoom()) || (course->skewerHall() && destination->skipperRoom()) ||
             (course->iceCastleHall() && destination->peteyRoom()) || (course->tankHall() && destination->tankRoom());
         door.passage = door.drop || (course->swingHall() && destination->kuriboRoom()) ||
+                       (course->snakeHall() && destination->thunderRoom()) ||
                        (course->ironHall() && destination->batteryHall());
         door.bridge = destination->bridge.has_value();
         door.arena = door.bridge || destination->towerBoss.has_value();
@@ -5802,8 +5820,8 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             b.vy = 0;
             // The inverted spike strips over the moving blocks hurt
             // only on contact with the underside (TileContact damage kind 3).
-            if (controlled && info == 0x10010003 && (course->snakeTower() || course->burnerHall()) && !star &&
-                hitHazard()) {
+            if (controlled && info == 0x10010003 &&
+                (course->snakeTower() || course->snakeHall() || course->burnerHall()) && !star && hitHazard()) {
                 // Report an interrupted move through the exceptional contact
                 // path. Ordinary steps need no second damage-state probe.
                 b.y = y;
@@ -8870,6 +8888,263 @@ Controls Controls::swingCastle(unsigned tick) {
     return sprint<inputs>(tick);
 }
 
+// World 7 Castle. Ride both block chains and collect the Star Coins.
+// Stomp during three swoops, then follow the key to the right.
+Controls Controls::thunderCastle(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {24, 1},
+        {64, 1, true},
+        {8, 1},
+        {56, 1, true},
+        {8, 1},
+        {8, 1, true},
+        {94, 1},
+        {32, -1},
+        {40, 1},
+        {32, 0},
+        {8, 1},
+        {24, 0},
+        {24, 1},
+        {56, 0},
+        {8, 1},
+        {8, 0},
+        {40, 1},
+        {36, -1, true},
+        {6, 1, true},
+        {6, 1},
+        {42, 1, true},
+        {60, 0, true},
+        {47, 1, true},
+        {5, 1},
+        {5, 0, true},
+        {35, -1, true},
+        {45, 0, true},
+        {5, -1},
+        {31, 0, true},
+        {40, -1},
+        {16, 1, true},
+        {16, -1, true},
+        {56, 0, true},
+        {24, 1, true},
+        {24, -1, true},
+        {8, -1},
+        {8, -1, true},
+        {8, 0},
+        {24, 1, true},
+        {24, 0, true},
+        {40, 1, true},
+        {24, 0, true},
+        {16, 1, true},
+        {32, 0, true},
+        {8, 1},
+        {8, -1, true},
+        {16, 1},
+        {24, 0, true},
+        {24, 1},
+        {24, 0},
+        {8, 0, true},
+        {48, 1},
+        {16, -1},
+        {40, 1},
+        {40, 0},
+        {160, 1},
+        {112, 1, true},
+        {32, -1, true},
+        {112, 1, true},
+        {8, 1},
+        {8, 1, true},
+        {8, -1},
+        {16, 1},
+        {8, 1, true},
+        {224, 1},
+        {72, 1, true},
+        {48, 1},
+        {8, 1, true},
+        {36, 1},
+        {16, 0},
+        {4, 1},
+        {10, 1, true},
+        {60, 1},
+        {50, 1, true},
+        {5, 1},
+        {4, 1, true},
+        {64, 1},
+        {6, 1, true},
+        {36, 1},
+        {6, 0},
+        {6, 1},
+        {24, -1, true},
+        {18, 0},
+        {24, 1, true},
+        {42, -1, true},
+        {36, 1, true},
+        {48, 0, true},
+        {12, -1, true},
+        {60, 1, true},
+        {12, 1},
+        {24, -1},
+        {12, 0, true},
+        {18, 1},
+        {72, 0, true},
+        {18, 1, true},
+        {42, -1, true},
+        {24, 1, true},
+        {18, 0, true},
+        {48, -1, true},
+        {18, 1, true},
+        {60, 0, true},
+        {12, 1, true},
+        {12, -1, true},
+        {54, 1, true},
+        {54, 0, true},
+        {18, 1, true},
+        {10, -1, true},
+        {40, 1, true},
+        {60, 0, true},
+        {5, 0},
+        {20, 0, true},
+        {40, 1},
+        {30, 0, true},
+        {15, 1, true},
+        {25, -1, true},
+        {70, 1, true},
+        {25, -1, true},
+        {50, 1, true},
+        {20, -1, true},
+        {5, 0, true},
+        {10, 1, true},
+        {6, -1},
+        {78, -1, true},
+        {36, 1, true},
+        {66, -1, true},
+        {66, 1, true},
+        {36, -1},
+        {6, 0, true},
+        {30, 1},
+        {18, -1},
+        {12, 1, true},
+        {78, 0},
+        {62, 1},
+        {21, -1},
+        {63, 1},
+        {7, 0, true},
+        {21, 1},
+        {35, 0, true},
+        {35, 1, true},
+        {28, 0, true},
+        {35, -1, true},
+        {70, 1, true},
+        {14, 0},
+        {7, -1, true},
+        {21, -1},
+        {49, 1, true},
+        {21, -1},
+        {28, 1},
+        {7, -1, true},
+        {7, 0},
+        {14, 1, true},
+        {28, -1, true},
+        {21, 1, true},
+        {63, 0, true},
+        {63, 1, true},
+        {7, 0},
+        {7, -1},
+        {70, 0, true},
+        {42, 1, true},
+        {42, 0, true},
+        {14, -1, true},
+        {7, 0, true},
+        {14, -1, true},
+        {28, 1, true},
+        {7, 0, true},
+        {7, 1},
+        {35, 1, true},
+        {21, -1, true},
+        {14, 0, true},
+        {35, 1, true},
+        {28, -1, true},
+        {63, 1, true},
+        {28, -1, true},
+        {28, 1, true},
+        {35, 0, true},
+        {7, 1},
+        {7, 1, true},
+        {21, 0},
+        {28, 0, true},
+        {14, -1, true},
+        {35, 1, true},
+        {14, 0, true},
+        {7, -1, true},
+        {70, 0, true},
+        {28, 1, true},
+        {21, 0, true},
+        {14, -1, true},
+        {14, 1, true},
+        {28, 0, true},
+        {37, 1},
+        {24, -1},
+        {24, 1},
+        {18, -1},
+        {30, 1},
+        {24, -1},
+        {42, 1},
+        {18, -1},
+        {24, 1, true},
+        {24, -1, true},
+        {12, 1, true},
+        {6, 1},
+        {10, -1},
+        {45, 1},
+        {20, -1},
+        {50, 1},
+        {5, -1},
+        {30, 0},
+        {5, -1},
+        {66, 1},
+        {16, 1, true},
+        {45, 1},
+        {3, 1, true},
+        {39, 1},
+        {6, 1, false, -1},
+        {3, 0, false, -1},
+        {261, 0},
+        {28, -1, true},
+        {7, 1},
+        {7, -1},
+        {28, 1, true},
+        {7, -1},
+        {21, 0, true},
+        {14, 1, true},
+        {7, 1},
+        {7, 1, true},
+        {14, 1},
+        {7, 0},
+        {28, 1, true},
+        {7, 1},
+        {14, 1, true},
+        {23, 1},
+        {8, 1, true},
+        {24, 1},
+        {8, 1, true},
+        {56, 1},
+        {8, 1, true},
+        {570, 0},
+        {15, -1},
+        {28, 0, true},
+        {315, 0},
+        {28, 0, true},
+        {395, 0},
+        {65, 1},
+        {15, -1},
+        {32, 0, true},
+        {198, 0},
+        {4, 1, true},
+        {192, 1},
+        {494, 0},
+    };
+    return sprint<inputs>(tick);
+}
+
 // World 7 Ghost House. Follow the hands to the moving switch block,
 // start the lifts and take the high door to the P Switch hall.
 Controls Controls::fingerHouse(unsigned tick) {
@@ -10792,27 +11067,26 @@ Course::Spawn SnakeBlock::position(const Path &path, unsigned part) const {
     return {x, y};
 }
 
-void Stage::advanceSnake(const Body &before) {
-    const auto &path = course->snake;
-    constexpr auto last = Course::SnakePath::length - 1;
-    if (!snake.visible(last)) {
+void Stage::advanceSnake(const Body &before, const Course::SnakePath &path, SnakeBlock &chain) {
+    const auto last = path.length - 1;
+    if (!chain.visible(last, path.length)) {
         return;
     }
-    auto previous = snake;
-    if (snake.running) {
-        if (snake.head + 1 == path.cells.size()) {
-            if (++snake.finish == 1) {
+    auto previous = chain;
+    if (chain.running) {
+        if (chain.head + 1 == path.cells.size()) {
+            if (++chain.finish == 1) {
                 for (unsigned i = 0; i < last; ++i) {
-                    auto at = path.cells[snake.head - i];
+                    auto at = path.cells[chain.head - i];
                     replace(at.x * unit, at.y * unit, 0);
                 }
             }
-        } else if (++snake.offset == 16) {
+        } else if (++chain.offset == 16) {
             // WritePositionTiles changes just two cells per crossing.
             // Only these cells need to invalidate the Vulkan terrain.
-            snake.offset = 0;
-            auto tail = path.cells[snake.head - last + 1];
-            auto front = path.cells[++snake.head];
+            chain.offset = 0;
+            auto tail = path.cells[chain.head - last + 1];
+            auto front = path.cells[++chain.head];
             replace(tail.x * unit, tail.y * unit, 0);
             replace(front.x * unit, front.y * unit, path.tile);
         }
@@ -10823,11 +11097,11 @@ void Stage::advanceSnake(const Body &before) {
     int h = height();
     // The mover bounds suppress horizontal attachment. A player
     // standing on a straight section must walk to follow the head.
-    for (unsigned part = 0; part <= last; part += snake.finish ? 1 : last) {
-        if (!snake.visible(part)) {
+    for (unsigned part = 0; part <= last; part += chain.finish ? 1 : last) {
+        if (!chain.visible(part, path.length)) {
             continue;
         }
-        auto at = snake.position(path, part);
+        auto at = chain.position(path, part);
         auto was = previous.position(path, part);
         if (p.x + half <= at.x || p.x - half >= at.x + tileSize) {
             continue;
@@ -10841,7 +11115,7 @@ void Stage::advanceSnake(const Body &before) {
                 die();
                 return;
             }
-        } else if (snake.finish <= 50 + part * 8 && p.y > at.y && p.y - h < at.y + tileSize) {
+        } else if (chain.finish <= 50 + part * 8 && p.y > at.y && p.y - h < at.y + tileSize) {
             if (before.y - h >= was.y + tileSize) {
                 p.y = at.y + tileSize + h;
                 p.vy = std::max(0, p.vy);
@@ -10852,9 +11126,9 @@ void Stage::advanceSnake(const Body &before) {
             }
         }
     }
-    if (!snake.running && p.grounded) {
-        auto head = path.cells[snake.head];
-        snake.running = p.y == head.y * unit && p.x >= (head.x - 16 * int(last)) * unit && p.x < (head.x + 16) * unit;
+    if (!chain.running && p.grounded) {
+        auto head = path.cells[chain.head];
+        chain.running = p.y == head.y * unit && p.x >= (head.x - 16 * int(last)) * unit && p.x < (head.x + 16) * unit;
     }
 }
 
@@ -12035,7 +12309,8 @@ void Stage::advanceThwomps(int viewX) {
                         stop = true;
                     }
                 }
-                if (stop || broke || t.y >= lavaHeight) {
+                if (stop || broke || (lavaHeight && t.y >= lavaHeight) ||
+                    t.y >= (course->top + course->height) * unit) {
                     t.y = row * tileSize;
                     t.velocity = 0;
                     if (stop || !broke) {
@@ -15176,6 +15451,15 @@ bool Stage::advanceEncounter(Controls input) {
         }
         return true;
     }
+    if (!deathTicks && thunder.locksPlayer()) {
+        held = input.jump;
+        runHeld = input.run;
+        thunderSequence();
+        if (thunder.phase == Thunder::Victory && thunder.frame >= 20 && remaining) {
+            goal.timeBonus += drainTime(remaining);
+        }
+        return true;
+    }
     if (!deathTicks && kuribo.locksPlayer()) {
         held = input.jump;
         runHeld = input.run;
@@ -15325,9 +15609,9 @@ void Stage::step(Controls input) {
     }
     // CourseScene runs its clock during a model change, even while the
     // player and world animations are held. Zero at entry means untimed.
-    bool clockHeld = roomRules.encounter &&
-                     (tank.holdsClock() || kuribo.holdsClock() || petey.holdsClock() || skipper.holdsClock() ||
-                      worm.holdsClock() || boss.holdsClock() || (boss.phase == TowerBoss::Intro && player.grounded));
+    bool clockHeld = roomRules.encounter && (tank.holdsClock() || thunder.holdsClock() || kuribo.holdsClock() ||
+                                             petey.holdsClock() || skipper.holdsClock() || worm.holdsClock() ||
+                                             boss.holdsClock() || (boss.phase == TowerBoss::Intro && player.grounded));
     if (!firstStep && !deathTicks && remaining && !clockHeld) {
         remaining = std::max(0, remaining - timerStep);
         if (!remaining) {
@@ -15935,7 +16219,7 @@ void Stage::step(Controls input) {
     if (roomRules.ledges) {
         landOnLedge(before);
     }
-    if (roomRules.nets && (advanceNetKoopas(old, diving) || touchSparks())) {
+    if ((roomRules.nets && advanceNetKoopas(old, diving)) || (net.lowest && touchSparks())) {
         return;
     }
     // Upward-facing tower spikes are solid tile 0x124. Damage
@@ -16093,7 +16377,11 @@ void Stage::step(Controls input) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = false;
         if (platforms & hasSnake) {
-            advanceSnake(before);
+            auto &path = course->snake;
+            advanceSnake(before, path, snake);
+            if (path.second && !deathTicks) {
+                advanceSnake(before, *path.second, secondSnake);
+            }
             if (deathTicks) {
                 return;
             }
@@ -16226,13 +16514,13 @@ void Stage::step(Controls input) {
     if (course->bellows && touchBellows(before.y, diving)) {
         return;
     }
-    if (course->lava) {
-        if (!thwomps.empty()) {
-            advanceThwomps(old.x);
-            if (deathTicks || transform) {
-                return;
-            }
+    if (!thwomps.empty()) {
+        advanceThwomps(old.x);
+        if (deathTicks || transform) {
+            return;
         }
+    }
+    if (course->lava) {
         advanceLava(old);
         if (deathTicks || transform) {
             return;
@@ -16422,6 +16710,12 @@ void Stage::step(Controls input) {
         if (tank.phase != Tank::Absent) {
             advanceTank(before, diving);
             if (deathTicks || transform || tank.locksPlayer()) {
+                return;
+            }
+        }
+        if (thunder.phase != Thunder::Absent) {
+            advanceThunder(before, diving);
+            if (deathTicks || transform || thunder.locksPlayer()) {
                 return;
             }
         }

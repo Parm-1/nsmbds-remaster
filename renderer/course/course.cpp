@@ -646,6 +646,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.ironBalls.clear();
     c.skewers.clear();
     c.regions.clear();
+    c.spikeBalls.clear();
     c.burners.clear();
     c.firebars.clear();
     c.pendulum.reset();
@@ -718,10 +719,19 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             } else if (word(entry, 0) == 0x27) {
                 require((dword(entry, 8) & 15) == demo, "Unsupported castle demo");
                 if (auto zone = spawnZone((dword(entry, 8) >> 20) & 255, 0)) {
-                    require(zone->right - zone->left == (demo == 3 ? 384 : 288), "Invalid castle width");
-                    arena.left = zone->left + 16; // centre the 256-pixel view
+                    require(zone->right - zone->left == (demo == 1   ? 432
+                                                         : demo == 3 ? 384
+                                                                     : 288),
+                            "Invalid castle width");
+                    arena.left = zone->left + (demo == 1 ? 48 : 16);
                 }
-                arena.trigger = x - (demo == 2 ? 0x60 : demo == 3 ? 0xc0 : demo == 5 ? 0x80 : 0x70) + 1;
+                arena.trigger = x -
+                                (demo == 1   ? 0x110
+                                 : demo == 2 ? 0x60
+                                 : demo == 3 ? 0xc0
+                                 : demo == 5 ? 0x80
+                                             : 0x70) +
+                                1;
                 signal = word(entry, 6);
             } else if (word(entry, 0) == 0x81) {
                 arena.marker = {x - 8, y + 16};
@@ -733,7 +743,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             arena.home.x -= 0x160;
             arena.left = arena.marker.x - 232;
         }
-        require(signal && signal == listener && arena.left && arena.marker.x == arena.left + (demo == 3 ? 328 : 232),
+        require(signal && signal == listener && arena.left &&
+                    arena.marker.x == arena.left + (demo == 1   ? 344
+                                                    : demo == 3 ? 328
+                                                                : 232),
                 "Missing castle actors");
     };
     c.hangTracks.reset();
@@ -741,6 +754,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         auto tracks = std::make_shared<Course::HangTracks>();
         readHangTracks(*tracks);
         c.hangTracks = std::move(tracks);
+    }
+    c.thunderArena.reset();
+    if (c.thunderRoom()) {
+        castle(c.thunderArena.emplace(), 0x2f, 1, 0);
     }
     std::shared_ptr<Course::KuriboArena> kuribo;
     if (c.kuriboRoom()) {
@@ -1091,17 +1108,25 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             require(group && group <= c.snake.starters.size(), "Unknown IronBallStarter group");
             c.snake.starters[group - 1] = {x + 8, y + 8};
         }
-        if (c.snakeTower() && kind == 0x12b && !word(entry, 6)) {
-            // Both entries select path zero, six inner tiles, one pixel
-            // per tick and the staggered fall at the end. Bit 8 selects
-            // the checkpoint start, with a point index in bits 16..23.
+        if ((c.snakeTower() || c.snakeHall()) && kind == 0x12b && !word(entry, 6)) {
+            // PathTileChain::TryInitOnCreate includes two moving ends.
+            // The tower restarts one chain at the checkpoint. World 7
+            // starts two independent chains on paths 0 and 2.
             unsigned param = dword(entry, 8);
-            require(param == 0x10005000 || (param & 0xff00ffffu) == 0x10005100, "Unsupported Snake Block motion");
+            require(c.snakeHall() ? param == 0x10007000 || param == 0x10007020
+                                  : param == 0x10005000 || (param & 0xff00ffffu) == 0x10005100,
+                    "Unsupported Snake Block motion");
             auto paths = block(10);
-            require(paths.size() >= 8 && !paths[0], "Missing Snake Block path");
+            unsigned id = (param >> 4) & 15;
+            while (paths.size() >= 8 && paths[0] != id) {
+                paths = paths.subspan(8);
+            }
+            require(paths.size() >= 8, "Missing Snake Block path");
             auto points = slice(block(12), word(paths, 2) * 16, word(paths, 4) * 16);
             static_assert(gTileValueTable[13] == Course::SnakePath::tile);
-            auto &path = c.snake;
+            auto extra = id ? std::make_shared<Course::SnakePath>() : nullptr;
+            auto &path = extra ? *extra : c.snake;
+            path.length = ((param >> 12) & 15) + 3;
             unsigned start = (param >> 16) & 255;
             if (path.cells.empty()) {
                 // InitDirectionCodes expands straight runs to one step
@@ -1139,6 +1164,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
             if (param & 0x100) {
                 path.checkpoint = index;
+            }
+            if (extra) {
+                c.snake.second = std::move(extra);
             }
         }
         // Only Worlds 1 through 5 have a cannon node with the course flag.
@@ -1646,7 +1674,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.stairs.event = word(entry, 6);
             c.sandSwitches.push_back({{x, y, c.stairs.event}, false, false});
         }
-        if (c.burnerHall()) {
+        if (c.snakeHall() && kind == 0x12f && !word(entry, 6)) {
+            auto param = dword(entry, 8);
+            c.spikeBalls.push_back({x, y, std::uint16_t((param & 3) * 0x4000), param & 16 ? -0x80 : 0x80});
+        }
+        if (c.burnerHall() || c.snakeHall()) {
             unsigned event = word(entry, 6), param = dword(entry, 8);
             if ((kind == 0x72 || kind == 0x76) && !event && param < 4) {
                 // Both kind rows place the cannon at the center of a solid cell.
@@ -1969,7 +2001,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.lifts.push_back({L::Stream, x, y, 64, 128, param & 0x10000 ? 1 : -1, 0x1000});
             }
         }
-        if (c.swingHall() && !word(entry, 6)) {
+        if (c.snakeHall() && kind == 0x6d && !word(entry, 6) && !dword(entry, 8)) {
+            c.sparks.push_back({x + 8, y});
+        }
+        if ((c.swingHall() || c.snakeHall()) && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             if (kind == 0x77 && !(param & 0xffff)) {
                 // Swing::TryInitOnCreate scales the +/-64 line and its
@@ -2316,6 +2351,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
+    if (c.snakeHall()) {
+        require(!c.snake.cells.empty() && c.snake.second, "Missing Snake Block chain");
+    }
     if (c.towerShaft() || c.swingHall() || c.climbingTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() ||
         c.tornadoCourse() || c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() ||
         c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.turntableHouse() ||
@@ -2671,6 +2709,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         t.cells[(button.y + 16) / 16][button.x / 16] = 0x50;
         // The 16x16 BoundsRecord is fixed. Reuse the ordinary wall and
         // floor probes and let the cannon mesh cover the collision cell.
+    }
+    if (!c.burners.empty()) {
         static_assert(gTileFlagsBelow100[0x28] == 0x10000);
         for (auto &jet : c.burners) {
             t.cells[jet.y / 16][jet.x / 16] = 0x28;
@@ -2853,8 +2893,8 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                                  room.stoneTower() || room.crusherTower() || room.snakeTower() || room.dryHall()) &&
                                 e.targetArea == 2))));
             bool passage =
-                e.door() && (((room.ironHall() || room.skewerHall() || room.swingHall() || room.iceCastleHall() ||
-                               room.tankHall()) &&
+                e.door() && (((room.ironHall() || room.skewerHall() || room.snakeHall() || room.swingHall() ||
+                               room.iceCastleHall() || room.tankHall()) &&
                               e.targetArea == 2) ||
                              (room.batteryHall() && e.targetArea == 3) ||
                              (room.finalHall() && (room.viewId == 6 || room.viewId == 7) && e.targetArea == 2));

@@ -52,6 +52,8 @@ class Models {
     g3::Actor currentBubble{};
     std::array<g3::Actor, 6> boo{};
     std::vector<g3::Actor> turntable, balloon;
+    std::array<g3::Actor, 3> thwomp{};
+    g3::Actor spikeBall{};
     g3::Actor snakeBlock{}, brick{}, starCoin{}, board{};
     g3::Actor launcher{}, cannon{}, manhole{}, gate{};
     std::vector<g3::Actor> warpPoses;
@@ -145,7 +147,6 @@ class Models {
     g3::Actor ring{};
     struct Castle {
         g3::Actor deck{};
-        std::array<g3::Actor, 3> thwomp{};
         std::array<std::vector<g3::Actor>, std::size(Kuribo::frames)> kuribo;
         g3::Actor surface{}, pin{};
         std::array<g3::Actor, 11> bubbles{};
@@ -228,6 +229,7 @@ class Models {
         g3::Actor rock{};
     };
     std::unique_ptr<Mummy> mummy;
+    std::array<std::vector<g3::Actor>, std::size(Thunder::lengths)> thunderClips;
     g3::Actor castleKey{};
     std::array<std::vector<g3::Actor>, std::size(Course::PeteyArena::lengths)> peteyClips;
     std::array<std::vector<g3::Actor>, 5> skipperClips;
