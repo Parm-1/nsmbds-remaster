@@ -598,6 +598,9 @@ void Stage::place(const Course::Entrance *entry) {
     broozers.assign(course->broozers.size(), {});
     roomRules.housePatrols = !pumpkins.empty() || !broozers.empty() || !crows.empty();
     boos.assign(course->boos.size(), {});
+    balloons.assign(course->balloons.size(), {});
+    turntables.assign(course->turntables.size(), {});
+    ridingTable = 0;
     if (course->ghostSideRoom()) {
         boos.reserve(boos.size() + 1);
     }
@@ -1342,8 +1345,8 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
     transit.targetY = y;
     if (source.door()) {
         door.entering = true;
-        door.house = course->winterHouse() || course->fingerHouse() || course->ghostHouse() ||
-                     course->ghostSideRoom() || course->ghostStairwell();
+        door.house = course->turntableHouse() || course->winterHouse() || course->fingerHouse() ||
+                     course->ghostHouse() || course->ghostSideRoom() || course->ghostStairwell();
         door.drop =
             (roomRules.battery && destination->mummyRoom()) || (course->skewerHall() && destination->skipperRoom()) ||
             (course->iceCastleHall() && destination->peteyRoom()) || (course->tankHall() && destination->tankRoom());
@@ -2541,7 +2544,7 @@ void Stage::transfer() {
         if (redTicks) {
             setRedTiles(false);
         }
-        if (blueActive && course->fingerHouse()) {
+        if (blueActive && (course->fingerHouse() || course->turntableHouse())) {
             setBlueTiles(false);
         }
         if (timedDoors) {
@@ -4050,6 +4053,149 @@ void Stage::advancePumpkins(Course::ViewOrigin view, bool contact, bool diving) 
         }
     }
     spawnPumpkins(view);
+}
+
+// WTurntable::AdvanceRotateNodesAndFlip winds the arm for four
+// updates, holds two, then rotates by 0x200 per update. The empty
+// return skips the wind-up and restores the level cup.
+unsigned Stage::Turntable::tilt() const {
+    if (phase <= 4) {
+        return phase;
+    }
+    if (phase <= release + 1) {
+        return 4;
+    }
+    return phase == release + 2 ? 2 : 0;
+}
+int Stage::Turntable::yaw() const {
+    int ticks = std::clamp(int(phase) - int(windup), 0, int(flip));
+    ticks -= std::max(0, int(phase) - int(release) - 3);
+    return ticks * 0x200;
+}
+// The base's 89 degree rotation cancels the arm's rest angle.
+// Transform node 3's (-16,10) joint offset after the 56-pixel arm.
+int Stage::Turntable::reach() const {
+    int c = turnAt(tilt() * 0x100 - 0xb0)[0];
+    return int((std::int64_t(-56 * c - 16 * unit) * turnAt(yaw())[0]) >> 12);
+}
+int Stage::Turntable::rise() const {
+    return 10 * unit - 56 * turnAt(tilt() * 0x100 - 0xb0)[1];
+}
+
+bool Stage::rideTurntable(Controls input) {
+    for (size_t i = 0; i < turntables.size(); ++i) {
+        auto &table = turntables[i];
+        if (!table.phase) {
+            continue;
+        }
+        auto at = course->turntables[i];
+        if (ridingTable != i + 1) {
+            if (table.phase == Turntable::release + 1 && player.grounded &&
+                std::abs(player.x - at.x * unit - table.reach()) < 18 * unit &&
+                std::abs(player.y - at.y * unit + table.rise()) < 2 * unit) {
+                continue;
+            }
+            if (++table.phase >= Turntable::release + 3 + Turntable::flip) {
+                table.phase = 0;
+            }
+            continue;
+        }
+        held = input.jump;
+        runHeld = input.run;
+        player.x = at.x * unit + table.reach();
+        player.y = at.y * unit - table.rise();
+        player.vx = 0;
+        player.vy = 2 * unit;
+        player.grounded = true;
+        groundTimer = 4;
+        cameraX = std::clamp(player.column() - 128, course->left, course->left + course->width - 256);
+        if (table.phase++ == Turntable::release) {
+            ridingTable = 0;
+            facing = -facing;
+        }
+        return true;
+    }
+    return false;
+}
+
+void Stage::landOnTurntable(const Body &before) {
+    if (player.vy < 0) {
+        return;
+    }
+    for (size_t i = 0; i < turntables.size(); ++i) {
+        auto &table = turntables[i];
+        if (table.phase && table.phase != Turntable::release + 1) {
+            continue;
+        }
+        auto at = course->turntables[i];
+        int y = at.y * unit - table.rise();
+        if (before.y > y || player.y < y || std::abs(player.x - at.x * unit - table.reach()) >= 18 * unit) {
+            continue;
+        }
+        player.y = y;
+        player.vy = 2 * unit;
+        player.grounded = true;
+        groundTimer = 4;
+        if (!table.phase) {
+            ridingTable = i + 1;
+            table.phase = 1;
+            player.vx = 0;
+        }
+        break;
+    }
+}
+
+// BalloonTeresa::UpdateApproachInsideRect. The five zone rectangles
+// are resolved once at load time. A ghost outside the player's zone
+// waits at its current size until the player returns.
+void Stage::advanceBalloons() {
+    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    for (size_t i = 0; i < balloons.size(); ++i) {
+        auto &b = balloons[i];
+        if (b.defeated) {
+            continue;
+        }
+        const auto &a = course->balloons[i];
+        auto &p = b.body;
+        if (!b.facing) {
+            p = {a.origin.x * unit, a.origin.y * unit};
+            b.facing = player.x < p.x ? -1 : 1;
+            b.yaw = b.facing * 0x2000;
+        }
+        int offset = int((std::int64_t(course->balloonHeights[b.pose()]) * b.scale + 0x800) >> 12) - 6 * unit;
+        auto last = b.scale;
+        int sign = player.column() < p.column() ? -1 : 1;
+        if (player.column() < a.left || player.column() >= a.right || player.row() < a.top ||
+            player.row() >= a.bottom) {
+            p.vx = p.vy = 0;
+        } else if (sign != facing || !((player.x - p.x) >> 12)) {
+            p.vx = p.vy = 0;
+            b.scale = std::min(0x3000, b.scale + 0x10);
+        } else {
+            b.facing = sign;
+            b.scale = std::max(0xc00, b.scale - 0x40);
+            int limit = p.vy ? 0xc00 : 0x1000;
+            p.vx = sign * (p.vx * sign <= limit ? p.vx * sign + 0xc0 : limit);
+            int dy = player.y - (form == Form::Small ? 0 : 8 * unit) - p.y;
+            p.vy = std::abs(dy) < 4 * unit ? 0 : std::clamp(p.vy + (dy > 0 ? 0x40 : -0x40), -0x800, 0x800);
+            p.x = std::clamp(p.x + p.vx, a.left * unit, a.right * unit);
+            p.y = std::clamp(p.y + p.vy, a.top * unit, a.bottom * unit);
+        }
+        b.yaw += std::clamp(b.facing * 0x2000 - b.yaw, -0x400, 0x400);
+        unsigned clip = last == b.scale || b.scale == 0xc00 || b.scale == 0x3000 ? 0 : b.scale > last ? 2 : 1;
+        b.frame = clip == b.clip ? (b.frame + 1) % (2 * Course::Balloon::lengths[clip]) : 0;
+        b.clip = clip;
+        int dx = player.x - p.x, dy = player.y - box.y - p.y + offset;
+        int radius = 18 * b.scale + (box.halfWidth + box.halfHeight) / 2;
+        if (std::abs(dx) <= radius && std::abs(dy) <= radius &&
+            std::int64_t(dx) * dx + std::int64_t(dy) * dy <= std::int64_t(radius) * radius) {
+            if (star) {
+                b.defeated = true;
+            } else {
+                takeEnemyHit();
+            }
+        }
+    }
 }
 
 void Stage::spawnBoos(Course::ViewOrigin view) {
@@ -8192,6 +8338,196 @@ Controls Controls::bombBatterySecret(unsigned tick) {
                                      {12, 1},
                                      {475, 1, true}};
     return sprint<inputs>(tick - fork);
+}
+
+// World 4 Ghost House. Ride the turntables, draw the Balloon Boos
+// away, take the P Switch pipe and wall-jump to the second Star Coin.
+Controls Controls::turntableHouse(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {24, 1},
+        {48, 1, true},
+        {8, 1},
+        {40, 1, true},
+        {8, 1},
+        {8, 1, true},
+        {24, 1},
+        {8, 1, true},
+        {56, 1},
+        {56, 1, true},
+        {8, 1},
+        {8, 1, true},
+        {24, 1},
+        {16, 1, true},
+        {20, 1},
+        {36, -1},
+        {12, 1},
+        {70, 0},
+        {6, 1, true},
+        {48, 1},
+        {6, 1, true},
+        {36, -1},
+        {18, 1, true},
+        {18, -1, true},
+        {18, 1, true},
+        {6, 1},
+        {71, 0},
+        {23, -1},
+        {78, 0},
+        {112, 1, true},
+        {8, 1},
+        {8, 1, true},
+        {16, 1},
+        {79, 0},
+        {11, -1},
+        {286, 0},
+        {60, 1},
+        {6, 1, true},
+        {24, 1},
+        {6, 1, true},
+        {24, 1},
+        {6, 1, true},
+        {18, 1},
+        {12, -1},
+        {6, 1},
+        {7, -1},
+        {7, 1, true},
+        {14, 1},
+        {21, 1, true},
+        {7, 0, true},
+        {49, -1},
+        {28, 0, true},
+        {14, 1, true},
+        {7, -1, true},
+        {7, -1},
+        {135, 0},
+        {6, 1, true},
+        {126, 1},
+        {7, -1},
+        {14, -1, true},
+        {14, -1},
+        {7, 1},
+        {14, -1, true},
+        {14, 0, true},
+        {7, 1},
+        {7, -1, true},
+        {7, 1, true},
+        {21, -1},
+        {14, -1, true},
+        {35, -1},
+        {7, 0, true},
+        {7, 0},
+        {21, -1, true},
+        {7, -1},
+        {42, 0, true},
+        {7, 1},
+        {6, -1, false, -1},
+        {12, 1, true, -1},
+        {78, 1, false, -1},
+        {12, 1, true, -1},
+        {12, 1, false, -1},
+        {6, 1, true, -1},
+        {6, 0, false, -1},
+        {185, 0},
+        {14, -1, true},
+        {91, -1},
+        {7, 0, true},
+        {14, 0},
+        {7, 0, true},
+        {31, 1},
+        {12, 1, true},
+        {18, 1},
+        {12, 1, true},
+        {30, 1},
+        {6, 1, true},
+        {5, 1, false, -1},
+        {10, -1, false, -1},
+        {30, 0, true, -1},
+        {5, 0, false, -1},
+        {10, 0, true, -1},
+        {10, 0, false, -1},
+        {10, 0, true, -1},
+        {10, 0, false, -1},
+        {10, -1, true, -1},
+        {5, 1, false, -1},
+        {12, -1},
+        {12, 1},
+        {24, 1, true},
+        {36, -1},
+        {24, 1, true},
+        {18, -1, true},
+        {6, 1},
+        {6, 1, true},
+        {105, -1, true},
+        {7, 1},
+        {88, 0},
+        {21, 1},
+        {7, 1, true},
+        {14, 1},
+        {7, 0, true},
+        {25, 1},
+        {12, 1, true},
+        {42, 1},
+        {6, 1, true},
+        {24, 1},
+        {42, 1, true},
+        {6, 1},
+        {18, -1},
+        {12, -1, true},
+        {42, -1},
+        {36, -1, true},
+        {6, 0},
+        {12, -1},
+        {215, 0},
+        {18, -1},
+        {12, -1, true},
+        {12, 1, true},
+        {66, -1, true},
+        {6, -1},
+        {6, 0, true},
+        {6, -1, true},
+        {18, 0, true},
+        {30, 1},
+        {18, 1, true},
+        {18, 1},
+        {36, -1, true},
+        {6, 1},
+        {42, 0, true},
+        {6, 1},
+        {18, 0, true},
+        {18, -1},
+        {12, 1, true},
+        {28, 1, false, -1},
+        {14, 1, true, -1},
+        {14, 0, false, -1},
+        {7, 1, false, -1},
+        {168, 0, true, -1},
+        {7, 0, false, -1},
+        {5, 1},
+        {10, 1, true},
+        {10, -1},
+        {5, 1, true},
+        {5, 1},
+        {5, -1, true},
+        {5, 0},
+        {5, -1, true},
+        {5, 1},
+        {15, 1, true},
+        {5, -1, true},
+        {5, 1},
+        {10, -1},
+        {20, 0},
+        {15, -1, true},
+        {5, 0, true},
+        {10, -1},
+        {8, 1, false, -1},
+        {16, 1, true, -1},
+        {136, 1, false, -1},
+        {8, 0, false, -1},
+        {305, 0},
+        {72, 1},
+        {504, 1, true},
+    };
+    return sprint<inputs>(tick);
 }
 
 // World 7 Ghost House. Follow the hands to the moving switch block,
@@ -14637,6 +14973,9 @@ void Stage::step(Controls input) {
         spinningTurn = ticks & 63;
         return;
     }
+    if (!turntables.empty() && rideTurntable(input)) {
+        return;
+    }
     // AdvanceSpinUntilCollected consumes the preceding contact pass.
     // Use the position before this tick's movement, even on pipe entry.
     // Uncollected coins share one turn value. Latch it here so pauses
@@ -15120,6 +15459,9 @@ void Stage::step(Controls input) {
         advanceWater(before);
     } else if (course->waterSwitch && course->underwater) {
         advanceCurrentSwitch(before);
+    }
+    if (!turntables.empty()) {
+        landOnTurntable(before);
     }
     if (!growingBlocks.empty() || course->flyingSwitch) {
         advanceBlocks(before, old.x, diving);
@@ -15676,6 +16018,12 @@ void Stage::step(Controls input) {
     }
     if (roomRules.housePatrols) {
         advanceHousePatrols(old, true, diving);
+        if (deathTicks || transform) {
+            return;
+        }
+    }
+    if (!balloons.empty()) {
+        advanceBalloons();
         if (deathTicks || transform) {
             return;
         }

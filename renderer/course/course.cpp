@@ -454,7 +454,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
     }
     c.pipePoints.clear();
-    if (c.skyPipes() && address.area == 2) {
+    if ((c.skyPipes() && address.area == 2) || (c.turntableHouse() && address.area <= 2)) {
         // Path entrances repurpose the area and course bytes for direction
         // and path ID. Keep the two ends on one copy of the point list.
         auto paths = block(10);
@@ -464,7 +464,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             for (size_t k = 0; k < c.entrances.size(); ++k) {
                 auto e = entries.subspan(k * 20, 20);
                 if ((e[15] & 8) && e[10] == id && e[9] <= 1 && c.entrances[k].pipe() != Pipe::None) {
-                    ends[e[9]] = &c.entrances[k];
+                    // The one-way turntable pipe marks the far end as
+                    // exit-only and leaves its direction byte at zero.
+                    unsigned end = c.turntableHouse() && (e[15] & 0x80) ? 1 : e[9];
+                    ends[end] = &c.entrances[k];
                 }
             }
             if (!ends[0] || !ends[1]) {
@@ -489,10 +492,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 constexpr unsigned exitTypes[]{4, 6, 3, 5};
                 auto code = word(points, i * (count - 1) * 16 + 14);
                 require(code < 4, "Unknown pipe exit direction");
-                e.type = exitTypes[code];
+                // A one-way path starts inside the mouth. Keep the
+                // authored side entrance for collision in that case.
+                bool oneWay = c.turntableHouse() && (ends[1 - i]->flags & 0x80);
+                if (!oneWay) {
+                    e.type = exitTypes[code];
+                }
                 auto p = c.pipePoints[first + i * (count - 1)];
                 auto at = e.position();
-                require(at.x == p.x && at.y == p.y && ends[1 - i]->view == e.view, "Invalid pipe endpoints");
+                require(((at.x == p.x && at.y == p.y) || (oneWay && at.x == p.x && at.y == p.y + 16)) &&
+                            ends[1 - i]->view == e.view,
+                        "Invalid pipe endpoints");
                 if (!(e.flags & 0x80)) {
                     e.targetArea = address.area;
                     e.targetId = ends[1 - i]->id;
@@ -600,6 +610,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.chomps.clear();
     c.bloopers.clear();
     c.boos.clear();
+    c.balloons.clear();
+    c.turntables.clear();
     c.pumpkins.clear();
     c.crows.clear();
     c.broozers.clear();
@@ -947,6 +959,32 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         unsigned kind = word(entry, 0);
+        if (c.turntableHouse()) {
+            if (x < c.left || x >= c.left + c.width || y < c.top || y >= c.top + c.height) {
+                continue;
+            }
+            auto event = word(entry, 6);
+            auto param = dword(entry, 8);
+            if (kind == 0x100 && !event && param == 0x10010) {
+                c.turntables.push_back({x + 8, y});
+            } else if (kind == 0xf8 && !event && (param & 0xffff00ffu) == 0x10000) {
+                auto zones = block(8);
+                auto count = c.balloons.size();
+                for (size_t offset = 0; offset + 12 <= zones.size(); offset += 12) {
+                    auto rect = zones.subspan(offset, 12);
+                    if (rect[8] == ((param >> 8) & 255)) {
+                        int l = word(rect, 0), t = word(rect, 2);
+                        c.balloons.push_back({{x + 8, y + 8}, l, t, l + word(rect, 4), t + word(rect, 6)});
+                        break;
+                    }
+                }
+                require(c.balloons.size() > count, "Missing Balloon Boo zone");
+            } else if (kind == 0x42 && event == 1 && param == 0x100) {
+                c.sandSwitches.push_back({{x, y, 0}, false, false, false, true});
+            } else if (kind == 0x6c && ((event == 2 && param == 0x1000100) || (event == 3 && param == 0x1030100))) {
+                c.redSwitch = {x, y};
+            }
+        }
         if (c.fingerHouse()) {
             if (x < c.left || x >= c.left + c.width || y < c.top || y >= c.top + c.height) {
                 continue;
@@ -1285,8 +1323,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             address.area == 2 && kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
         }
-        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse() || c.fingerHouse() ||
-             c.graveyard()) &&
+        if ((c.ghostHouse() || c.ghostSideRoom() || c.turntableHouse() || c.ghostStairwell() || c.winterHouse() ||
+             c.fingerHouse() || c.graveyard()) &&
             kind == 0x11c && !word(entry, 6) && !dword(entry, 8)) {
             c.pumpkins.push_back({x + 8, y + 16});
         }
@@ -1295,8 +1333,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Image-based BalloonTeresa. The large model and scripted
         // variants have separate movement, collision and resource rules.
-        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse() || c.fingerHouse() ||
-             c.graveyard()) &&
+        if ((c.ghostHouse() || c.ghostSideRoom() || c.turntableHouse() || c.ghostStairwell() || c.winterHouse() ||
+             c.fingerHouse() || c.graveyard()) &&
             kind == 0x26 && !word(entry, 6) && !dword(entry, 8)) {
             c.boos.push_back({x + 8, y + 16});
         }
@@ -2231,11 +2269,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.tornadoCourse() ||
         c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() ||
-        c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() ||
-        c.hasVine() || c.bombBattery() || c.skySpin() || c.railClouds() || c.skyVine() || c.iceFields() ||
-        c.brickCourse() || c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() || c.stoneTower() ||
-        c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() ||
-        c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs || c.vineSwamp() ||
+        c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.turntableHouse() || c.ghostStairwell() ||
+        c.shaftLift || c.iceHills() || c.hasVine() || c.bombBattery() || c.skySpin() || c.railClouds() || c.skyVine() ||
+        c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() ||
+        c.stoneTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() ||
+        c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs || c.vineSwamp() ||
         !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
@@ -2505,6 +2543,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
     }
+    c.balloonHeights.clear();
+    if (!c.balloons.empty()) {
+        sampleBalloonHeights(c);
+    }
     if (c.redSwitch) {
         // RefreshAlternatePair copies the four characters at 0x1e80.
         // Keep both images resident and only invalidate changed cells.
@@ -2768,18 +2810,21 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                              (room.finalHall() && (room.viewId == 6 || room.viewId == 7) && e.targetArea == 2));
             // The side rooms share an area but use separate views. Match
             // the return link before making a cross-area door traversable.
-            bool stairwell = (room.ghostHouse() && e.timed && e.targetArea == 2 && e.targetId == 0) ||
-                             (room.fingerHouse() && ((room.address.area == 1 && e.targetArea == 2 && e.targetId == 0) ||
-                                                     (room.address.area == 2 && e.targetArea == 1 && !e.targetId)));
+            bool stairwell =
+                (room.turntableHouse() && room.address.area == 1 && e.door() && e.targetArea == 2 && e.targetId == 4) ||
+                (room.ghostHouse() && e.timed && e.targetArea == 2 && e.targetId == 0) ||
+                (room.fingerHouse() && ((room.address.area == 1 && e.targetArea == 2 && e.targetId == 0) ||
+                                        (room.address.area == 2 && e.targetArea == 1 && !e.targetId)));
             // Two one-way doors lead to different views of the last area.
             // Each arrival has its own goal and no return passage.
             bool outside = e.door() && e.targetArea == 3 &&
                            ((room.winterHouse() && ((room.address.area == 1 && e.targetId == 0) ||
                                                     (room.address.area == 2 && room.viewId == 1 && e.targetId == 1))) ||
-                            room.fingerHouse() || (room.ghostStairwell() && e.targetId == 0) ||
+                            room.fingerHouse() || room.turntableHouse() || (room.ghostStairwell() && e.targetId == 0) ||
                             (room.ghostHouse() && e.timed && e.targetId == 1));
             bool house = e.door() && !e.timed &&
-                         ((room.ghostHouse() && e.targetArea == 2) || (room.ghostSideRoom() && e.targetArea == 1) ||
+                         ((room.turntableHouse() && !stairwell && !outside && e.targetArea != room.address.area) ||
+                          (room.ghostHouse() && e.targetArea == 2) || (room.ghostSideRoom() && e.targetArea == 1) ||
                           (room.winterHouse() && ((room.address.area == 1 && e.targetArea == 2) ||
                                                   (room.address.area == 2 && e.targetArea == 1))));
             bool door =
@@ -2802,11 +2847,13 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             if (exit && exit->view == target->viewId &&
                 (exit->acceptsPassage(door) || (!door && plainPipeExit(*target, *exit))) &&
                 (!arena || target->towerBoss || target->bridge) &&
-                (!stairwell || ((target->ghostStairwell() || target->fingerHouse()) && !exit->type)) &&
+                (!stairwell ||
+                 ((target->ghostStairwell() || target->fingerHouse() || target->turntableHouse()) && !exit->type)) &&
                 (!outside || (target->ghostExit() && exit->door() && target->viewId == e.targetId && target->goal &&
                               target->goal->secret == (e.targetId == 1))) &&
                 (!house || (exit->door() && exit->targetArea == room.address.area && exit->targetId == e.id &&
-                            (target->ghostHouse() || target->ghostSideRoom() || target->winterHouse())))) {
+                            (target->ghostHouse() || target->ghostSideRoom() || target->winterHouse() ||
+                             target->turntableHouse())))) {
                 rooms.push_back(std::move(target));
             }
         }

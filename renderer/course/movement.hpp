@@ -4165,6 +4165,8 @@ struct Controls {
     static Controls bombBattery(unsigned tick);
     static constexpr unsigned bombBatterySecretTicks = 3941;
     static Controls bombBatterySecret(unsigned tick);
+    static constexpr unsigned turntableHouseTicks = 5488;
+    static Controls turntableHouse(unsigned tick);
     static constexpr unsigned fingerHouseTicks = 3339, fingerSecretTicks = 2896;
     static Controls fingerHouse(unsigned tick);
     static Controls fingerSecret(unsigned tick);
@@ -6199,6 +6201,32 @@ public:
     std::vector<Pumpkin> pumpkins;
     std::vector<Broozer> broozers;
     std::vector<Boo> boos;
+    struct Balloon {
+        Body body;
+        int scale = 0x3000;
+        int facing = 0;
+        unsigned frame = 0;
+        unsigned clip = 0;
+        int yaw = 0;
+        bool defeated = false;
+        unsigned pose() const {
+            return Course::Balloon::first[clip] + frame / 2;
+        }
+    };
+    struct Turntable {
+        unsigned phase = 0;
+        static constexpr unsigned windup = 6, flip = 64, release = windup + flip;
+        int yaw() const;
+        int reach() const;
+        int rise() const;
+        unsigned tilt() const;
+    };
+    std::vector<Balloon> balloons;
+    std::vector<Turntable> turntables;
+    unsigned ridingTable = 0; // one-based while the player is carried
+    void advanceBalloons();
+    bool rideTurntable(Controls input);
+    void landOnTurntable(const Body &before);
     std::uint8_t nextBooTarget = 0;
     std::vector<Blooper> bloopers;
     size_t firstBlooper = 0;

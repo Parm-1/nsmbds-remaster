@@ -13019,6 +13019,68 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     return main.address;
 }
 
+static Address turntableHouseRoute(const Cartridge &cart) {
+    Level level(cart, {4, 8, 1});
+    auto &hall = level.start();
+    CHECK(level.areas().size() == 5 && hall.passages.size() == 3);
+    CHECK(hall.turntables.size() == 4 && hall.balloons.size() == 3 && hall.balloonHeights.size() == 100);
+    CHECK(hall.redTiles.size() == 10 && hall.blueTiles.size() == 38);
+    auto mouth = hall.find(1), exit = hall.find(2);
+    CHECK(mouth && exit && mouth->pathSteps == 2 && mouth->pipe() == Pipe::Right && mouth->targetId == 2);
+    CHECK(exit->pipe() == Pipe::Up && !exit->targetArea);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    for (unsigned t = 1; t <= Controls::turntableHouseTicks; ++t) {
+        s.step(Controls::turntableHouse(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::turntableHouseTicks));
+        CHECK(s.starCoinMask == (t >= 2877 ? 2u : 0u));
+        CHECK(s.blueActive == (t >= 1481 && t < 2160));
+        CHECK(s.transfers == unsigned(t >= 1734) + unsigned(t >= 3667));
+        if (t == 402 || t == 611 || t == 943) {
+            CHECK(s.ridingTable == (t == 402 ? 1u : t == 611 ? 3u : 2u));
+        } else if (t == 440) {
+            CHECK(s.player.grounded && s.player.column() == 1144 && s.ridingTable == 1);
+        } else if (t == 472) {
+            CHECK(!s.ridingTable && s.player.column() == 1215 && s.player.grounded);
+        } else if (t == 1200) {
+            CHECK(s.balloons[0].scale == 0xc00 && s.balloons[0].body.column() < 2100);
+            CHECK(s.balloons[1].scale == 0x3000);
+        } else if (t == 1780) {
+            CHECK(s.player.column() == 1872 && s.player.row() == 528 && !s.insidePipe());
+        } else if (t == 2163 || t == 2621 || t == 3220) {
+            CHECK(s.redTicks == 540);
+            for (auto tile : s.room().redTiles) {
+                CHECK(s.room().terrain.cells[tile.row][tile.column] == Course::redPanel);
+            }
+        } else if (t == 2446) {
+            CHECK(s.room().address.area == 2 && s.room().viewId == 3 && !s.redTicks && s.turntables.empty());
+            CHECK(s.balloons.size() == 2 && s.room().redTiles.size() == 14);
+            for (auto tile : hall.redTiles) {
+                CHECK(hall.terrain.cells[tile.row][tile.column] == tile.outline);
+            }
+        } else if (t == 3161 || t == 3978) {
+            CHECK(!s.redTicks);
+            for (auto tile : s.room().redTiles) {
+                CHECK(s.room().terrain.cells[tile.row][tile.column] == tile.outline);
+            }
+        } else if (t == 3713) {
+            CHECK(s.player.column() == 368 && s.player.row() == 368 && s.redTicks == 265);
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(!s.room().goal->secret && s.room().address.area == 3 && s.room().viewId == 0);
+    CHECK(s.doors == 2 && s.coins == 15 && !s.atCheckpoint() && !s.stomps);
+    CHECK(s.player.column() == 1576 && s.player.row() == 224 && s.goal.points == 100 && s.goal.timeBonus == 15300);
+    s.restart();
+    CHECK(!s.ridingTable && !s.redTicks && !s.blueActive && !s.starCoinMask);
+    CHECK(s.turntables.size() == 4 && !s.turntables[0].phase && s.balloons[0].scale == 0x3000);
+    return hall.address;
+}
+
 static Address fingerHouseRoute(const Cartridge &cart) {
     Level level(cart, {7, 9, 1});
     auto &hub = level.start();
@@ -14605,6 +14667,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
+    clears.push_back(turntableHouseRoute(cart));
     clears.push_back(fingerHouseRoute(cart));
     clears.push_back(skyPipesRoute(cart));
     clears.push_back(waveRideRoute(cart));
@@ -14651,7 +14714,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=27 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=28 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

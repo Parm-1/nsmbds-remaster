@@ -277,6 +277,9 @@ struct Course {
     bool coastCourse() const {
         return address.world == 3 && address.course == 1;
     }
+    bool turntableHouse() const {
+        return address.world == 4 && address.course == 8;
+    }
     bool fingerHouse() const {
         return address.world == 7 && address.course == 9;
     }
@@ -287,8 +290,8 @@ struct Course {
         return address.world == 3 && address.course == 7 && address.area == 2 && viewId == 0;
     }
     bool ghostExit() const {
-        return ((address.world == 3 && address.course == 7) || winterHouse() || fingerHouse()) && address.area == 3 &&
-               viewId <= 1;
+        return ((address.world == 3 && address.course == 7) || winterHouse() || fingerHouse() || turntableHouse()) &&
+               address.area == 3 && viewId <= 1;
     }
     bool ghostSideRoom() const {
         return address.world == 3 && address.course == 7 && address.area == 2 && (viewId == 1 || viewId == 2);
@@ -352,12 +355,12 @@ struct Course {
         return swingCourse() || seesawCourse() || openingCourse() || firstDesertCourse() || cloudCourse() ||
                duneCourse() || blockCourse() || skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() ||
                batteryHall() || mummyRoom() || beachCourse() || treetopsCourse() || skySpin() || fingerHouse() ||
-               skyPipes() || wigglerRide() || railClouds() || skyVine() || pipeMaze() || ghostHouse() ||
-               ghostSideRoom() || ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() ||
-               snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() || iceFields() ||
-               brickCourse() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() ||
-               balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || wigglerCourse() ||
+               turntableHouse() || skyPipes() || wigglerRide() || railClouds() || skyVine() || pipeMaze() ||
+               ghostHouse() || ghostSideRoom() || ghostStairwell() || ghostExit() || netTower() || skewerHall() ||
+               skipperRoom() || snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() ||
+               iceFields() || brickCourse() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() ||
+               pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() ||
+               dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || wigglerCourse() ||
                bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() || peteyRoom() ||
                liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() || stoneTower() ||
                finalHall() || netArena() || (sewerCourse() && address.area == 1 && goal);
@@ -368,12 +371,12 @@ struct Course {
     bool usesWalkingBounds() const {
         return swingCourse() || seesawCourse() || duneCourse() || blockCourse() || skyLiftCourse() || secondTower() ||
                ironHall() || batteryHall() || mummyRoom() || beachCourse() || treetopsCourse() || skySpin() ||
-               wigglerRide() || fingerHouse() || skyPipes() || railClouds() || skyVine() || pipeMaze() ||
-               ghostHouse() || ghostSideRoom() || ghostStairwell() || ghostExit() || netTower() || skewerHall() ||
-               skipperRoom() || snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() ||
-               iceFields() || brickCourse() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() ||
-               balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || wigglerCourse() ||
+               wigglerRide() || fingerHouse() || turntableHouse() || skyPipes() || railClouds() || skyVine() ||
+               pipeMaze() || ghostHouse() || ghostSideRoom() || ghostStairwell() || ghostExit() || netTower() ||
+               skewerHall() || skipperRoom() || snowCourse() || frostCourse() || iceHills() || pulseCourse() ||
+               vineRoom() || iceFields() || brickCourse() || winterHouse() || cliffCourse() || tideCourse() ||
+               pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() ||
+               dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || wigglerCourse() ||
                bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() || spikeTower() ||
                lavaTower() || crusherTower() || snakeTower() || stoneTower() || finalHall() || peteyRoom();
     }
@@ -844,6 +847,14 @@ struct Course {
     std::vector<Spawn> surfaceJumpers;
     std::vector<SpawnZone> spinyFishZones;
     std::vector<Spawn> chomps;
+    struct Balloon {
+        static constexpr unsigned lengths[]{60, 30, 10};
+        static constexpr unsigned first[]{0, lengths[0], lengths[0] + lengths[1]};
+        Spawn origin;
+        int left, top, right, bottom;
+    };
+    std::vector<Balloon> balloons;
+    std::vector<Spawn> turntables;
     std::vector<Spawn> bloopers, kelp, boos, pumpkins, broozers, crows;
     // Local mouth translation at each half frame of the bite clip.
     std::vector<std::array<int, 3>> bitePath;
@@ -1157,6 +1168,7 @@ struct Course {
             pickups.include(column, row);
         }
     }
+    std::vector<int> balloonHeights;
     // Simulation only needs the clamped top left of the gameplay view.
     // Leave animation, wipes and counter packing to the display camera.
     struct ViewOrigin {
@@ -1173,6 +1185,7 @@ void decompress(Bytes source, std::span<std::uint8_t> output);
 
 class Cartridge {
     friend class Models;
+    void sampleBalloonHeights(Course &room) const;
     void sampleSwimmer(Course::SwampPath &path) const;
     void sampleMorays(Course::MorayRoom &room) const;
     std::vector<std::uint8_t> rom;

@@ -810,6 +810,19 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for stone-tower')
 
+turntable_house = route('turntable-house')
+assert turntable_house == route('turntable-house', '--course', '4-8')
+result = dict(player='1576,224', coins='15', stomps='0', deaths='0', form='small', bonus_lives='0',
+              final_course='4-8', final_area='3', final_view='0', cleared='1', checkpoint='0',
+              star_mask='2', pipes='2', doors='2', side_exits='0', time_bonus='15300')
+check_course_result('turntable-house', result)
+for key in result:
+    try:
+        check_course_result('turntable-house', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for turntable-house')
+
 finger_house = route('finger-house')
 finger_secret = route('finger-house-secret')
 assert finger_house[:1493] == finger_secret[:1493]
@@ -1270,6 +1283,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (bomb_battery, 0xd172bb1c),
                        (battery_secret, 0x88574a44),
                        (stone_tower, 0x372f3b52),
+                       (turntable_house, 0x2d609327),
                        (finger_house, 0xf9d981b4),
                        (finger_secret, 0xbccfeffc),
                        (sky_pipes, 0x25dfb564),

@@ -135,6 +135,7 @@ constexpr Route routes[] = {
     {"deep-swamp", Controls::deepSwamp, Controls::deepSwampTicks, "4-6"},
     {"bomb-battery", Controls::bombBattery, Controls::bombBatteryTicks, "7-5"},
     {"bomb-battery-secret", Controls::bombBatterySecret, Controls::bombBatterySecretTicks, "7-5"},
+    {"turntable-house", Controls::turntableHouse, Controls::turntableHouseTicks, "4-8"},
     {"finger-house", Controls::fingerHouse, Controls::fingerHouseTicks, "7-9"},
     {"finger-house-secret", Controls::fingerSecret, Controls::fingerSecretTicks, "7-9"},
     {"sky-pipes", Controls::skyPipes, Controls::skyPipesTicks, "7-8"},
@@ -301,7 +302,8 @@ struct Options {
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
                         "sand-spin, swing-path, swamp-ride, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, "
-                        "deep-swamp, bomb-battery, bomb-battery-secret, finger-house, finger-house-secret, sky-pipes, "
+                        "deep-swamp, bomb-battery, bomb-battery-secret, turntable-house, finger-house, "
+                        "finger-house-secret, sky-pipes, "
                         "wave-ride, steer, cloud-rails, "
                         "cloud-rails-bonus, "
                         "sky-rails, "
@@ -501,7 +503,8 @@ struct Options {
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|swing-path|swamp-ride|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|bomb-battery|bomb-battery-secret|stone-"
-                       "tower|finger-house|finger-house-secret|sky-pipes|wave-ride|steer|cloud-rails|cloud-rails-bonus|"
+                       "tower|turntable-house|finger-house|finger-house-secret|sky-pipes|wave-ride|steer|cloud-rails|"
+                       "cloud-rails-bonus|"
                        "sky-rails|sky-spin|"
                        "sky-vine|sky-vine-secret|vine-"
                        "wheels|brick-"

@@ -1234,6 +1234,25 @@ namespace {
 constexpr unsigned spikeParents[] = {0, 0, 0, 0, 0, 0, 0, 0};
 }
 
+// BalloonTeresa::DrawObject reads node zero for the next collision
+// pass. Cache the unscaled track so the CPU never has to render it.
+void Cartridge::sampleBalloonHeights(Course &room) const {
+    auto clips = Resource{file(FILE_ENEMY_BALLOON_TERESA_NSBCA)}.at(20);
+    for (unsigned i = 0; i < std::size(Course::Balloon::lengths); ++i) {
+        auto clip = clips.item(i);
+        if (clip.u16(4) != Course::Balloon::lengths[i] || clip.u16(6) != (i == 1 ? 6 : 5)) {
+            throw std::runtime_error("Invalid Balloon Boo clip");
+        }
+        for (unsigned t = 0; t < clip.u16(4); ++t) {
+            auto key = sampleJoint(clip, t, 0);
+            if (!key.translation) {
+                throw std::runtime_error("Missing Balloon Boo height");
+            }
+            room.balloonHeights.push_back((*key.translation)[1]);
+        }
+    }
+}
+
 // Gabon normally reads its hand and mouth after drawing. Sample
 // the animated joints once so release ticks work headless too.
 void Cartridge::readSnowSpike(Course::Snowfield &field) const {
@@ -1551,7 +1570,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned warpWorld = 0;
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
-    bool hasFingers = false;
+    bool hasFingers = false, hasTurntables = false, hasBalloons = false;
     bool hasSnails = false, hasBeetles = false, hasBuzzy = false, hasBats = false, winterRoom = false,
          hasHammer = false, hasThrower = false, hasBrothers = false, hasVolcano = false, hasSnake = false,
          hasBellows = false, shootingPlants = false;
@@ -1654,9 +1673,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             doors |= std::ranges::any_of(room->passages, [&](auto index) {
                 const auto &e = room->entrances[index];
-                return e.door() &&
-                       (e.targetArea == room->address.area || room->ironHall() || room->ghostHouse() ||
-                        room->ghostStairwell() || room->ghostSideRoom() || room->winterHouse() || room->fingerHouse());
+                return e.door() && (e.targetArea == room->address.area || room->ironHall() || room->ghostHouse() ||
+                                    room->ghostStairwell() || room->ghostSideRoom() || room->winterHouse() ||
+                                    room->fingerHouse() || room->turntableHouse());
             });
             hasBroozers |= !room->broozers.empty();
             hasCrows |= !room->crows.empty();
@@ -1716,6 +1735,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasBrothers |= !room->brothers.empty();
             hasThrower |= room->boomerangBro.has_value() || !room->brothers.empty();
             winterRoom |= room->snow.has_value();
+            hasTurntables |= !room->turntables.empty();
+            hasBalloons |= !room->balloons.empty();
             hasFingers |= !room->fingers.empty();
             hasHammer |= room->snow && room->snow->hammerHere;
             for (auto &hopper : room->hoppers) {
@@ -1775,8 +1796,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
                     room->groundPlants.size() + (room->hasPlantShots() ? Stage::maxPlantShots : 0) +
                     3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
-                    room->fingers.size() + bool(room->flyingSwitch) + 3 * room->currents.size() + room->dunes.size() +
-                    room->sandSwitches.size() + bool(room->water) + bool(room->waterSwitch || room->redSwitch));
+                    room->turntables.size() + room->balloons.size() + room->fingers.size() + bool(room->flyingSwitch) +
+                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    bool(room->waterSwitch || room->redSwitch));
         }
     }
     if (winterRoom) {
@@ -4393,6 +4415,47 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             return cache.append(p, 1.f);
         });
     }
+    if (hasTurntables) {
+        // Bake the two animated joints at their five discrete angles.
+        // The long half turn uses the actor yaw in the vertex shader.
+        Model table(gpu, cart.file(FILE_ENEMY_W_TURNTABLE_NSBMD), 0, 0x5e000, 0x15000);
+        for (int tilt = 0; tilt <= 4; ++tilt) {
+            Pose p(Pose::View::Front);
+            auto joint = [&](int x, int y, int cosine, int sine, unsigned slot) {
+                for (int v : {x, y, 0}) {
+                    p.send(0x1c, v);
+                }
+                for (int v : {cosine, sine, 0, -sine, cosine, 0, 0, 0, 4096}) {
+                    p.send(0x1a, v);
+                }
+                p.send(0x13, slot);
+            };
+            p.send(0x13, 0);
+            joint(0, -32768, 70, 4095, 1);
+            auto [c, s] = fixedTurn(tilt * 0x100 - 0x4000);
+            joint(32763, 557, c, s, 2);
+            auto [u, v] = fixedTurn(-std::min(tilt, 3) * 0x100);
+            joint(-56 * 4096, 0, u, v, 3);
+            table.shape(p, 3, 0, 0);
+            turntable.push_back(cache.append(p, 1.f));
+            turntable.back().yaw = true;
+        }
+    }
+    if (hasBalloons) {
+        Model ghost(gpu, cart.file(FILE_ENEMY_BALLOON_TERESA_NSBMD), 0, 0x64000, 0x17000);
+        auto clips = Resource{cart.file(FILE_ENEMY_BALLOON_TERESA_NSBCA)}.at(20);
+        constexpr unsigned parents[] = {0, 0, 0, 0, 0, 0};
+        for (unsigned j = 0; j < std::size(Course::Balloon::lengths); ++j) {
+            auto clip = clips.item(j);
+            for (unsigned i = 0; i < clip.u16(4); ++i) {
+                Pose p(Pose::View::Front);
+                p.animate(clip, i, std::span(parents).first(clip.u16(6)), true);
+                ghost.shape(p, 0, 0, j == 2);
+                balloon.push_back(cache.append(p, 1.f));
+                balloon.back().yaw = true;
+            }
+        }
+    }
     if (hasFingers) {
         // Finger::DrawObject applies the same eighth turn about X to
         // both clips. Bake it once and share the meshes across the row.
@@ -6413,6 +6476,31 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         if (c.visible()) {
             sprite(coin[((c.age + 7) >> 3) & 3], c.body, 1, 0.7f);
         }
+    }
+    for (size_t i = 0; i < stage.turntables.size(); ++i) {
+        auto at = stage.room().turntables[i];
+        int x = at.x - int(view.x), y = at.y - int(view.y);
+        if (x < -96 || x > 352 || y < -36 || y > 224) {
+            continue;
+        }
+        auto &table = stage.turntables[i];
+        auto &draw = visible.emplace_back(turntable[table.tilt()]);
+        draw.anchor = {float(x), float(y), 1.f, 0.68f};
+        draw.turn = fixedTurn(table.yaw());
+    }
+    for (auto &b : stage.balloons) {
+        if (!b.facing || b.defeated) {
+            continue;
+        }
+        int x = b.body.column() - int(view.x), y = b.body.row() - int(view.y);
+        if (x < -72 || x > 328 || y < -72 || y > 312) {
+            continue;
+        }
+        float scale = b.scale / float(Body::unit);
+        auto &draw = visible.emplace_back(balloon[b.pose()]);
+        draw.anchor = {float(x), float(y), scale, 0.57f};
+        draw.scaleY = scale;
+        draw.turn = fixedTurn(b.yaw);
     }
     for (const auto &ghost : stage.boos) {
         if (ghost.state != Boo::Active) {
