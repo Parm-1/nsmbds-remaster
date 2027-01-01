@@ -2866,6 +2866,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool eelCrossing = mode == "--verify-eel-crossing";
     bool batterySecret = mode == "--verify-bomb-battery-secret";
     bool bombBattery = batterySecret || mode == "--verify-bomb-battery";
+    bool cloudBonus = mode == "--verify-cloud-rails-bonus";
+    bool cloudRails = cloudBonus || mode == "--verify-cloud-rails";
     bool skyRails = mode == "--verify-sky-rails";
     bool stoneTower = mode == "--verify-stone-tower";
     bool skySpin = mode == "--verify-sky-spin";
@@ -3007,10 +3009,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = skyRails || stoneTower || bombBattery || skySpin || skyVine || swingPath || cloudClimb ||
-                    eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail || swampRide || sandSpin ||
-                    brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks || striders || jumpingFish ||
-                    pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft || reserve ||
+    bool isolated = cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine || swingPath ||
+                    cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail || swampRide ||
+                    sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks || striders ||
+                    jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft || reserve ||
                     (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis || wheels ||
                     blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
@@ -3029,7 +3031,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
     Level level(cart,
-                {skyRails || stoneTower || bombBattery || skySpin || skyVine ? 7u
+                {cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine ? 7u
                  : (mirror || snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray ||
                     crusher || cistern || graveyard) &&
                          !fenceRun
@@ -3043,7 +3045,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : striders || jumpingFish || pipeMaze || shore || (treetops && !treetopsRun)                       ? 3u
                  : (spinRiver || desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
                                                                                                          : 1u,
-                 skyRails                                 ? 7u
+                 cloudRails                               ? 1u
+                 : skyRails                               ? 7u
                  : stoneTower                             ? 10u
                  : swingPath                              ? 8u
                  : cloudClimb                             ? 2u
@@ -3388,6 +3391,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (bombBattery) {
         ticks = batterySecret ? Controls::bombBatterySecretTicks : Controls::bombBatteryTicks;
         controls = batterySecret ? Controls::bombBatterySecret : Controls::bombBattery;
+    } else if (cloudRails) {
+        ticks = cloudBonus ? Controls::cloudRailsBonusTicks : Controls::cloudRailsTicks;
+        controls = cloudBonus ? Controls::cloudRailsBonus : Controls::cloudRails;
     } else if (skyRails) {
         ticks = Controls::skyRailsTicks;
         controls = Controls::skyRails;
@@ -3584,6 +3590,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
               stage.stomps == (batterySecret ? 14u : 10u));
         CHECK(stage.player.column() == (batterySecret ? 840 : 5128) &&
               stage.player.row() == (batterySecret ? 1008 : 496));
+    } else if (cloudRails) {
+        CHECK(stage.cleared() && !stage.deaths && stage.room().railClouds() && stage.room().viewId == 2);
+        CHECK(stage.atCheckpoint() == !cloudBonus && stage.transfers == (cloudBonus ? 3u : 2u));
+        CHECK(stage.starCoinMask == (cloudBonus ? 3u : 5u) && stage.coins == (cloudBonus ? 10u : 8u));
+        CHECK(stage.stomps == 1 && stage.player.column() == 3064 && stage.player.row() == 1248);
+        CHECK(stage.goal.points == 400 && stage.goal.timeBonus == (cloudBonus ? 14900u : 14250u));
     } else if (skyRails) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && stage.room().switchbackCourse());
         CHECK(stage.starCoinMask == 7 && stage.coins == 28 && stage.stomps == 3);
@@ -4349,6 +4361,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-eel-crossing",
     "--verify-bomb-battery",
     "--verify-bomb-battery-secret",
+    "--verify-cloud-rails",
+    "--verify-cloud-rails-bonus",
     "--verify-sky-rails",
     "--verify-stone-tower",
     "--verify-sky-spin",

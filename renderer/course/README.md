@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-4](#world-7-4-spinning-platforms), [World 7-5](#world-7-5-bob-ombs-and-cannons), [World 7-6](#world-7-6-vine-and-clouds), [World 7-7](#world-7-7-rail-climb), the [World 7 tower](#world-7-tower) and five [Warp Cannon courses](#warp-cannons) bring the total to **76 of 86**. The other 10 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-4](#world-7-4-spinning-platforms), [World 7-5](#world-7-5-bob-ombs-and-cannons), [World 7-6](#world-7-6-vine-and-clouds), [World 7-1](#world-7-1-cloud-rails), [World 7-7](#world-7-7-rail-climb), the [World 7 tower](#world-7-tower) and five [Warp Cannon courses](#warp-cannons) bring the total to **77 of 86**. The other nine slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1500,7 +1500,7 @@ build/linux/course/g3_course_tests --verify-warp "$rom" --scale 4 --compact
 build/linux/course/g3_course_core_tests --coverage "$rom"
 ```
 
-Each replay uses the same 726 controller ticks. The coverage test also checks destination loading and state transfer. The count includes the five cannon exits. Arriving at 7-1 does not establish a clear there. World 6's extra placement lacks the map course flag and is excluded.
+Each replay uses the same 726 controller ticks. The coverage test also checks destination loading and state transfer. The count includes the five cannon exits. The [World 7-1 replays](#world-7-1-cloud-rails) test the destination course separately. World 6's extra placement lacks the map course flag and is excluded.
 
 [WorldCannon](world_cannon.cpp) follows the [original actor](../../src/ov089/w_cannon.cpp) for centering, lowering, extension, spin, aim and launch. The simulation computes the barrel pivot in fixed point. It can run headlessly without a render callback or GPU readback. When a cannon room loads, [Models](models.cpp) prepares the barrel poses, recoil and one destination sign from the cartridge. Hold frames reuse the same pose. The Vulkan checks compare incremental and full redraws. Exact DS camera motion, contact timing, launch particles and audio still need work.
 
@@ -1952,6 +1952,29 @@ done
 ```
 
 Both replays finish without a death. The CPU checks cover brick and vine changes, the moving mushroom, room transfers, both flags and restart state. The Vulkan checks compare every frame with a full native redraw. These checks leave map progression, map-dependent enemies, flying blocks, cloud decoration and exact DS timing unverified.
+
+### World 7-1 cloud rails
+
+Start with `--play --course 7-1`. Ride the second lift past the high turn. Stay aboard when it drops to the lower rail, then jump for the first Star Coin. Near the end of the room, ride the fast lift across the wide gap. Jump onto the upper cloud or pass under it to reach the lower cloud. Jump and hold Up to enter either ceiling pipe.
+
+| Replay | Path | Star Coins | Coins | Ticks |
+|---|---|---|---:|---:|
+| `cloud-rails` | Upper pipe, checkpoint and upper rail | 1 and 3 | 8 | 6,037 |
+| `cloud-rails-bonus` | Lower pipe, swinging rods and a return beyond the checkpoint | 1 and 2 | 10 | 5,676 |
+
+Both replays reach the same flag with one stomp and no deaths. The [core tests](core_tests.cpp) also miss a jump after collecting the third Star Coin. The retry starts at the checkpoint pipe with the first Star Coin.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route cloud-rails --frames 6037 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route cloud-rails-bonus --frames 5676 --window-height 720 --scale 4
+for route in cloud-rails cloud-rails-bonus; do
+  for scale in 1 4; do
+    build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale "$scale" --compact
+  done
+done
+```
+
+The four views contain 15 [rail lifts](../../src/ov012/tile_follower_platform.cpp). The [loader](course.cpp) reads speed, direction and rider activation. The [movement code](movement.cpp) samples the straight sections, curves, slopes and two [airborne transfers](../../src/ov010/tile_follower.cpp) at load time. [Collision](desert.cpp) and [drawing](models.cpp) read the same positions. The replays test these routes in the native player. Exact DS timing, off-route rail behavior and optional items still need comparison with the original.
 
 ### World 7-7 rail climb
 

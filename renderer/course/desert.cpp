@@ -48,7 +48,23 @@ int MovingLift::advance() {
             return 0;
         }
         int old = offset;
-        offset = std::min(offset + 2, int(track->path.size()) - 1);
+        int step = origin.direction * (origin.speed >> 11);
+        offset += returning ? -step : step;
+        int size = int(track->path.size());
+        if (track->loop) {
+            if (offset >= size) {
+                offset -= size;
+            } else if (offset < 0) {
+                offset += size;
+            }
+        } else if (offset < 0 || offset >= size) {
+            if (!track->reverseAtEnd) {
+                offset = std::clamp(offset, 0, size - 1);
+            } else {
+                returning = !returning;
+                offset = offset < 0 ? -offset : 2 * (size - 1) - offset;
+            }
+        }
         return track->path[offset].x - track->path[old].x;
     }
     if (origin.axis == L::Rider) {
@@ -376,13 +392,14 @@ void Stage::advanceLifts(int viewX, int oldY) {
         }
         if (!lift.active) {
             lift.active = true;
-            lift.returning = lift.started = false;
+            lift.returning = false;
+            lift.started = lift.track && !lift.track->waitForRider;
             lift.offset = lift.track ? lift.track->start : 0;
             lift.carry = 0;
             if (a.axis == L::Fall) {
                 a.speed = 0;
             }
-            lift.previousTop = a.y * unit;
+            lift.previousTop = lift.track ? lift.top() : a.y * unit;
         } else {
             lift.previousTop = lift.top();
             lift.carry = lift.advance();
@@ -432,14 +449,14 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
             // Test the line before the lift moves, then carry the
             // player to its new height on a successful landing.
             int line = controlled && (course->ghostHouse() || lift.origin.axis == L::Fall) ? lift.previousTop : top;
-            if (controlled && !course->scrollPath.empty()) {
+            if (controlled && (!course->scrollPath.empty() || lift.track)) {
                 // Probe the prior line, then snap to its new position.
                 // A horizontal carrier can push the rider onto a higher ledge.
                 line = lift.previousTop;
                 overlap = liftSpeed ? 5 * unit : unit;
             }
             if (oldY <= line + overlap && b.y >= line - (controlled ? unit : lift.origin.speed)) {
-                if (!course->scrollPath.empty()) {
+                if (!course->scrollPath.empty() || lift.track) {
                     if (!support || top < surface || (top == surface && support->origin.axis == L::Rider)) {
                         support = &lift;
                         surface = top;

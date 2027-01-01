@@ -4165,6 +4165,10 @@ struct Controls {
     static Controls bombBattery(unsigned tick);
     static constexpr unsigned bombBatterySecretTicks = 3941;
     static Controls bombBatterySecret(unsigned tick);
+    static constexpr unsigned cloudRailsTicks = 6037;
+    static Controls cloudRails(unsigned tick);
+    static constexpr unsigned cloudRailsBonusTicks = 5676;
+    static Controls cloudRailsBonus(unsigned tick);
     static constexpr unsigned skyRailsTicks = 8499;
     static Controls skyRails(unsigned tick);
     static constexpr unsigned stoneTowerTicks = 6410;
@@ -4377,7 +4381,7 @@ struct MovingLift {
     Course::Lift origin;
     bool active = false, returning = false, started = false;
     int offset = 0, carry = 0, previousTop = 0;
-    const Course::TileTrack *track = nullptr;
+    const Course::LiftTrack *track = nullptr;
     // Stream emitters share one phase across all their platforms.
     int left() const;
     int top(int index = 0) const;

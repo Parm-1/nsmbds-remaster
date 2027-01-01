@@ -1809,7 +1809,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         character.jump = player(motion, big ? 11 : 36, 0);
         character.fall = player(motion, big ? 11 : 36, 8);
         character.wall = player(motion, 26, 0);
-        if (pendulum || foliage || level.start().swingCourse()) {
+        if (pendulum || foliage || level.start().swingCourse() || level.start().railClouds()) {
             // PLAYER_ANIMATION_ROPE_SWING spans one 128-frame cycle.
             for (unsigned i = 0; i < character.swing.size(); ++i) {
                 character.swing[i] = player(finishing, 26, 16 * i);
@@ -4029,8 +4029,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 Resource root{data};
                 TextureBank bank(gpu, root.at(root.word(16)), 0x74000, 0x15e00);
                 unsigned longest = 0;
-                for (auto &at : room->cloudSpans) {
-                    longest = std::max(longest, at.spans - 2);
+                for (auto &view : level.areas()) {
+                    for (auto &at : view->cloudSpans) {
+                        longest = std::max(longest, at.spans - 2);
+                    }
                 }
                 for (unsigned i = 0; i < cloudMeshes->bent.size(); ++i) {
                     auto material = bank.material(i, i ? 0 : 0x10000, 0);
@@ -4055,15 +4057,18 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                         }
                     }
                 }
-                if (room->swingCourse()) {
-                    Model hub(gpu, cart.file(FILE_ENEMY_W_NEGI_NSBMD), 0, 0x7c000, 0x15d00);
+                if (room->swingCourse() || room->railClouds()) {
+                    // Keep the hub's 4x4 selectors clear of the rail room's sprite data.
+                    Model hub(gpu, cart.file(FILE_ENEMY_W_NEGI_NSBMD), 0, room->railClouds() ? 0x7c800 : 0x7c000,
+                              0x15d00);
                     Pose pose(Pose::View::Front);
                     pose.send(0x13, 0);
                     hub.shape(pose, 0, 0, 0, 0x100400);
                     meshes.hub = cache.append(pose, 1.f);
                     meshes.hub.rotateZ = true;
                     Resource root{cart.file(FILE_ENEMY_W_BOU_NSBTX)};
-                    TextureBank rod(gpu, root.at(root.word(16)), 0x74000, 0x15e00);
+                    TextureBank rod(gpu, root.at(root.word(16)), room->railClouds() ? 0x76000 : 0x74000,
+                                    room->railClouds() ? 0x15f00 : 0x15e00);
                     for (auto &at : room->swings) {
                         if (at.mushroom) {
                             continue;

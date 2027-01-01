@@ -1917,13 +1917,24 @@ static void skyLiftMechanics() {
     }
     CHECK(scroll.segment == 3 && scroll.x.pos >= 16 * u && !scroll.y.pos);
 
-    Course::TileTrack rail{{}, {{32 * u, 80 * u}, {32 * u, 79 * u}, {33 * u, 79 * u}, {34 * u, 79 * u}}};
+    Course::LiftTrack rail{{{}, {{32 * u, 80 * u}, {32 * u, 79 * u}, {33 * u, 79 * u}, {34 * u, 79 * u}}}, true, false};
     MovingLift deck{{L::Track, 0, 72, 64, 0, 1, u}};
     deck.track = &rail;
     CHECK(!deck.advance() && deck.left() == 0 && deck.top() == 72 * u);
     deck.started = true;
     CHECK(deck.advance() == u && deck.left() == u && deck.top() == 71 * u);
     CHECK(deck.advance() == u && !deck.advance() && deck.left() == 2 * u);
+
+    // The reverse loop crosses zero at one and a half pixels per tick.
+    rail.loop = true;
+    deck.origin.direction = -1;
+    deck.origin.speed = 0x1800;
+    deck.offset = 0;
+    CHECK(!deck.advance() && deck.offset == 1);
+    CHECK(deck.advance() == u && deck.offset == 2);
+    rail.loop = false;
+    rail.reverseAtEnd = true;
+    CHECK(-deck.advance() == u && deck.offset == 1 && deck.returning);
 
     // A sustained landing generates only one pulse. A second
     // compression requires release and recovery of the bellows.
@@ -12950,6 +12961,81 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     return main.address;
 }
 
+static Address cloudRailsRoute(const Cartridge &cart) {
+    Level level(cart, {7, 1, 1});
+    auto &room = level.start();
+    CHECK(room.railClouds() && level.areas().size() == 4 && room.liftTracks.size() == 6);
+    unsigned count = 0;
+    for (auto &view : level.areas()) {
+        count += view->liftTracks.size();
+        CHECK(view->lifts.size() == view->liftTracks.size());
+        for (auto &rail : view->liftTracks) {
+            CHECK(unsigned(rail.start) < rail.path.size());
+            auto at = rail.path[rail.start];
+            // The circular rail starts between tile junctions.
+            int tolerance = rail.loop ? 8 * Body::unit : 0;
+            CHECK(std::abs(at.x - rail.origin.x * Body::unit) <= tolerance);
+            CHECK(std::abs(at.y - rail.origin.y * Body::unit) <= tolerance);
+        }
+        if (view->viewId == 3) {
+            CHECK(view->swings.size() == 4 && view->cloudSpans.size() == 5);
+            for (auto &swing : view->swings) {
+                CHECK(!swing.path.empty());
+            }
+        } else if (view->viewId == 1) {
+            CHECK(view->ring && view->checkpoint && view->liftTracks.size() == 8);
+        }
+    }
+    CHECK(count == 15);
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    for (bool bonus : {false, true}) {
+        s.restart();
+        unsigned ticks = bonus ? Controls::cloudRailsBonusTicks : Controls::cloudRailsTicks;
+        auto input = bonus ? Controls::cloudRailsBonus : Controls::cloudRails;
+        for (unsigned t = 1; t <= ticks; ++t) {
+            s.step(input(t - 1));
+            CHECK(!s.dying() && !s.deaths && s.cleared() == (t == ticks));
+            CHECK(s.atCheckpoint() == (!bonus && t >= 3014));
+            unsigned stars = t < 1562 ? 0 : bonus ? (t < 3137 ? 1 : 3) : (t < 3772 ? 1 : 5);
+            CHECK(s.starCoinMask == stars);
+            if (t == 172 || t == 173) {
+                CHECK(s.lifts[0].started == (t == 173));
+                CHECK(s.lifts[0].offset == room.liftTracks[0].start);
+            } else if (t == 1405 || t == 2460) {
+                // The player stays on deck during both free flights.
+                auto &lift = s.lifts[t == 1405 ? 1 : 5];
+                CHECK(lift.started && s.player.grounded && s.player.y == lift.top());
+                CHECK(s.player.row() == (t == 1405 ? 691 : 466));
+            } else if (t == 1792 || t == 1793) {
+                auto &lift = s.lifts[3];
+                CHECK(lift.track->loop && !lift.track->waitForRider && lift.started);
+                CHECK(lift.offset == (t == 1792 ? 0 : int(lift.track->path.size()) - 2));
+            } else if (bonus && t == 3050) {
+                CHECK(s.room().viewId == 3 && s.pendulum.grip);
+            }
+            for (const auto &actor : models.draw(s, s.camera())) {
+                CHECK(gpu.coverage.valid(actor));
+            }
+            s.dirty.clear();
+        }
+        CHECK(s.room().viewId == 2 && s.transfers == (bonus ? 3u : 2u));
+        CHECK(s.coins == (bonus ? 10u : 8u) && s.stomps == 1 && s.goal.points == 400);
+        CHECK(s.goal.timeBonus == (bonus ? 14900u : 14250u));
+    }
+    // Miss the jump from the upper rail. The checkpoint restores the
+    // pipe entrance and keeps only the first Star Coin.
+    s.restart();
+    for (unsigned t = 0; t < 4200; ++t) {
+        s.step(t < 3879 ? Controls::cloudRails(t) : t < 3975 ? Controls{1, true} : Controls{});
+        s.dirty.clear();
+    }
+    CHECK(s.deaths == 1 && s.atCheckpoint() && s.starCoinMask == 1);
+    CHECK(s.room().viewId == 1 && s.player.column() == 64 && s.player.row() == 1168);
+    return room.address;
+}
+
 static Address skyRailsRoute(const Cartridge &cart) {
     Level level(cart, {7, 7, 1});
     auto &room = level.start();
@@ -12965,7 +13051,8 @@ static Address skyRailsRoute(const Cartridge &cart) {
             CHECK(std::abs(a.x - b.x) <= Body::unit && std::abs(a.y - b.y) <= Body::unit);
         }
     };
-    verify(room.liftTrack);
+    CHECK(room.liftTracks.size() == 1);
+    verify(room.liftTracks.front());
     for (auto &rail : room.wheelTracks) {
         verify(rail);
     }
@@ -14220,6 +14307,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
+    clears.push_back(cloudRailsRoute(cart));
     clears.push_back(skyRailsRoute(cart));
     clears.push_back(stoneTowerRoute(cart));
     clears.push_back(skySpinRoute(cart));
@@ -14261,7 +14349,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=22 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=23 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

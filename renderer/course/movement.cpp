@@ -754,10 +754,11 @@ void Stage::place(const Course::Entrance *entry) {
     lifts.reserve(course->lifts.size());
     nextLift = 0;
     if (!course->forwardLifts()) {
+        auto track = course->liftTracks.begin();
         for (auto lift : course->lifts) {
             auto &platform = lifts.emplace_back(MovingLift{lift});
             if (lift.axis == Course::Lift::Track) {
-                platform.track = &course->liftTrack;
+                platform.track = &*track++;
             }
         }
     }
@@ -8064,6 +8065,147 @@ Controls Controls::bombBatterySecret(unsigned tick) {
     return sprint<inputs>(tick - fork);
 }
 
+// World 7-1. Take the lower rail for Star Coin one. The upper pipe
+// leads to the checkpoint and Star Coin three.
+Controls Controls::cloudRails(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {48, 1, true},
+        {12, 0},
+        {12, 0, true},
+        {24, 0},
+        {12, 1, true},
+        {36, 1},
+        {36, -1},
+        {670, 0},
+        {30, 1},
+        {40, 1, true},
+        {40, -1, true},
+        {40, 0, true},
+        {20, -1, true},
+        {50, 1, true},
+        {40, -1, true},
+        {430, 0, true},
+        {7, -1},
+        {21, 1, true},
+        {28, -1},
+        {7, 1, true},
+        {20, 0, true},
+        {20, 1},
+        {160, 1, true},
+        {10, 1},
+        {20, 1, true},
+        {30, 1},
+        {20, 1, true},
+        {45, -1, true},
+        {332, 0},
+        {21, 1},
+        {14, 0},
+        {7, 1},
+        {7, 0, true},
+        {7, 1},
+        {14, -1, true},
+        {250, 0},
+        {29, 1},
+        {61, 1, true},
+        {24, 1, true, -1},
+        {6, 1, false, -1},
+        {18, 1, true, -1},
+        {262, 0},
+        {45, 1},
+        {18, 1, true},
+        {18, 1},
+        {27, 0, true},
+        {32, -1, true},
+        {620, 0},
+        {12, 1, true},
+        {24, 1},
+        {42, -1},
+        {30, 0},
+        {31, 1},
+        {81, 1, true},
+        {7, 1},
+        {87, 1, true},
+        {60, -1, true},
+        {6, 1, true},
+        {881, 0},
+        {24, 1},
+        {16, 1, true},
+        {48, 1},
+        {72, 1, true},
+        {24, 0, true},
+        {8, 0},
+        {18, 0, true, -1},
+        {6, 1, false, -1},
+        {304, 0},
+        {20, 1},
+        {90, 1, true},
+        {406, 0},
+    };
+    return sprint<inputs>(tick);
+}
+
+// The lower pipe leads to the swinging rods and Star Coin two.
+Controls Controls::cloudRailsBonus(unsigned tick) {
+    constexpr unsigned split = 2330;
+    if (tick < split) {
+        return cloudRails(tick);
+    }
+    static constexpr Run inputs[] = {
+        {230, 0},
+        {41, 1},
+        {109, 1, true},
+        {6, 1, false, -1},
+        {12, -1, true, -1},
+        {6, 1, false, -1},
+        {216, 0},
+        {11, -1, false, -1},
+        {11, 1, true, -1},
+        {11, -1, true, -1},
+        {11, -1, false, -1},
+        {11, 0, true, -1},
+        {11, -1, false, -1},
+        {11, 0, true, -1},
+        {11, -1, false, -1},
+        {11, 0, true, -1},
+        {11, -1, false, -1},
+        {11, 0, true, -1},
+        {22, 1, true, -1},
+        {11, 1, false, -1},
+        {11, 1, true, -1},
+        {11, 1, false, -1},
+        {11, 1, true, -1},
+        {11, 1, false, -1},
+        {48, 1},
+        {32, -1, true},
+        {22, 0, false, 1},
+        {250, 0},
+        {27, 1},
+        {90, 1, true},
+        {9, -1},
+        {18, -1, true},
+        {9, -1},
+        {36, 1},
+        {6, 0},
+        {36, -1},
+        {6, 0},
+        {6, 1},
+        {897, 0},
+        {24, 1},
+        {16, 1, true},
+        {48, 1},
+        {72, 1, true},
+        {24, 0, true},
+        {8, 0},
+        {18, 0, true, -1},
+        {6, 1, false, -1},
+        {304, 0},
+        {20, 1},
+        {90, 1, true},
+        {406, 0},
+    };
+    return sprint<inputs>(tick - split);
+}
+
 // World 7-7. Ride the first wheel, board the rail lift for the
 // switchback, then climb the second wheel to the flag.
 Controls Controls::skyRails(unsigned tick) {
@@ -9719,6 +9861,26 @@ void Course::prepareTileTracks() {
             }
             auto f = terrain.flags[id];
             int r = f <= 20 ? 16 : 32;
+            // For a two-cell diagonal only its leading tile emits an edge.
+            if (railClouds()) {
+                switch (f) {
+                    case 1:
+                        edges.push_back({{x, y + 16}, {x + 16, y}});
+                        break;
+                    case 8:
+                        edges.push_back({{x, y + 16}, {x + 32, y}});
+                        break;
+                    case 10:
+                        edges.push_back({{x, y}, {x + 32, y + 16}});
+                        break;
+                    case 12:
+                        edges.push_back({{x, y + 32}, {x + 16, y}});
+                        break;
+                    case 15:
+                        edges.push_back({{x, y}, {x + 16, y + 32}});
+                        break;
+                }
+            }
             switch (f) {
                 case 5:
                     edges.push_back({{x, y + 16}, {x + 16, y + 16}});
@@ -9780,15 +9942,19 @@ void Course::prepareTileTracks() {
                 auto e = *it;
                 unused.erase(it);
                 bool forward = same(end, e.a);
+                // Round the arc or segment length to the nearest half pixel.
                 int count = e.radius == 32 ? 101 : e.radius == 16 ? 51 : 32;
+                if (!e.radius && e.a.x != e.b.x && e.a.y != e.b.y) {
+                    count = distance(e.a, e.b) == 16 * 16 * 2 ? 45 : 72;
+                }
                 for (int i = 1; i <= count; ++i) {
                     int t = forward ? i : count - i;
                     if (e.radius) {
                         auto [c, s] = turnAt(e.angle + e.quarter * (0x4000 * t / count));
                         points.push_back({e.centre.x * unit + e.radius * c, e.centre.y * unit + e.radius * s});
                     } else {
-                        points.push_back({e.a.x * unit + (e.b.x - e.a.x) * t * (unit / 32),
-                                          e.a.y * unit + (e.b.y - e.a.y) * t * (unit / 32)});
+                        points.push_back({e.a.x * unit + (e.b.x - e.a.x) * t * unit / count,
+                                          e.a.y * unit + (e.b.y - e.a.y) * t * unit / count});
                     }
                 }
                 end = forward ? e.b : e.a;
@@ -9817,23 +9983,148 @@ void Course::prepareTileTracks() {
             bake(at);
         }
     }
-    if (switchbackCourse()) {
-        // Orient open rails along the initial direction of travel.
-        auto orient = [&](TileTrack &at, bool upward) {
-            bake(at);
-            if (at.path.size() < 2) {
-                return;
-            }
-            auto a = at.path.front(), b = at.path.back();
-            if (upward ? b.y > a.y : b.x < a.x) {
-                std::reverse(at.path.begin(), at.path.end());
-                at.start = int(at.path.size()) - 1 - at.start;
-            }
-        };
-        for (auto &at : wheelTracks) {
-            orient(at, false);
+    auto reverse = [](TileTrack &at) {
+        std::reverse(at.path.begin(), at.path.end());
+        at.start = int(at.path.size()) - 1 - at.start;
+    };
+    for (auto &at : wheelTracks) {
+        bake(at);
+        if (!at.path.empty() && at.path.back().x < at.path.front().x) {
+            reverse(at);
         }
-        orient(liftTrack, true);
+    }
+    // TileFollower::AdvanceFall carries the tangent velocity across a
+    // break. Bake the flight once for each diagonal launch, at the lift's
+    // own speed. Intermediate samples preserve the ordinary step stride.
+    auto bridgeGap = [&](LiftTrack &at, int speed, bool returning) -> size_t {
+        auto &path = at.path;
+        auto end = path.back();
+        Spawn launch{end.x / unit, end.y / unit};
+        for (const auto &edge : edges) {
+            if (edge.radius || (!same(edge.a, launch) && !same(edge.b, launch))) {
+                continue;
+            }
+            Spawn from = same(edge.a, launch) ? edge.b : edge.a;
+            int dx = launch.x - from.x, dy = launch.y - from.y;
+            if (!dx || !dy) {
+                return 0;
+            }
+            // DiagonalRise and SteepRise use these fixed12 factors.
+            int major = speed * (std::abs(dx) == std::abs(dy) ? 0xb50 : 0xe42) >> 12;
+            int vx = dx * major / std::max(std::abs(dx), std::abs(dy));
+            int vy = dy * major / std::max(std::abs(dx), std::abs(dy));
+            int stride = speed >> 11;
+            size_t before = path.size();
+            while (end.y < (top + height + 32) * unit) {
+                vy = std::min(vy + 0x100, 4 * unit);
+                auto prev = end;
+                end.x += vx;
+                end.y += vy;
+                for (int i = 1; i <= stride; ++i) {
+                    path.push_back({prev.x + i * vx / stride, prev.y + i * vy / stride});
+                }
+                if (vy <= 0) {
+                    continue;
+                }
+                // Check the swept segment against the receiving rail. A
+                // steep step can pass through the slope between ticks.
+                for (const auto &next : edges) {
+                    if (next.radius) {
+                        continue;
+                    }
+                    auto side = [&](Spawn q) -> std::int64_t {
+                        return std::int64_t(next.b.x - next.a.x) * (q.y - next.a.y * unit) -
+                               std::int64_t(next.b.y - next.a.y) * (q.x - next.a.x * unit);
+                    };
+                    auto a = side(prev), b = side(end);
+                    if ((a < 0 && b < 0) || (a > 0 && b > 0) || a == b) {
+                        continue;
+                    }
+                    for (Spawn p : {next.a, next.b}) {
+                        // The two World 7 landings meet the first tile
+                        // within one tick of its open end.
+                        if (same(p, launch) || std::abs(p.x * unit - prev.x) > speed ||
+                            std::abs(p.y * unit - prev.y) > 4 * unit) {
+                            continue;
+                        }
+                        TileTrack landing{p, {}};
+                        bake(landing);
+                        if (landing.loop || landing.path.size() < 2) {
+                            continue;
+                        }
+                        if (landing.start != 0) {
+                            reverse(landing);
+                        }
+                        if (landing.start != 0) {
+                            continue;
+                        }
+                        size_t joint = path.size() - 1;
+                        path.back() = landing.path.front();
+                        path.insert(path.end(), landing.path.begin() + 1, landing.path.end());
+                        return joint;
+                    }
+                }
+            }
+            if (!returning) {
+                path.resize(before);
+            }
+            return 0;
+        }
+        return 0;
+    };
+    auto rail = liftTracks.begin();
+    for (const auto &lift : lifts) {
+        if (lift.axis != Lift::Track) {
+            continue;
+        }
+        auto &at = *rail++;
+        bake(at);
+        if (at.path.size() < 2) {
+            continue;
+        }
+        // Positive speed starts right on a horizontal rail and up on a
+        // vertical one. Keep polarity independent of edge traversal order.
+        int last = int(at.path.size()) - 1;
+        int i = std::min(at.start, last - 1);
+        auto a = at.path[i], b = at.path[i + 1];
+        if (b.x < a.x || (a.x == b.x && b.y > a.y)) {
+            reverse(at);
+        }
+        if (!railClouds() || at.loop) {
+            continue;
+        }
+        size_t landing = lift.direction > 0 ? bridgeGap(at, lift.speed, false) : 0;
+        // The deck has block probes 24px either side of centre. Trim
+        // horizontal stopper tiles here so advance needs no tile probes.
+        auto trim = [&](Spawn p, Spawn inner) {
+            if (p.y != inner.y) {
+                return 0;
+            }
+            int x = ((p.x >> 12) - (p.x < inner.x)) / 16;
+            int y = ((p.y >> 12) - 1) / 16;
+            if (x < 0 || x >= int(std::size(terrain.cells[0])) || y < 0 || y >= int(std::size(terrain.cells))) {
+                return 0;
+            }
+            auto id = terrain.cells[y][x];
+            return id < std::size(terrain.flags) && terrain.flags[id] == 34 ? 48 : 0;
+        };
+        auto &path = at.path;
+        int left = std::min(at.start, trim(path.front(), path[1]));
+        int right = std::min(int(path.size()) - 1 - at.start, trim(path.back(), path[path.size() - 2]));
+        path.resize(path.size() - right);
+        if (landing) {
+            // Never play a ballistic arc backwards. At the lower stopper
+            // retrace only the landing rail, then launch off its open end.
+            at.reverseAtEnd = false;
+            if (right) {
+                for (size_t i = path.size() - 1; i > landing; --i) {
+                    path.push_back(path[i - 1]);
+                }
+                bridgeGap(at, lift.speed, true);
+            }
+        }
+        path.erase(path.begin(), path.begin() + left);
+        at.start -= left;
     }
 }
 

@@ -492,7 +492,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.seesaws.clear();
     c.swings.clear();
     c.wheelTracks.clear();
-    c.liftTrack = {};
+    c.liftTracks.clear();
     c.cloudSpans.clear();
     c.mushrooms.clear();
     c.heightMushrooms.clear();
@@ -881,9 +881,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         unsigned kind = word(entry, 0);
         // CloudPlatform's first control point lies eight pixels left of
         // the sprite. The wide landing cloud begins outside the view.
-        if (kind == 0x143 && (c.cloudSteps() || c.switchbackCourse() || (c.skyVine() && c.vineRoom())) &&
+        if (kind == 0x143 &&
+            (c.cloudSteps() || c.railClouds() || c.switchbackCourse() || (c.skyVine() && c.vineRoom())) &&
             !word(entry, 6) && dword(entry, 8) <= 15) {
-            c.cloudSpans.push_back({x, y, 4 + 2 * dword(entry, 8)});
+            unsigned spans = 4 + 2 * dword(entry, 8);
+            if (y >= c.top && y < c.top + c.height && x - 8 < c.left + c.width && x + int(spans) * 16 + 4 > c.left) {
+                c.cloudSpans.push_back({x, y, spans});
+            }
             continue;
         }
         // EntranceCollider sits below the submerged view. A type 10
@@ -1368,6 +1372,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 (c.deepSwamp() && settings == 0x10000004u) ||
                 ((c.squareRoom() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse()) &&
                  (settings == 0 || settings == 0x10000000u)) ||
+                (c.railClouds() && (settings == 0 || settings == 0x10000000u || settings == 0x10000100u)) ||
                 (c.wheelRoom() && (settings == 0x10001000u || settings == 0x10000100u || settings == 0x10000008u))) {
                 // Pair the start marker with the next matching end on
                 // its row. A gap between pairs lets the camera climb.
@@ -1739,15 +1744,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 continue;
             }
         }
-        if (c.switchbackCourse() && !word(entry, 6) && dword(entry, 8) == 0x100000) {
-            if (kind == 0x63) {
-                c.wheels.push_back({x, y + 16, 0, false, true});
-                c.wheelTracks.push_back({{x, y + 16}, {}});
-            } else if (kind == 0x5b) {
-                // TileFollowerPlatform waits for a rider on the vertical rail.
-                c.liftTrack.origin = {x + 32, y};
-                c.lifts.push_back({Course::Lift::Track, x, y - 8, 64, 0, 1, 0x1000});
-            }
+        if (c.switchbackCourse() && kind == 0x63 && !word(entry, 6) && dword(entry, 8) == 0x100000) {
+            c.wheels.push_back({x, y + 16, 0, false, true});
+            c.wheelTracks.push_back({{x, y + 16}, {}});
+        }
+        if ((c.switchbackCourse() || c.railClouds()) && kind == 0x5b && !word(entry, 6) &&
+            !(dword(entry, 8) & ~0x3110000u)) {
+            // TileFollowerPlatform selects speed, polarity and rider gating independently.
+            constexpr int speeds[] = {0x1000, 0x1800, 0x2000, 0x3000};
+            unsigned param = dword(entry, 8);
+            int line = c.switchbackCourse() ? y : y + 16;
+            c.liftTracks.push_back({{{x + 32, line}, {}}, bool(param & 0x100000), c.railClouds()});
+            c.lifts.push_back({Course::Lift::Track, x, line - 8, 64, 0, param & 0x10000 ? -1 : 1, speeds[param >> 24]});
         }
         bool hallLift =
             kind == 0x44 && ((c.brothersCourse() && (dword(entry, 8) == 0x802 || dword(entry, 8) == 0x804)) ||
@@ -1803,7 +1811,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             size_t n = 0;
             for (size_t j = 0; j < c.objects; ++j) {
                 auto coin = actors.subspan(j * 12, 12);
-                if (word(coin, 0) == 0x6a && word(coin, 6) == word(entry, 6) && !dword(coin, 8)) {
+                // RedCoin's low nibble selects the shared counter. The one
+                // set in the rail room uses counter one for all eight coins.
+                if (word(coin, 0) == 0x6a && word(coin, 6) == word(entry, 6) &&
+                    dword(coin, 8) == unsigned(c.railClouds())) {
                     if (n < ring.coins.size()) {
                         ring.coins[n] = {16 * word(coin, 2) + 8, 16 * word(coin, 4) + 16};
                     }
@@ -1855,15 +1866,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.sparks.push_back({x + 8 + (param & 16 ? 8 : 0), y + (param & 32 ? 8 : 0)});
             }
         }
-        if (!word(entry, 6) && ((c.swingCourse() && (kind == 0xe9 || kind == 0xee)) ||
-                                (c.seesawCourse() && kind == 0xee && !(dword(entry, 8) & ~0x31u)))) {
+        if (!word(entry, 6) &&
+            ((c.railClouds() && kind == 0xe9) || (c.swingCourse() && (kind == 0xe9 || kind == 0xee)) ||
+             (c.seesawCourse() && kind == 0xee && !(dword(entry, 8) & ~0x31u)))) {
             c.swings.push_back({{{x, y}, {}}, dword(entry, 8), kind == 0xee});
         }
         // A checkpoint detects a change in sign along its selected axis.
         if ((kind == 0x83 || kind == 0x84) && !word(entry, 6) && dword(entry, 8) <= 1) {
             auto retry = c.find(settings[1]);
             if (retry && retry->view == c.viewId &&
-                (retry->type == 0 || (c.squareRoom() && retry->pipe() == Pipe::Up))) {
+                (retry->type == 0 || ((c.squareRoom() || c.railClouds()) && retry->pipe() == Pipe::Up))) {
                 c.checkpoint = Course::Checkpoint{kind == 0x83 ? y : x, retry->id, kind == 0x83};
             }
         }
@@ -2014,9 +2026,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // In 6-6 the last horizontal Paratroopa has direction 2 (left)
         // and bit 8 set. It starts at rest halfway through the turn.
         bool accelerateLeft = c.spinCliffs() && dword(entry, 8) == 0x2111;
-        bool faceRight = c.volcanoShaft() && dword(entry, 8) == 0x1010;
+        bool faceRight = (c.volcanoShaft() || c.railClouds()) && dword(entry, 8) == 0x1010;
         bool horizontal =
-            kind == 0x96 && (faceRight || accelerateLeft ||
+            kind == 0x96 && (faceRight || accelerateLeft || (c.railClouds() && dword(entry, 8) == 0x2010) ||
                              ((c.spinRiver() || c.jumpingFishCourse() || c.treetopsCourse() || c.cliffCourse() ||
                                c.spinCliffs() || c.volcanoShaft() || c.brothersCourse() || c.vineSwamp()) &&
                               (dword(entry, 8) & ~1u) == 0x10));
@@ -2096,10 +2108,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.tornadoCourse() ||
         c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() ||
         c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() ||
-        c.hasVine() || c.bombBattery() || c.skySpin() || c.skyVine() || c.iceFields() || c.brickCourse() ||
-        c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() || c.stoneTower() || c.pipeForest() ||
-        c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() ||
-        c.graveyard() || c.crusherTower() || c.snakeTower() || webs || c.vineSwamp() || !c.ropes.empty()) {
+        c.hasVine() || c.bombBattery() || c.skySpin() || c.railClouds() || c.skyVine() || c.iceFields() ||
+        c.brickCourse() || c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() || c.stoneTower() ||
+        c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() ||
+        c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs || c.vineSwamp() ||
+        !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -2459,11 +2472,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     bakePipes(t, [this](unsigned id) { return file(id); }, writer.used);
 
-    if ((c.swingCourse() && !c.swings.empty()) || c.switchbackCourse()) {
+    if ((c.swingCourse() && !c.swings.empty()) || c.switchbackCourse() || c.railClouds()) {
         c.prepareTileTracks();
+        // Even the fastest lift must cross at most one end per step.
+        require(std::ranges::all_of(c.liftTracks, [](const auto &track) { return track.path.size() > 6; }),
+                "Missing or short lift rail");
     }
     if (c.switchbackCourse()) {
-        require(!c.liftTrack.path.empty() && c.wheelTracks.size() == 2 &&
+        require(c.liftTracks.size() == 1 && c.wheelTracks.size() == 2 &&
                     std::ranges::all_of(c.wheelTracks, [](const auto &track) { return !track.path.empty(); }),
                 "Missing platform rail");
     }
