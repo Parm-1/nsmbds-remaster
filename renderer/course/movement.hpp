@@ -5164,6 +5164,41 @@ struct CarryMotion {
         facing = 0;
     }
     void advance(bool swimming);
+
+    // A2DE stores one joint key every two animation frames. Select
+    // the same key for contact in a headless simulation and for drawing.
+    template <class T> struct Clips {
+        template <unsigned frames> using Clip = std::array<T, (frames + 1) / 2>;
+        Clip<pickupEnd - pickupStart> pickup;
+        Clip<waitFrames> wait;
+        Clip<walkFrames> walk;
+        Clip<throwFrames> toss;
+        Clip<paddleFrames> paddle;
+        Clip<swimThrowFrames> swimToss;
+    };
+
+    template <class T> const T &key(const Clips<T> &clips, unsigned stride, bool moving) const {
+        switch (phase) {
+            case Pickup:
+                return clips.pickup[tick / 2];
+            case Paddle:
+                return clips.paddle[tick / 2];
+            case Throw:
+                return clips.toss[tick / 2];
+            case SwimThrow:
+                return clips.swimToss[tick / 2];
+            default:
+                // Level-ground CARRY_WALK advances 1.5 frames per pixel.
+                return moving ? clips.walk[stride * 3u / (4 * Body::unit) % clips.walk.size()] : clips.wait[tick / 4];
+        }
+    }
+};
+
+struct CarryHands {
+    struct Offset {
+        int x, y;
+    };
+    CarryMotion::Clips<Offset> clips;
 };
 
 struct GroundPound {
@@ -5800,6 +5835,9 @@ class Stage {
     } roomRules{};
     bool enterPassage(Controls);
     bool enterZone();
+    bool advanceCarry(bool run);
+    void extendThrow(Body &body, int direction) const;
+    Body carriedBody(int direction, unsigned distance) const;
     void advanceJumpBoard(Controls input);
     bool enterTimedDoor(const Body &before);
     bool beginPassage(const Course::Entrance &source, Pipe mouth, int x, int y);
@@ -6215,7 +6253,7 @@ public:
     struct BoardMotion {
         Body body;
         bool active = false, carried = false;
-        unsigned release = 0;
+        unsigned landingsLeft = 0;
     } boardMotion;
     BoomerangBro thrower;
     std::vector<BoomerangBro> brothers;

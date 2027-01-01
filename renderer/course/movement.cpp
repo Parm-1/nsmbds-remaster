@@ -12480,6 +12480,43 @@ void CarryMotion::advance(bool swimming) {
     }
 }
 
+// AdvanceCarryThrow captures facing when Run is released. Keep the
+// last held position on the launch tick, as in TryFollowCarrier.
+bool Stage::advanceCarry(bool run) {
+    if (!carry.facing && !run) {
+        carry = {swimming ? CarryMotion::SwimThrow : CarryMotion::Throw, 0, std::int8_t(facing)};
+        return false;
+    }
+    carry.advance(swimming);
+    unsigned release = carry.phase == CarryMotion::SwimThrow ? swimThrowFrame : throwFrame;
+    return carry.facing && carry.tick == release;
+}
+
+void Stage::extendThrow(Body &body, int direction) const {
+    int next = (body.x + direction * throwReach) & course->wrapMask;
+    if (!(flags(next, body.y - 8 * unit) & solid)) {
+        body.x = next;
+    }
+}
+
+static int thrownSpeed(int speed, int playerSpeed) {
+    return speed + ((speed < 0) == (playerSpeed < 0) ? playerSpeed >> 1 : 0);
+}
+
+Body Stage::carriedBody(int direction, unsigned distance) const {
+    if (!course->carryHands) {
+        // Synthetic rooms can run without character animation data.
+        return {(player.x + direction * 14 * unit) & course->wrapMask, player.y - (form == Form::Small ? 4 : 12) * unit};
+    }
+    const auto &offset = carry.key(course->carryHands->clips, distance, player.vx != 0);
+    const auto &power = form == Form::Small ? gPowerRecordRow0 : gPowerRecordRows1256;
+    int scale = scaled(power.mScale, playerModelScale);
+    int dx = scaled(offset.x, scaled(scale, power.mDrawScaleXZFactor));
+    int dy = scaled(offset.y, scaled(scale, power.mDrawScaleYFactor));
+    // SlotPlayer::DrawObject places the root one pixel below the feet.
+    return {(player.x + direction * dx) & course->wrapMask, player.y + unit - dy};
+}
+
 void Stage::advanceJumpBoard(Controls input) {
     auto &p = player;
     auto &board = boardMotion.body;
@@ -12489,9 +12526,22 @@ void Stage::advanceJumpBoard(Controls input) {
             return;
         }
         board.vy = std::min(board.vy + 0x300, 4 * unit);
+        int falling = board.vy;
         move<Probes::Flung>(board);
         if (board.grounded) {
-            board.vx = board.vy = 0;
+            // JumpStep::AdvanceThrownReverseKeepSpeedState halves
+            // both speeds on each landing and stops on the fourth.
+            if (boardMotion.landingsLeft && --boardMotion.landingsLeft && falling >= 0x600) {
+                board.vx = scaled(board.vx, 0x800);
+                if (std::abs(board.vx) < 0x100) {
+                    board.vx = 0;
+                }
+                board.vy = scaled(-falling, 0x800);
+                board.grounded = false;
+            } else {
+                boardMotion.landingsLeft = 0;
+                board.vx = board.vy = 0;
+            }
         }
     }
     int x = board.column(), y = board.row();
@@ -12503,7 +12553,7 @@ void Stage::advanceJumpBoard(Controls input) {
             alwaysRise = true;
             jumping = true;
         }
-    } else if (!boardMotion.carried && !boardMotion.release && board.grounded && p.vy > 0 &&
+    } else if (!boardMotion.carried && !boardMotion.landingsLeft && board.grounded && p.vy > 0 &&
                std::abs(p.x - x * unit) < 14 * unit && p.y >= (y - 24) * unit && p.y < (y - 14) * unit) {
         // TryCatchPlayerOnTop uses a ten-pixel strip on the descent.
         jumpBoard = {17, input.jump};
@@ -12512,27 +12562,30 @@ void Stage::advanceJumpBoard(Controls input) {
         p.grounded = false;
         pound = {};
     } else if (course->graveyard()) {
-        if (boardMotion.release) {
-            --boardMotion.release;
-        }
         const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
-        if (!carryingShell && !boardMotion.carried && !boardMotion.release && input.run && pound.phase == GroundPound::Phase::None &&
+        if (!carryingShell && !boardMotion.carried && !boardMotion.landingsLeft && input.run && pound.phase == GroundPound::Phase::None &&
             std::abs(p.x - board.x) < box.halfWidth + 8 * unit &&
             std::abs(p.y - box.y - board.y + 12 * unit) < box.halfHeight + 12 * unit) {
             boardMotion.carried = true;
             carry.begin(swimming, !p.vx);
         } else if (boardMotion.carried) {
-            carry.advance(swimming);
+            // TryStartCarryThrow permits a slow grounded drop.
+            bool drop = !carry.facing && !input.run && p.grounded && std::abs(p.vx) < unit;
+            if (drop || advanceCarry(input.run)) {
+                boardMotion.carried = false;
+                boardMotion.landingsLeft = 4;
+                if (drop) {
+                    carry = {};
+                    board.vx = facing * gThrowSpeedByKind[1];
+                } else {
+                    extendThrow(board, carry.facing);
+                    board.vx = thrownSpeed(gSlideVelocityXHighByFacing[carry.facing < 0], p.vx);
+                }
+                return;
+            }
         }
         if (boardMotion.carried) {
-            // Follow the hand in front of the player until Run is released.
-            board = {p.x + facing * 14 * unit, p.y - 4 * unit};
-            if (!input.run) {
-                boardMotion.carried = false;
-                carry = {};
-                boardMotion.release = 4;
-                board.vx = facing * 0x100;
-            }
+            board = carriedBody(carry.facing ? carry.facing : facing, stride + std::abs(p.vx));
         }
     }
 }
@@ -14088,24 +14141,18 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer, bool run) {
             set(Phase::Walk, k.buzzy ? k.direction * 0x800 : gGroundVelocityXByDirection[k.direction < 0]);
         };
         auto launch = [&] {
-            int speed = gSlideVelocityXLowByFacing[k.direction < 0];
-            if (p.vx * k.direction > 0) {
-                speed += p.vx >> 1;
-            }
-            set(Phase::Slide, speed);
+            set(Phase::Slide, thrownSpeed(gSlideVelocityXLowByFacing[k.direction < 0], p.vx));
             k.playerKick = true;
             k.grace = 16;
         };
         auto follow = [&] {
-            // Approximate the hand anchor with the same horizontal
-            // offset as the jump board. Freeze facing for the throw.
             k.direction = carry.facing ? carry.facing : facing;
-            b = {(p.x + k.direction * 14 * unit) & course->wrapMask, p.y - (form == Form::Small ? 4 : 12) * unit};
+            b = carriedBody(k.direction, stride);
             shellContacts = true;
         };
         if (k.phase == Phase::Carried) {
-            follow();
             if (k.grace) {
+                follow();
                 // The first pass picked it up before the player moved.
                 k.grace = 0;
                 return false;
@@ -14118,16 +14165,11 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer, bool run) {
             }
             if (awake) {
                 carry = {};
-            } else if (!carry.facing && !run) {
-                carry = {swimming ? CarryMotion::SwimThrow : CarryMotion::Throw, 0, std::int8_t(k.direction)};
+            } else if (!advanceCarry(run)) {
+                follow();
                 return false;
-            } else {
-                carry.advance(swimming);
-                unsigned release = carry.phase == CarryMotion::SwimThrow ? swimThrowFrame : throwFrame;
-                if (!carry.facing || carry.tick != release) {
-                    return false;
-                }
             }
+            shellContacts = true;
             carryingShell = false;
             // A shell trapped inside terrain falls away on wake or throw.
             if (flags(b.x, b.y - 8 * unit) & solid) {
@@ -14137,10 +14179,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer, bool run) {
             } else if (awake) {
                 walk();
             } else {
-                int next = (b.x + k.direction * throwReach) & course->wrapMask;
-                if (!(flags(next, b.y - 8 * unit) & solid)) {
-                    b.x = next;
-                }
+                extendThrow(b, k.direction);
                 launch();
             }
             return false;
@@ -16030,8 +16069,8 @@ void Stage::step(Controls input) {
     if (!springs.empty()) {
         selectSprings(old.x);
     }
-    // A launched shell can despawn while the player's throw continues.
-    if (carry.facing && !carryingShell) {
+    // A launched object can despawn while the player's throw continues.
+    if (carry.facing && !carryingShell && !boardMotion.carried) {
         carry.advance(swimming);
     }
     bool pendingKoopas = false;

@@ -42,7 +42,9 @@ The [Star pickup](../../src/ov010/content_object.cpp) supplies a 600-update time
 
 [KoopaTroopa](../../src/ov010/koopa_troopa.cpp) pauses the recovery timer for its remaining duration if more than 96 updates remain at pickup. Once the countdown drops below 96, the shell shakes. [SlotPlayer](../../src/ov010/slot_player.cpp) locks the throw direction on release and launches on frame 5, or frame 12 while swimming. The shell inherits half your horizontal speed when moving in the throw direction. The player keeps facing the throw direction through the follow-through, even if you reverse direction.
 
-[Models](models.cpp) loads the original pickup, idle, walking and throwing animations for both player sizes when a course has shells or a jump board. Rooms with water and a carryable object also enable the paddle and swimming throw animations. The loader prepares each stored joint key once. During play, the renderer selects resident geometry without decoding joint data or uploading new meshes each tick. Stationary pickups start on animation frame 6. The jump board uses the same pickup and carrying poses and drops immediately on release. Hand placement and the walking cadence on slopes remain approximate.
+[Models](models.cpp) loads the original pickup, idle, walking and throwing animations for both player sizes when a course has shells or a jump board. Rooms with water and a carryable object also enable the paddle and swimming throw animations. Stationary pickups start on animation frame 6.
+
+The cartridge loader samples the [hand joints](../../src/ov011/character_model.cpp) once and shares 116 fixed-point offsets across rooms. The simulation and renderer use the same animation key. Pickup and the standing throw use one hand, while the other clips use the midpoint between both hands. A throw starts from the last held position and moves six pixels forward if there is room. Headless simulation needs no Vulkan device, and play needs no per-tick joint decoding or mesh upload. Pose blending, walking cadence on slopes and wall contacts still need comparison with the original.
 
 **Shell chains and 1-Ups** — A kick or throw starts a sliding shell. The eighth enemy hit with that shell earns a 1-Up. Each subsequent hit earns another until the shell stops. Bouncing off a wall preserves the count. Stomping the sliding shell resets it. Two sliding shells that collide both fall away and the longer chain gets credit.
 
@@ -1610,7 +1612,7 @@ The [course wrap flag](../../src/ov052/course_scene_upper_file_setup.cpp) enable
 
 Start with `--play --course 8-5` or use `--play --route balance` to replay the three Star Coins. Drop through the gap on the right of the high platform, stomp the red Koopa and kick its shell left to collect the second coin over lava. Hold Right at the horizontal pipe to reach the flag.
 
-To throw the shell instead, keep Run held at the red Koopa. Release Run while jumping left from the tilting platform. The `balance-toss` replay picks up the shell on update 1,060, releases Run on 1,077, throws on 1,082 and collects the coin on 1,099. Only two Run inputs change between these two replays. Watch the player face left through update 1,106 while moving back to the right.
+To throw the shell instead, keep Run held at the red Koopa. Release Run while jumping left from the tilting platform. The `balance-toss` replay picks up the shell on update 1,060, releases Run on 1,077, throws on 1,082 and collects the coin on 1,104. Only two Run inputs change between these two replays. Watch the player face left through update 1,106 while moving back to the right.
 
 ```sh
 ./g3_course --rom "$rom" --play --route balance-toss --frames 2370 --window-height 720 --scale 4
@@ -1732,7 +1734,7 @@ This verifies the normal exit. The third area and the other two Star Coins remai
 
 Press Enter after the World 6 Castle clear or start in 8-1. Watch the crows overhead and jump across the pumpkin Goombas.
 
-For the first Star Coin, hit the question block above the pit between two slopes. Hold X or left Shift as you touch the springboard from the side. Carry it right, then release Run over the two raised blocks. Land on the springboard and press Jump during compression, or release Jump if you landed holding it. Aim for the right overhead opening. Steer right as the automatic rise ends to take the coin. Fall through either side of the room to return to the graveyard.
+For the first Star Coin, hit the question block above the pit between two slopes. Hold X or left Shift as you touch the springboard from the side. Carry it right, slow down on the two raised blocks and release Run while grounded. Releasing in the air or at speed throws the board. Land on the springboard and press Jump during compression, or release Jump if you landed holding it. Aim for the right overhead opening. Steer right as the automatic rise ends to take the coin. Fall through either side of the room to return to the graveyard.
 
 After the checkpoint, use the staircase of launchers to reach the second Star Coin. Drop into the gap just left of the giant launcher to collect the third, then wall jump out toward the flag.
 
@@ -1752,13 +1754,13 @@ build/linux/course/g3_course_core_tests --benchmark-graveyard "$rom"
 | `graveyard-stars` | 8-1 | 2,566 | 8 | 0 | 3 |
 | `graveyard-stars-run` | 1-1 | 169,896 | 61 | 8 | 32 |
 
-Each linked replay appends its 8-1 inputs to `tank-castle-run`. Both paths clear 8-1 with nine stomps and no deaths. The original path earns a 2,000-point flag bonus and skips 57 unchanged frames. The three-coin path drops the springboard, bounces off a crow into the right opening, earns 800 flag points and skips 101 unchanged frames.
+Each linked replay appends its 8-1 inputs to `tank-castle-run`. Both paths clear 8-1 with nine stomps and no deaths. The original path earns a 2,000-point flag bonus and skips 57 unchanged frames. The three-coin path throws the springboard left, bounces off a crow into the right opening, earns 800 flag points and skips 101 unchanged frames.
 
 The [course loader](course.cpp) reads the four [entrance rectangles](../../src/ov054/entrance_collider.cpp) and prepares both areas before play. The [question block](../../src/ov010/content_block.cpp) releases a [springboard](../../src/ov054/jump_step.cpp) when the block settles. [Playback tests](core_tests.cpp) also cover the 17-tick spring launch, the left entrance, both return points and checkpoint recovery. A death after the checkpoint keeps the first Star Coin and resets the two collected outside.
 
 The [table generator](port.py) reads the [crow turn and speed tables](../../src/ov038/crow.cpp) from the decomp. The simulation shares launcher and projectile handling between regular Bullet Bills and [Banzai Bills](../../src/ov042/killer_cannon.cpp), with separate collision sizes. The [model cache](models.cpp) prepares crow poses and launcher meshes from the cartridge before play.
 
-Carrying a springboard is currently limited to 8-1. The carry pose, release speed and timing are approximate. Crow turns, projectile rotation, particle effects and offscreen timing still need comparison with the original game.
+Carrying a springboard is currently limited to 8-1. The board uses the same hand positions and throw timing as a shell. It can rebound three times, losing half its speed on each bounce. Tilt and impact effects remain incomplete. Crow turns, projectile rotation, particle effects and offscreen timing still need comparison with the original game.
 
 ### World 6 Castle, Monty Tank
 

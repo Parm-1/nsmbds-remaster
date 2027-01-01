@@ -340,6 +340,7 @@ Cartridge::Cartridge(const char *path) : rom(32 * 1024 * 1024) {
     }
     require(id == G3_COURSE_SHA1, "The native course runtime requires the matching USA A2DE dump");
     readWipe();
+    readPlayerMotion();
 }
 Bytes Cartridge::file(unsigned id) const {
     id &= 65535;
@@ -686,6 +687,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.netPanels.clear();
     c.netKoopas.clear();
     c.sparks.clear();
+    c.carryHands = carryHands;
     c.koopas.clear();
     c.goal.reset();
     c.towerBoss.reset();

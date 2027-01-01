@@ -195,6 +195,27 @@ struct ContactTransform {
 // animated channels of SWIM_DEAD store one key per four updates.
 constexpr unsigned deathPoseKeys = 24, swimDeathStep = 4;
 
+// The simulation and mesh loader share the same A2DE clip selection
+// and sample interval. gStartAnimationTable rows 0x1c..0x1f, 0x39..0x3a.
+template <class T, class Sample>
+void carryClips(CarryMotion::Clips<T> &clips, Bytes motion, Bytes finishing, bool wet, Sample sample) {
+    auto bake = [&](auto &out, Bytes bank, unsigned clip, unsigned start = 0) {
+        for (unsigned i = 0; i < out.size(); ++i) {
+            out[i] = sample(bank, clip, start + 2 * i);
+        }
+    };
+    bake(clips.pickup, motion, 19, CarryMotion::pickupStart);
+    bake(clips.wait, motion, 20);
+    bake(clips.walk, motion, 21);
+    bake(clips.toss, motion, 23);
+    if (wet) {
+        bake(clips.paddle, finishing, 65);
+        bake(clips.swimToss, finishing, 64);
+    }
+}
+
+constexpr int playerCos = 1567, playerSin = 3784;
+
 struct Pose {
     g3::Geometry geometry;
     void send(unsigned op, Word w) {
@@ -214,8 +235,8 @@ struct Pose {
         send(0x33, 0x7fff);
         // Slightly turned towards the viewer. Authored forward is +Z.
         // gFacingAngleY for the walker, gDefaultFacingAngles for the player.
-        int c = view == View::Walker ? 2896 : view == View::Flag ? 0 : 1567;
-        int s = view == View::Walker ? 2896 : view == View::Flag ? -4096 : 3784;
+        int c = view == View::Walker ? 2896 : view == View::Flag ? 0 : playerCos;
+        int s = view == View::Walker ? 2896 : view == View::Flag ? -4096 : playerSin;
         if (view == View::Front) {
             // AdvanceFacingAngleToZero turns the player toward the camera.
             c = 4096;
@@ -1282,11 +1303,45 @@ void Cartridge::readSnowSpike(Course::Snowfield &field) const {
     }
 }
 
+void Cartridge::readPlayerMotion() {
+    playerMotion = unpack(file(FILE_PLAYER_PL_LZ_BIN));
+    playerFinishing = unpack(file(FILE_PLAYER_PLNOVS_LZ_BIN));
+    auto hands = std::make_shared<CarryHands>();
+    // CharacterModel::RefreshNodeMatrices records joints 14 and 11.
+    // GetAttachPosition uses the first hand during pickup and a land
+    // throw, and the midpoint for walking, waiting and swimming.
+    carryClips(hands->clips, playerMotion, playerFinishing, true, [](Bytes bank, unsigned index, unsigned frame) {
+        auto clip = Resource{bank}.at(20).item(index);
+        if (frame >= clip.u16(4) || clip.u16(6) != 16) {
+            throw std::runtime_error("Invalid player carry clip");
+        }
+        ContactTransform root;
+        root.basis = {{{playerCos, 0, -playerSin}, {0, 4096, 0}, {playerSin, 0, playerCos}}};
+        auto offset = root.project({0, handHeight, handDepth});
+        root.apply(sampleJoint(clip, frame, 1));
+        root.apply(sampleJoint(clip, frame, 8));
+        auto wrist = [&](unsigned last) {
+            auto arm = root;
+            for (unsigned joint = last - 2; joint <= last; ++joint) {
+                arm.apply(sampleJoint(clip, frame, joint));
+            }
+            return arm.origin;
+        };
+        auto grip = wrist(14);
+        if (index != 19 && index != 23) {
+            auto other = wrist(11);
+            grip[0] += (other[0] - grip[0]) >> 1;
+            grip[1] += (other[1] - grip[1]) >> 1;
+        }
+        return CarryHands::Offset{grip[0] + offset[0], grip[1] + offset[1]};
+    });
+    carryHands = std::move(hands);
+}
+
 // SlotPlayer uses joint 5 instead of the standing collider offset during
 // hanging clips. Decode just the path from the root at room load time.
 void Cartridge::readHangTracks(Course::HangTracks &tracks) const {
-    auto data = unpack(file(FILE_PLAYER_PLNOVS_LZ_BIN));
-    auto clips = Resource{data}.at(20);
+    auto clips = Resource{playerFinishing}.at(20);
     auto read = [&](auto &track, unsigned index, unsigned rate = 1) {
         auto clip = clips.item(index);
         for (unsigned i = 0; i < track.size(); ++i) {
@@ -1867,9 +1922,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     visible.reserve(capacity + 16);
     auto bodyData = unpack(cart.file(0x6dc));
     auto headData = unpack(cart.file(0x6d9));
-    auto motion = unpack(cart.file(FILE_PLAYER_PL_LZ_BIN));
+    const auto &motion = cart.playerMotion;
     auto running = unpack(cart.file(FILE_PLAYER_PL_MARIO_LZ_BIN));
-    auto finishing = unpack(cart.file(FILE_PLAYER_PLNOVS_LZ_BIN));
+    const auto &finishing = cart.playerFinishing;
     auto bodyBank = Model::upload(gpu, bodyData, 0, 0);
     auto headBank = Model::upload(gpu, headData, 0x8000, 0x2000);
     Model enemy(gpu, cart.file(FILE_ENEMY_KURIBO_NSBMD), 0, 0x10000, 0x4000);
@@ -1905,24 +1960,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         character.fall = player(motion, big ? 11 : 36, 8);
         character.wall = player(motion, 26, 0);
         if (carry) {
-            // gStartAnimationTable rows 0x1c..0x1f and 0x39..0x3a.
-            // Bake each distinct joint key once, including the last
-            // key of the odd-length wait, paddle and swim throw clips.
             character.carry = std::make_unique<Character::CarryPoses>();
-            auto &clips = *character.carry;
-            auto bake = [&](auto &out, Bytes bank, unsigned clip, unsigned start = 0) {
-                for (unsigned i = 0; i < out.size(); ++i) {
-                    out[i] = player(bank, clip, start + 2 * i);
-                }
-            };
-            bake(clips.pickup, motion, 19, CarryMotion::pickupStart);
-            bake(clips.wait, motion, 20);
-            bake(clips.walk, motion, 21);
-            bake(clips.toss, motion, 23);
-            if (swimCarry) {
-                bake(clips.paddle, finishing, 65);
-                bake(clips.swimToss, finishing, 64);
-            }
+            carryClips(*character.carry, motion, finishing, swimCarry, player);
         }
         if (pendulum || foliage || level.start().swingCourse() || level.start().railClouds()) {
             // PLAYER_ANIMATION_ROPE_SWING spans one 128-frame cycle.
@@ -5210,10 +5249,10 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
         }
         if (stage.boardMotion.active) {
             const auto &at = stage.boardMotion.body;
-            int x = at.column() - int(view.x), y = at.row() - int(view.y);
+            float x = at.x / float(Body::unit) - view.x, y = at.y / float(Body::unit) - view.y;
             if (x > -8 && x < 264 && y >= 0 && y < 210) {
                 auto &draw = visible.emplace_back(jumpBoard);
-                draw.anchor = {float(x), float(y), 1, 0.6f};
+                draw.anchor = {x, y, 1, 0.6f};
                 draw.scaleY = 12.f * (stage.jumpBoard.scale() - Body::unit) / Body::unit;
             }
         }
@@ -5902,30 +5941,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         motion.phase != CarryMotion::None && character.carry && !stage.dying() && stage.pipe() == Pipe::None &&
         stage.goal.phase == Finish::Playing && stage.pound.phase == GroundPound::Phase::None && !stage.net.active &&
         !stage.ledge.attached() && !stage.spin.active && !stage.slipping && !stage.sliding() && !stage.crouched) {
-        const auto &clips = *character.carry;
-        unsigned tick = motion.tick;
-        switch (motion.phase) {
-            case CarryMotion::Pickup:
-                pose = clips.pickup[tick / 2];
-                break;
-            case CarryMotion::Hold:
-                // Level-ground CARRY_WALK advances 1.5 frames per pixel.
-                pose = p.vx ? clips.walk[(stage.stride * 3u / (4 * Body::unit)) % clips.walk.size()]
-                            : clips.wait[tick / 4];
-                break;
-            case CarryMotion::Paddle:
-                pose = clips.paddle[tick / 2];
-                break;
-            case CarryMotion::Throw:
-                pose = clips.toss[tick / 2];
-                playerFacing = motion.facing;
-                break;
-            case CarryMotion::SwimThrow:
-                pose = clips.swimToss[tick / 2];
-                playerFacing = motion.facing;
-                break;
-            default:
-                break;
+        pose = motion.key(*character.carry, stage.stride, p.vx != 0);
+        if (motion.facing) {
+            playerFacing = motion.facing;
         }
     }
     auto pound = stage.pound;

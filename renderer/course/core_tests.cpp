@@ -2934,8 +2934,15 @@ static void carryShell() {
     room->terrain.flags[1] = 0x10000;
     std::fill_n(room->terrain.cells[10], 32, 1);
     Stage s(*room);
-    auto pickUp = [&](unsigned age, bool buzzy = false) {
+    auto pickUp = [&](unsigned age, bool buzzy = false, Form form = Form::Small) {
         s.restart();
+        if (form == Form::Super) {
+            s.items.push_back({s.player, Reward::Mushroom, 0});
+            s.step({});
+            s.step({});
+            CHECK(s.form == form);
+            s.transform = 0;
+        }
         s.player = {96 * u, 160 * u, 0, 0, true};
         s.koopas.push_back({{108 * u, 160 * u}, false, 1, Phase::Rest});
         auto &k = s.koopas[0];
@@ -2946,6 +2953,27 @@ static void carryShell() {
         CHECK(!k.playerKick && !k.chain && !s.stompChain() && k.age == age + 1);
         CHECK(s.carryMotion().phase == CarryMotion::Pickup && !s.carryMotion().tick);
     };
+
+    // Synthetic joint keys isolate pose selection and size from the ROM.
+    auto hands = std::make_shared<CarryHands>();
+    hands->clips.pickup[0] = {4 * u, 6 * u};
+    hands->clips.pickup[1] = {5 * u, 7 * u};
+    hands->clips.wait[0] = {6 * u, 8 * u};
+    room->carryHands = hands;
+    for (auto form : {Form::Small, Form::Super}) {
+        pickUp(10, false, form);
+        int scale = form == Form::Small ? 4147 : 7372;
+        for (unsigned tick = 1; tick <= 10; ++tick) {
+            s.step({0, true});
+            if (tick == 1 || tick == 2 || tick == 10) {
+                int reach = tick == 1 ? 4 : tick == 2 ? 5 : 6;
+                const auto &held = s.koopas.at(0).body;
+                CHECK(held.x == s.player.x + reach * scale);
+                CHECK(held.y == s.player.y + u - (reach + 2) * scale);
+            }
+        }
+    }
+    room->carryHands.reset();
 
     // 97 ticks left at pickup pauses for 97 more. At 96, the
     // same shell continues counting down in the player's hands.
@@ -10282,6 +10310,7 @@ static Address balanceRoute(const Cartridge &cart, bool linked, bool toss = fals
     unsigned hash = 2166136261u, skipped = 0;
     auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
     bool wide = false, narrow = false, kicked = false;
+    Body grip;
     unsigned lastPose = 0;
     for (unsigned t = 0; t < Controls::balanceTicks; ++t) {
         s.step(linked ? Controls::balanceRun(Controls::dryCastleRunTicks + t)
@@ -10291,12 +10320,16 @@ static Address balanceRoute(const Cartridge &cart, bool linked, bool toss = fals
             const auto &shell = s.koopas.at(0);
             CHECK(shell.phase == Koopa::Phase::Carried && shell.age == 24 && !s.carryMotion().tick);
         }
+        if (toss && t == 1080) {
+            grip = s.koopas.at(0).body;
+        }
         if (toss && t == 1081) {
             // Throw left while moving right. Only movement in the
             // throw direction may contribute to the launch velocity.
             const auto &shell = s.koopas.at(0);
             CHECK(s.player.vx > 0 && shell.phase == Koopa::Phase::Slide && shell.playerKick);
             CHECK(shell.body.vx == -0x2800 && !shell.age && !shell.chain);
+            CHECK(shell.body.x == grip.x - 6 * Body::unit && shell.body.y == grip.y);
         }
         CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == Controls::balanceTicks));
         if (room != &s.room()) {
@@ -10340,12 +10373,12 @@ static Address balanceRoute(const Cartridge &cart, bool linked, bool toss = fals
             wide = s.onBoard() && s.islets[12].deck.offset < 0;
             CHECK(s.starCoinMask == 1 && s.player.column() > 2650);
         }
-        if (t == (toss ? 1097 : 1075)) {
+        if (t == (toss ? 1102 : 1075)) {
             CHECK(s.starCoinMask == 1);
             kicked =
                 std::ranges::any_of(s.starCoins, [](auto &coin) { return coin.spawn.index == 1 && coin.shellContact; });
         }
-        if (t == (toss ? 1098 : 1076)) {
+        if (t == (toss ? 1103 : 1076)) {
             CHECK(s.starCoinMask == 3 && s.movingCoins == 1);
         }
     }
@@ -10355,7 +10388,7 @@ static Address balanceRoute(const Cartridge &cart, bool linked, bool toss = fals
     CHECK(s.stomps == 4 && !s.atCheckpoint() && !s.remainingFixed() && !s.canAdvance());
     CHECK(s.goal.points == 400 && s.goal.timeBonus == 13100 && !s.goal.oneUp);
     CHECK(s.coins == (linked ? 65u : 18u) && s.extraLives == (linked ? 9u : 0u));
-    CHECK(skipped == 108 && hash == (toss ? 0x14ebcba9u : 0x6fc60809u));
+    CHECK(skipped == 108 && hash == (toss ? 0x7695346au : 0x6fc60809u));
     return s.room().address;
 }
 
@@ -11046,8 +11079,8 @@ static void graveyardRetry(const Cartridge &cart) {
     }
 }
 
-// The fast route uses a crow after setting the board down. Also test
-// the boosted spring launch and the separate, coinless left-hand trip.
+// The fast route uses a crow after throwing the board left. Also test
+// both spring launch speeds and the separate, coinless left-hand trip.
 static void graveyardBonus(const Cartridge &cart) {
     for (bool left : {true, false}) {
         Level level(cart, {8, 1, 1});
@@ -11056,10 +11089,12 @@ static void graveyardBonus(const Cartridge &cart) {
         CHECK(s.room().jumpBoard && !s.boardMotion.active);
         static constexpr Controls::Run leftPath[] = {{24, 1, true}, {8, -1},       {8, -1, true},
                                                      {8, 1},        {72, 0, true}, {181, 0}};
-        static constexpr Controls::Run bounce[] = {{48, -1, true}, {8, 0, true}, {40, 1, true},
-                                                   {22, 0, true},  {80, 1},      {182, 1, true}};
-        const unsigned start = left ? 672 : 768;
-        const unsigned enter = left ? 791 : 966;
+        // Brake before releasing Run so the board drops onto the ledge.
+        static constexpr Controls::Run bounce[] = {
+            {9, -1},       {4, -1, false, 0, false}, {33, -1, true}, {16, 0, true}, {45, 1, true},
+            {58, 0, true}, {14, 0},                  {73, 1},        {182, 1, true}};
+        const unsigned start = left ? 672 : 757;
+        const unsigned enter = left ? 791 : 1009;
         unsigned compressed = 0;
         for (unsigned t = 0; t < enter + 182; ++t) {
             auto input = t < start ? Controls::graveyardStars(t)
@@ -11068,8 +11103,19 @@ static void graveyardBonus(const Cartridge &cart) {
             s.step(input);
             unsigned tick = t + 1;
             compressed += s.jumpBoard.timer != 0;
-            if (!left && tick == 890) {
-                CHECK(compressed == 17 && !s.jumpBoard.timer && s.player.vy == -0x4400);
+            if (!left && tick == 855) {
+                CHECK(!s.boardMotion.carried && s.boardMotion.body.grounded);
+                CHECK(s.boardMotion.body.column() == 2023 && s.boardMotion.body.row() == 640);
+            }
+            if (!left && tick == 891) {
+                // Release Jump on the last compression tick for a boost.
+                // The route itself holds Jump for the lower launch.
+                Stage boost = s;
+                boost.step({0, true});
+                CHECK(!boost.jumpBoard.timer && boost.player.vy == -0x4400);
+            }
+            if (!left && tick == 892) {
+                CHECK(compressed == 17 && !s.jumpBoard.timer && s.player.vy == -0x2d00);
             }
             if (tick == enter) {
                 CHECK(s.room().address.area == 2 && s.room().entranceZones.size() == 2 && s.sideExits == 1);
@@ -11090,10 +11136,17 @@ static void graveyardBonus(const Cartridge &cart) {
             CHECK(s.boardMotion.active && s.boardMotion.carried && s.carryMotion().phase == CarryMotion::Pickup);
         } else if (t == 699) {
             CHECK(s.boardMotion.carried && s.carryMotion().phase == CarryMotion::Hold);
-        } else if (t == 769) {
+        } else if (t == 760) {
+            CHECK(s.boardMotion.carried && s.carryMotion().phase == CarryMotion::Throw);
+        } else if (t == 765) {
             const auto &board = s.boardMotion.body;
-            CHECK(s.carryMotion().phase == CarryMotion::None);
-            CHECK(!s.boardMotion.carried && board.grounded && board.column() == 2007 && board.row() == 640);
+            CHECK(!s.boardMotion.carried && board.vx == -0x3000 && !board.vy);
+            CHECK(board.column() == 2020 && board.row() == 631);
+        } else if (t == 790) {
+            const auto &board = s.boardMotion.body;
+            CHECK(!s.boardMotion.carried && board.vx == -0x1800 && board.vy == -0x2000);
+        } else if (t == 867) {
+            CHECK(s.room().address.area == 2 && !s.boardMotion.active);
         } else if (t == 962) {
             CHECK(s.room().address.area == 2 && s.starCoinMask == 1 && !s.atCheckpoint());
         }

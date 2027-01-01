@@ -300,7 +300,8 @@ for name in ['CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_
 for name in ['KOOPA_JR_GUARD_FRAMES', 'KOOPA_JR_PLAYER_RELEASE_FRAMES', 'KOOPA_JR_AFTER_SIGNAL_WAIT_FRAMES']:
     parts.append(select(junior, rf'^#define {name} \w+$'))
 for source, names in [(reactive,
-                       ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1', 'gSlideVelocityXLowByFacing', 'gStompReachLimits']),
+                       ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1', 'gSlideVelocityXLowByFacing',
+                        'gSlideVelocityXHighByFacing', 'gThrowSpeedByKind', 'gStompReachLimits']),
                       (koopa, ['gGroundVelocityXByDirection', 'gJumpVelocityXByDirection']),
                       (goomba, ['gVelocityXByDirection']),
                       (crasher, ['gCrasherVelocityXByFacing', 'gCrasherTargetVelocityXByFacing']),
@@ -433,7 +434,8 @@ pause = select(koopa, r'void KoopaTroopa::StartBeingCarried\(\) \{.*?if \(mState
 throw = select(player, r'BOOL SlotPlayer::AdvanceCarryThrow\(.*?mThrowAnimationFrame = (\d+);.*?mThrowAnimationFrame = (\d+);')
 reach = select(reactive, r'BOOL ReactiveObject::AdvanceBeingCarriedState\(\).*?mPos.x \+= gSignByDirection\[mFacing\] \* (0x[0-9a-f]+);')
 parts.append(f'constexpr unsigned shellWarning = {pause}, swimThrowFrame = {throw[0]}, throwFrame = {throw[1]};')
-parts.append(f'constexpr int throwReach = {reach};')
+model_scale = select(player_header, r'^#define SLOT_PLAYER_MODEL_SCALE_FACTOR (0x[0-9a-f]+)')
+parts.append(f'constexpr int throwReach = {reach}, playerModelScale = {model_scale};')
 hop = select(koopa, r'BOOL KoopaTroopa::AdvanceJumpOnLanding\(\) \{(.*?)^\}')
 for field, pattern in [('hopGravity', r'mVerticalAcceleration = -(0x\w+);'),
                        ('hopVelocity', r'mVelocity.y = (0x\w+);'),
@@ -727,7 +729,9 @@ Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')
 # Compile slot 17's OBJ records to a resident pose table. Offsets are in
 # 128-byte character units. Two poses reuse a previous tile with a flip.
 file_id = select(oam, r'^FileTableEntry gFileTableSlot17Table\[2\] = \{\{(0x\w+),')
-parts = [f'constexpr unsigned shellWarningAge = {rest} - {pause}, shellWakeAge = {rest};',
+hand = select(reactive, r'BOOL ReactiveObject::AdvanceBeingCarriedState\(\).*?TryFollowCarrier\((0x[0-9a-f]+), (-0x[0-9a-f]+), 0\);')
+parts = [f'constexpr int handDepth = {hand[0]}, handHeight = {hand[1]};',
+         f'constexpr unsigned shellWarningAge = {rest} - {pause}, shellWakeAge = {rest};',
          f'constexpr unsigned koopaFile = {int(file_id, 16) & 0xffff};',
          'constexpr struct { unsigned offset, height; int left; bool flip; } koopaFrames[] = {']
 for i in range(23):
