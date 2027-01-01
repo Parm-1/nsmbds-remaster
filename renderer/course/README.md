@@ -290,7 +290,7 @@ Omit `--play` to browse terrain with the arrow keys and hold left Shift to pan f
 
 ## Profile-guided Linux build
 
-GCC can use branch counts from the [course coverage replay](#portable-core) to choose which functions to inline and how to lay out frequently executed code. This optional build trains `course.cpp`, `movement.cpp` and `models.cpp`. The replay driver, Vulkan backend, shaders and CPU instruction set stay the same. Uncalled functions keep normal release optimization.
+GCC can use branch counts from the [course coverage replay](#portable-core) to choose which functions to inline and how to lay out frequently executed code. This optional build trains `course.cpp`, `movement.cpp`, `models.cpp` and [frame_changes.cpp](frame_changes.cpp). The last file tracks camera movement, changed tiles and visible actors before a Vulkan submission. The replay driver, Vulkan backend, shaders and CPU instruction set stay the same. Uncalled functions keep normal release optimization.
 
 Use GCC 11 or newer, Ninja and a fresh build directory. Set `rom` as in [Build and run](#build-and-run). Run these commands from the repository root and stop if any step fails.
 
@@ -4067,7 +4067,7 @@ When looking for matching poses, the loader groups candidates by index count. It
 
 For the 1,395 poses in `loft-run`, Callgrind counted 547.79 million instructions before these changes and 530.75 million after them with shared vertices (3.1% fewer). With compact vertices the count dropped from 563.60 million to 546.56 million (3.0% fewer). The Linux x86-64 release probe measured model construction, packing into a host buffer and destruction with courses already loaded. It excluded texture and palette transfers, Vulkan driver work and gameplay. These savings apply once when loading the models.
 
-During paced play, [FrameChanges](frame_changes.hpp) compares the visible actors before submitting work to Vulkan. When it needs a new list, it exchanges two vectors with the model builder. The renderer consumes a read-only view before the next update. A room change keeps the allocation and resets the camera, terrain masks and draw history. Callers that supply temporary lists still get a private snapshot. The [renderer’s per-image history](../include/g3/actor_history.hpp) tracks what actually reached each image separately.
+During paced play, [FrameChanges](frame_changes.hpp) compares the visible actors before submitting work to Vulkan. The [same comparison](frame_changes.cpp) handles the player’s exchangeable buffers and temporary draw lists. A stationary view can still need terrain work when a tile changes, even when the actor list is identical. When it needs a new list, it exchanges two vectors with the model builder. The renderer consumes a read-only view before the next update. A room change keeps the allocation and resets the camera, terrain masks and draw history. Callers that supply temporary lists still get a private snapshot. The [renderer’s per-image history](../include/g3/actor_history.hpp) tracks what actually reached each image separately.
 
 On the 61,998-update `coast-run` replay, exchanging buffers avoided 53,859 list copies (11,513,996 bytes on Linux x86-64). The comparison buffer grew from 1,040 to 8,788 bytes of peak reserved space and allocated once across all rooms. The [camera](../include/g3/terrain.hpp) also uses a 2,000-byte read-only table for the five coin and timer digits. The packed word still carries the same animation flags and switches to the transition phase during a wipe.
 

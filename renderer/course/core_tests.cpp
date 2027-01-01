@@ -5866,9 +5866,25 @@ static void trackedActors() {
     ProjectionFixture scene;
     auto &stage = scene.stage;
     g3::Camera view{1024, 512};
-    std::optional<FrameChanges> changes;
-    FrameChanges::enter(changes, scene.room->terrain);
-    auto draw = [&](bool dirty = false) { return changes->prepare(scene.models, stage, view, dirty); };
+    std::optional<FrameChanges> changes, snapshot;
+    auto enter = [&](bool nearMask) {
+        FrameChanges::enter(changes, scene.room->terrain, nearMask);
+        FrameChanges::enter(snapshot, scene.room->terrain, nearMask);
+    };
+    enter(true);
+    // A borrowed list and the live player's exchanged buffers must
+    // produce the same submission decision and terrain work.
+    auto draw = [&](bool dirty = false) {
+        auto frame = changes->prepare(scene.models, stage, view, dirty);
+        CHECK(snapshot->updateScene(view, frame.actors, dirty) == frame.changed);
+        CHECK(snapshot->changedRows() == changes->changedRows());
+        CHECK(snapshot->sceneryRows() == changes->sceneryRows());
+        CHECK(snapshot->sceneryDamage().tiles == changes->sceneryDamage().tiles);
+        CHECK(snapshot->emptyForeground().tiles == changes->emptyForeground().tiles);
+        const auto &p = snapshot->projection(), &q = changes->projection();
+        CHECK(p.rows == q.rows && p.top == q.top && p.emptyNear == q.emptyNear);
+        return frame;
+    };
     auto first = draw();
     CHECK(first.changed && first.actors.size() == 4);
     auto a = first.actors.data();
@@ -5889,7 +5905,15 @@ static void trackedActors() {
     CHECK(!draw().changed);
     view.options = 0;
     CHECK(draw().changed && !draw().changed);
-    FrameChanges::enter(changes, scene.room->terrain, false);
+    ++view.x;
+    CHECK(draw().changed);
+    ++view.y;
+    CHECK(draw(true).changed);
+    view.setIris(g3::Camera::blackPhase);
+    CHECK(draw().actors.empty() && !draw().changed);
+    CHECK(draw(true).changed);
+    view = {1024, 512};
+    enter(false);
     CHECK(draw().changed && changes->sceneryRows() == 192);
     CHECK(!draw().changed);
 

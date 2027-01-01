@@ -49,7 +49,7 @@ add_custom_command(OUTPUT routes.inc gates.inc selector.inc ride_height.inc lift
         "${root}/src/ov047/dossy.cpp" "${root}/src/ov033/wiggler.cpp" "${root}/src/ov079/moray.cpp" "${root}/src/ov080/gasagoso.cpp" "${root}/src/ov080/gasagoso_creator.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"
     VERBATIM)
-add_library(g3_course_data STATIC course.cpp movement.cpp world_cannon.cpp bridge.cpp sand_worm.cpp skipper.cpp petey.cpp kuribo.cpp thunder.cpp tank.cpp snail.cpp snow.cpp desert.cpp cloud.cpp river.cpp sewer.cpp shark.cpp moray.cpp scuttlebug.cpp wiggler.cpp bob_omb.cpp drawbridge.cpp models.cpp ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc moray.inc shark.inc scuttlebug.inc wiggler.inc bob_omb.inc)
+add_library(g3_course_data STATIC course.cpp movement.cpp world_cannon.cpp bridge.cpp sand_worm.cpp skipper.cpp petey.cpp kuribo.cpp thunder.cpp tank.cpp snail.cpp snow.cpp desert.cpp cloud.cpp river.cpp sewer.cpp shark.cpp moray.cpp scuttlebug.cpp wiggler.cpp bob_omb.cpp drawbridge.cpp models.cpp frame_changes.cpp ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc moray.inc shark.inc scuttlebug.inc wiggler.inc bob_omb.inc)
 target_include_directories(g3_course_data PRIVATE "${root}/include" "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(g3_course_data PRIVATE G3_COURSE_SHA1="${cartridge_id}")
 target_link_libraries(g3_course_data PUBLIC g3_geometry)
@@ -80,7 +80,7 @@ if(NOT G3_COURSE_PGO STREQUAL "OFF")
     else()
         message(FATAL_ERROR "G3_COURSE_PGO must be OFF, TRAIN or USE")
     endif()
-    set_property(SOURCE course.cpp movement.cpp models.cpp APPEND PROPERTY COMPILE_OPTIONS ${profile_flags})
+    set_property(SOURCE course.cpp movement.cpp models.cpp frame_changes.cpp APPEND PROPERTY COMPILE_OPTIONS ${profile_flags})
 endif()
 
 # Save handling runs only at interactive course boundaries. Keep the
