@@ -16348,80 +16348,82 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
+    // These counts are cumulative. From caps-run onward they include
+    // the visible wake-up warning of the resting Koopa in World 5-4.
     if (route.name == "rescue-run") {
         CHECK(stage.cleared() && stage.room().finalArena() && !stage.canAdvance() && !stage.remainingFixed());
         CHECK(stage.completedStars == 49 && stage.starCoinMask == 7 && stage.doors == 9);
         CHECK(stage.coins == 39 && stage.extraLives == 10 && stage.stomps == 3 && stage.castle.clearedTiles == 20);
     } else if (route.name == "snake-run") {
-        CHECK(skipped == (prepare ? 18482 : 0u));
+        CHECK(skipped == (prepare ? 18477u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.area == 2 && !stage.transfers && !stage.sideExits && stage.completedStars == 46 &&
               stage.starCoinMask == 7);
         CHECK(stage.coins == 33u && stage.extraLives == 10u && stage.stomps == 3 && stage.goal.timeBonus == 15850);
     } else if (route.name == "eruption-run") {
-        CHECK(skipped == (prepare ? 18355u : 0u));
+        CHECK(skipped == (prepare ? 18350u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.area == 1 && !stage.transfers && !stage.sideExits && stage.completedStars == 44 &&
               stage.starCoinMask == 5);
         CHECK(stage.coins == 3 && stage.extraLives == 10 && stage.stomps == 6 && stage.goal.timeBonus == 16750);
     } else if (route.name == "brigade-run") {
-        CHECK(skipped == (prepare ? 18342u : 0u));
+        CHECK(skipped == (prepare ? 18337u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.area == 1 && !stage.transfers && !stage.sideExits && stage.completedStars == 41 &&
               stage.starCoinMask == 7);
         CHECK(stage.coins == 79 && stage.extraLives == 9 && stage.stomps == 10 && stage.goal.timeBonus == 16450);
     } else if (route.name == "volcano-run") {
-        CHECK(skipped == (prepare ? 18319u : 0u));
+        CHECK(skipped == (prepare ? 18314u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.area == 2 && !stage.transfers && stage.sideExits == 1 &&
               stage.completedStars == 38 && stage.starCoinMask == 7);
         CHECK(stage.coins == 70 && stage.extraLives == 9 && stage.stomps == 2 && stage.goal.timeBonus == 16350);
     } else if (route.name == "balance-run") {
-        CHECK(skipped == (prepare ? 18213u : 0u));
+        CHECK(skipped == (prepare ? 18208u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && !stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.area == 2 && stage.transfers == 1 && stage.completedStars == 35 &&
               stage.starCoinMask == 7);
         CHECK(stage.coins == 65 && stage.extraLives == 9 && stage.stomps == 4 && stage.goal.timeBonus == 13100);
     } else if (route.name == "dry-castle-run") {
-        CHECK(skipped == (prepare ? 18105u : 0u));
+        CHECK(skipped == (prepare ? 18100u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().dryBridge() && stage.doors == 1 && stage.completedStars == 35 && !stage.starCoinMask);
         CHECK(stage.coins == 47 && stage.extraLives == 9 && !stage.stomps && stage.goal.timeBonus == 22100);
     } else if (route.name == "scuttle-run") {
-        CHECK(skipped == (prepare ? 17054u : 0u));
+        CHECK(skipped == (prepare ? 17049u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().scuttleCourse() && !stage.transfers && stage.completedStars == 33 &&
               stage.starCoinMask == 3);
         CHECK(stage.coins == 34 && stage.extraLives == 9 && stage.stomps == 4 && stage.goal.timeBonus == 12800);
     } else if (route.name == "moray-run") {
-        CHECK(skipped == (prepare ? 16977u : 0u));
+        CHECK(skipped == (prepare ? 16972u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().morayCourse() && stage.transfers == 2 && stage.completedStars == 31 &&
               stage.starCoinMask == 5);
         CHECK(stage.coins == 8 && stage.extraLives == 9 && stage.goal.timeBonus == 13350);
     } else if (route.name == "crusher-tower-run") {
-        CHECK(skipped == (prepare ? 16707u : 0u));
+        CHECK(skipped == (prepare ? 16702u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().crusherArena() && stage.doors == 1 && stage.completedStars == 31 && !stage.starCoinMask);
         CHECK(stage.coins == 94 && stage.extraLives == 8 && stage.goal.timeBonus == 19150);
     } else if (route.name == "cistern-run") {
-        CHECK(skipped == (prepare ? 15910u : 0u));
+        CHECK(skipped == (prepare ? 15905u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.course == 2 && stage.transfers == 6 && stage.completedStars == 31 &&
               !stage.starCoinMask);
         CHECK(stage.coins == 72 && stage.extraLives == 8 && stage.goal.timeBonus == 10850);
     } else if (route.name == "graveyard-run") {
-        CHECK(skipped == (prepare ? 15249u : 0u));
+        CHECK(skipped == (prepare ? 15244u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().graveyard() && stage.completedStars == 29 && stage.starCoinMask == 6);
         CHECK(stage.stomps == 9 && stage.coins == 60 && stage.extraLives == 8 && stage.goal.timeBonus == 13300);
     } else if (route.name == "tank-castle-run") {
-        CHECK(skipped == (prepare ? 15192u : 0u));
+        CHECK(skipped == (prepare ? 15187u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().tankArena && stage.completedStars == 28 && stage.starCoinMask == 2);
         CHECK(stage.doors == 2 && stage.coins == 53 && stage.extraLives == 8 && stage.goal.timeBonus == 20400);
     } else if (route.name == "spin-cliffs-run") {
-        CHECK(skipped == (prepare ? 14482u : 0u));
+        CHECK(skipped == (prepare ? 14477u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().spinCliffs() && stage.completedStars == 25 && stage.starCoinMask == 7);
         CHECK(stage.transfers == 2 && stage.coins == 27 && stage.extraLives == 8 && stage.goal.timeBonus == 14150);
@@ -16429,52 +16431,52 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.completedStars == 22 && stage.form == Form::Small && stage.extraLives == 7);
         if (route.name == "whirlpool-run") {
-            CHECK(skipped == (prepare ? 14038u : 0u));
+            CHECK(skipped == (prepare ? 14033u : 0u));
             CHECK(stage.room().whirlpoolCourse() && stage.coins == 79 && stage.starCoinMask == 7);
             CHECK(stage.transfers == 5 && stage.sideExits == 1 && stage.goal.timeBonus == 12550);
         } else {
-            CHECK(skipped == (prepare ? 13396u : 0u));
+            CHECK(skipped == (prepare ? 13391u : 0u));
             CHECK(stage.room().lavaArena() && stage.coins == 61 && !stage.starCoinMask);
             CHECK(stage.doors == 1 && stage.stomps == 5 && stage.goal.timeBonus == 18100);
         }
     } else if (route.name == "firebars-run") {
-        CHECK(skipped == (prepare ? 12774u : 0u));
+        CHECK(skipped == (prepare ? 12769u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().firebarCourse() && stage.atCheckpoint());
         CHECK(stage.coins == 52 && stage.completedStars == 22 && !stage.starCoinMask && stage.transfers == 2);
         CHECK(stage.form == Form::Super && stage.extraLives == 7 && stage.goal.timeBonus == 10750 &&
               !stage.remainingFixed());
     } else if (route.name == "forest-run") {
-        CHECK(skipped == (prepare ? 12503u : 0u));
+        CHECK(skipped == (prepare ? 12498u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().pipeForest() && stage.atCheckpoint());
         CHECK(stage.coins == 34 && stage.completedStars == 22 && !stage.starCoinMask && stage.transfers == 4);
         CHECK(stage.form == Form::Super && stage.extraLives == 7 && stage.goal.timeBonus == 17550 &&
               !stage.remainingFixed());
     } else if (route.name == "tower6-run") {
-        CHECK(skipped == (prepare ? 11968u : 0u));
+        CHECK(skipped == (prepare ? 11963u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().tiltPlatform && stage.atCheckpoint());
         CHECK(stage.coins == 5 && stage.completedStars == 22 && !stage.starCoinMask && stage.doors == 3);
         CHECK(stage.form == Form::Super && stage.extraLives == 7 && stage.goal.timeBonus == 21350 &&
               !stage.remainingFixed());
     } else if (route.name == "tide-run") {
-        CHECK(skipped == (prepare ? 11495u : 0u));
+        CHECK(skipped == (prepare ? 11490u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().tideCourse() && stage.atCheckpoint());
         CHECK(stage.coins == 90 && stage.completedStars == 22 && !stage.starCoinMask && stage.transfers == 2);
         CHECK(stage.form == Form::Super && stage.extraLives == 6 && stage.goal.timeBonus == 20750 &&
               !stage.remainingFixed());
     } else if (route.name == "cliff-run") {
-        CHECK(skipped == (prepare ? 11171u : 0u));
+        CHECK(skipped == (prepare ? 11166u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().cliffCourse() && stage.atCheckpoint());
         CHECK(stage.coins == 74 && stage.completedStars == 22 && !stage.starCoinMask && stage.stomps == 3);
         CHECK(stage.form == Form::Super && stage.extraLives == 6 && stage.goal.timeBonus == 12950 &&
               !stage.remainingFixed());
     } else if (route.name == "petey-run") {
-        CHECK(skipped == (prepare ? 11096u : 0u));
+        CHECK(skipped == (prepare ? 11091u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().peteyRoom() && stage.atCheckpoint());
         CHECK(stage.coins == 59 && stage.completedStars == 21 && stage.starCoinMask == 1 && stage.stomps == 13);
         CHECK(stage.form == Form::Super && stage.extraLives == 6 && stage.goal.timeBonus == 20150);
         CHECK(stage.petey.damage == 90 && stage.doors == 1 && !stage.remainingFixed());
     } else if (route.name == "caps-run") {
-        CHECK(skipped == (prepare ? 10199u : 0u));
+        CHECK(skipped == (prepare ? 10194u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().mushroomRun() && stage.atCheckpoint());
         CHECK(stage.coins == 36 && stage.completedStars == 20 && stage.starCoinMask == 4 && stage.stomps == 6);
         CHECK(stage.form == Form::Super && stage.extraLives == 6 && stage.goal.timeBonus == 10600);
