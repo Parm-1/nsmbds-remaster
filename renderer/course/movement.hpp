@@ -6782,8 +6782,10 @@ public:
     }
     std::uint64_t starCoinBands = 0;
     unsigned spinningTurn = 0, movingCoins = 0;
+    std::optional<Address> nextAddress() const;
     bool canAdvance() const;
     bool advance();
+    bool advance(const Level &next);
     bool onBoard() const {
         return riding;
     }

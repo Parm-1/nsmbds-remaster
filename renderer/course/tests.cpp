@@ -1,5 +1,5 @@
 #include "test_scene.hpp"
-#include "frame_changes.hpp"
+#include "course_session.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
 #include "../tests/check.hpp"
@@ -4395,6 +4395,79 @@ static void verifyAtlas(const char *path) {
 
 // The same list drives option validation and help without opening a
 // cartridge or creating a Vulkan device.
+// Run ordinary inputs up to a clear, then exercise the same course swap
+// as Enter. Compare each destination against a fresh renderer so stale
+// textures, mesh descriptors or terrain history cannot hide a bad handoff.
+static void verifyProgression(const char *path, unsigned scale, bool compact) {
+    Cartridge cart(path);
+    g3::Vulkan live(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                    g3::ColorBuffering::Shared, g3::ActorBatching::Auto, g3::TerrainThreads::Paired,
+                    g3::ActorClears::Spans, g3::NearMask::On,
+                    compact ? g3::ActorVertices::Compact : g3::ActorVertices::Shared);
+    struct Exit {
+        Controls (*controls)(unsigned);
+        unsigned begin, end, world, slot;
+    };
+    unsigned transfers = 0;
+    auto play = [&](Address start, std::initializer_list<Exit> exits) {
+        CourseSession session(cart, live, std::make_unique<Level>(cart, start));
+        auto &s = session.stage;
+        auto *room = &s.room();
+        std::optional<FrameChanges> changes(std::in_place, room->terrain);
+        live.loadTerrain(room->terrain);
+        CHECK(!s.nextAddress() && !session.advance(cart, live, changes, true));
+        for (auto exit : exits) {
+            for (unsigned t = exit.begin; t < exit.end; ++t) {
+                s.step(exit.controls(t));
+                CHECK(!s.deaths && s.cleared() == (t + 1 == exit.end));
+                if (room != &s.room()) {
+                    room = &s.room();
+                    FrameChanges::enter(changes, room->terrain);
+                    live.loadTerrain(room->terrain);
+                }
+                for (auto cell : s.dirty) {
+                    live.updateCell(cell.x, cell.y, room->terrain.cells[cell.y][cell.x]);
+                }
+                s.dirty.clear();
+            }
+            auto camera = s.camera();
+            auto frame = changes->prepare(*session.models, s, camera, true);
+            live.submitTerrain(camera, false, frame.actors);
+            live.wait();
+            auto form = s.form;
+            auto coins = s.coins, lives = s.extraLives;
+            auto stars = s.completedStars + std::popcount(s.starCoinMask);
+            auto reserve = s.storedPower();
+            CHECK(!s.canAdvance() && session.advance(cart, live, changes, true));
+            room = &s.room();
+            CHECK(room->address.world == exit.world && room->address.course == exit.slot && room->address.area == 1);
+            CHECK(!s.ticks && !s.cleared() && s.completedStars == stars && !s.starCoinMask && !s.atCheckpoint());
+            CHECK(s.form == form && s.coins == coins && s.extraLives == lives && s.storedPower() == reserve);
+            live.loadTerrain(room->terrain);
+            g3::Vulkan fresh(scale);
+            Level target(cart, room->address);
+            Models reference(cart, fresh, target);
+            fresh.loadTerrain(target.start().terrain, g3::AtlasUpdate::Full);
+            camera = s.camera();
+            frame = changes->prepare(*session.models, s, camera, false);
+            CHECK(frame.changed);
+            live.submitTerrain(camera, true, frame.actors, changes->sceneryDamage(), changes->emptyForeground(),
+                               changes->projection());
+            fresh.submitTerrain(camera, true, reference.draw(s, camera));
+            CHECK(std::ranges::equal(live.pixels(), fresh.pixels()));
+            ++transfers;
+        }
+    };
+    play({1, 1, 1}, {{Controls::relay, 0, Controls::starTicks, 1, 2},
+                     {Controls::relay, Controls::starTicks, Controls::relayTicks, 1, 3}});
+    play({2, 7, 1}, {{Controls::spinRiver, 0, Controls::spinRiverTicks, 2, 9}});
+    play({2, 7, 1}, {{Controls::spinRiverSecret, 0, Controls::spinRiverSecretTicks, 2, 10},
+                     {Controls::warp, 0, Controls::warpTicks, 5, 1}});
+    play({7, 5, 1}, {{Controls::bombBattery, 0, Controls::bombBatteryTicks, 7, 6}});
+    play({7, 5, 1}, {{Controls::bombBatterySecret, 0, Controls::bombBatterySecretTicks, 7, 8}});
+    std::cout << "verified_course_changes=" << transfers << '\n';
+}
+
 static constexpr std::string_view verificationModes[]{
     "--verify-tiles",
     "--verify-reserve",
@@ -4531,6 +4604,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-pipe-maze",
     "--verify-warp",
     "--verify-warp-6",
+    "--verify-progression",
     "--verify-rescue",
     "--verify-rescue-run",
     "--verify-snake",
@@ -4634,7 +4708,11 @@ int main(int argc, char **argv) {
                 return 1;
             }
         }
-        verifyTiles(argv[2], mode, scale, compact);
+        if (mode == "--verify-progression") {
+            verifyProgression(argv[2], scale, compact);
+        } else {
+            verifyTiles(argv[2], mode, scale, compact);
+        }
         return 0;
     }
     if (help || argc > 2 || mode.starts_with("--")) {

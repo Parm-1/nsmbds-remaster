@@ -21,6 +21,8 @@ struct MapCourse {
     std::uint8_t world, course, node;
 };
 std::span<const MapCourse> normalCourseOrder();
+// Map reveal target for a flag or castle. Cannon destinations live on the actor.
+std::optional<Address> mapDestination(Address from, bool secret);
 
 enum class Pipe { None, Up, Down, Left, Right };
 // Only the cue track of the surface music is needed here. The DS

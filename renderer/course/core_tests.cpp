@@ -337,6 +337,38 @@ static void atlasBatches() {
     check(false, 0);
 }
 
+static void courseDestinations() {
+    unsigned mapped = 0;
+    for (unsigned world = 1; world <= 8; ++world) {
+        for (unsigned slot = 1; Address::areaCount(world, slot); ++slot) {
+            auto normal = mapDestination({world, slot, 1}, false);
+            auto secret = mapDestination({world, slot, 1}, true);
+            CHECK(normal.has_value() == secret.has_value());
+            if (normal) {
+                ++mapped;
+                for (auto target : {*normal, *secret}) {
+                    CHECK(target.area == 1 && Address::areaCount(target.world, target.course));
+                }
+            }
+        }
+    }
+    // Six cannon actors select their own destinations. The final rescue ends play.
+    CHECK(mapped == 79 && !mapDestination({8, 12, 1}, false) && !mapDestination({6, 12, 1}, true));
+    CHECK(!mapDestination({0, 1, 1}, false) && !mapDestination({1, 13, 1}, true));
+    auto check = [](unsigned w, unsigned c, bool secret, unsigned world, unsigned slot) {
+        auto target = mapDestination({w, c, 1}, secret);
+        CHECK(target && target->world == world && target->course == slot);
+    };
+    check(1, 6, false, 1, 8);
+    check(3, 7, true, 3, 10);
+    check(4, 8, true, 4, 11);
+    check(4, 10, false, 5, 1);
+    check(5, 2, true, 5, 3);
+    check(5, 6, true, 5, 10);
+    check(5, 8, true, 5, 11);
+    check(7, 11, false, 8, 1);
+}
+
 static void coverage() {
     {
         // A 32x16 OBJ with a 12x8 visible rectangle. Mirror it about
@@ -13687,6 +13719,8 @@ static Address bombBatteryRoute(const Cartridge &cart) {
             s.dirty.clear();
         }
         CHECK(longestChain == 4);
+        auto next = s.nextAddress();
+        CHECK(next && next->world == 7 && next->course == (secret ? 8u : 6u));
         CHECK(s.room().goal && s.room().goal->secret == secret && !s.extraLives);
         CHECK(s.transfers == (secret ? 2u : 0u) && !s.sideExits);
         CHECK(s.goal.points == (secret ? 800u : 200u) && s.coins == (secret ? 38u : 23u));
@@ -14008,6 +14042,8 @@ static Address fingerHouseRoute(const Cartridge &cart) {
             s.dirty.clear();
         }
         CHECK(climbed == secret && s.doors == 3 && !s.transfers && !s.stomps && !s.atCheckpoint());
+        auto next = s.nextAddress();
+        CHECK(next && next->world == 7 && next->course == (secret ? 10u : 2u));
         CHECK(s.room().goal->secret == secret && s.coins == (secret ? 1u : 8u));
         CHECK(s.player.column() == (secret ? 1992 : 728) && s.player.row() == 224);
         CHECK(s.goal.timeBonus == (secret ? 18050u : 17550u));
@@ -14491,6 +14527,8 @@ static Address skyVineRoute(const Cartridge &cart) {
             s.dirty.clear();
         }
         CHECK(s.room().goal && s.room().goal->secret == secret && !s.coins && !s.extraLives);
+        auto next = s.nextAddress();
+        CHECK(next && next->world == 7 && next->course == (secret ? 7u : 4u));
         CHECK(s.transfers == (secret ? 1u : 2u) && s.sideExits == s.transfers);
         CHECK(s.goal.points == (secret ? 400u : 100u) && s.stomps == (secret ? 4u : 6u));
         s.restart();
@@ -15097,6 +15135,8 @@ static Address spinRiverRoute(const Cartridge &cart, bool secret) {
         }
     }
     CHECK(spinning == (secret ? 1204u : 1135u) && jumping == 216);
+    auto next = s.nextAddress();
+    CHECK(next && next->world == 2 && next->course == (secret ? 10u : 9u));
     CHECK(s.atCheckpoint() && s.room().goal && s.room().goal->secret == secret);
     CHECK(s.room().address.area == (secret ? 3u : 2u) && s.transfers == (secret ? 2u : 1u));
     CHECK(s.starCoinMask == (secret ? 7u : 3u) && s.coins == 8 && s.stomps == (secret ? 2u : 1u));
@@ -17083,6 +17123,7 @@ int main(int argc, char **argv) {
     }
     cloudSurfaces();
     pulseSurfaces();
+    courseDestinations();
     const auto progression = normalCourseOrder();
     CHECK(progression.size() == 49);
     for (auto stop : progression) {

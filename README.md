@@ -116,7 +116,9 @@ sha1sum "$rom"
 build/linux/course/g3_course --rom "$rom" --play --course 1-1
 ```
 
-Use the **arrow keys** to move, **Z** or **Space** to jump and **X** or **Left Shift** to run. Hold Run when touching a resting shell to pick it up, then release to throw. An extra Super Mushroom or Fire Flower appears between the counters. Press **R** to [release the reserve item](renderer/course/README.md#reserve-items). **Enter** continues after a clear, **Home** restarts the course and **F11** toggles full-screen. See the [controls and build guide](renderer/course/README.md#build-and-run) for pipes, doors, ground pounds and [Linux ARM64](renderer/course/README.md#linux-arm64).
+Use the **arrow keys** to move, **Z** or **Space** to jump and **X** or **Left Shift** to run. Hold Run when touching a resting shell to pick it up, then release to throw. An extra Super Mushroom or Fire Flower appears between the counters. Press **R** to [release the reserve item](renderer/course/README.md#reserve-items). **Enter** follows the [normal or secret exit](renderer/course/README.md#interactive-course-progression) after a clear, **Home** restarts the course and **F11** toggles full-screen. See the [controls and build guide](renderer/course/README.md#build-and-run) for pipes, doors, ground pounds and [Linux ARM64](renderer/course/README.md#linux-arm64).
+
+Interactive play loads one course and its connected rooms at a time. Try `--play --course 2-7` for World 2-A. The normal flag leads through a map pipe to World 2 Castle. The secret flag opens the cannon course. Launch and press Enter after the fade to continue into World 5-1. The player skips the map screen and does not save unlocks.
 
 On Linux with GCC 11 or newer, the optional [profile-guided build](renderer/course/README.md#profile-guided-linux-build) uses the course replays to optimize CPU work during gameplay. The guide includes a paired comparison against the standard Release build.
 

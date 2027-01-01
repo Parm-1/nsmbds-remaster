@@ -23,8 +23,8 @@ def tables(source, names):
         parts.append('constexpr ' + select(source, rf'^u\d+ {name}\[\d+\] = \{{[^}}]+\}};'))
 
 
-def normal_course_order(last):
-    """Follow the first forward exit at each junction, stopping at the last supported course."""
+def course_routes(last):
+    """Compile course destinations for interactive play and the normal replay."""
     scene = (root / 'src/ov008/world_map_scene.cpp').read_text()
     common = (root / 'include/ov008/common.h').read_text()
 
@@ -74,6 +74,61 @@ def normal_course_order(last):
     reverse = flag('EXIT_BIT_CURSOR_REVERSED')
     end = flag('NODE_EXIT_LIST_END')
     transitions = select(scene, r'^s32 ComputeNextWorldIndex\(s32 worldIndex\) \{(.*?)^\}')
+    def next_world(world):
+        # ComputeNextWorldIndex uses zero-based worlds. The currently
+        # supported player forms all take the ordinary castle exit.
+        target = select(transitions, rf'case {world - 1}:\s*(?:if \(powerIndex != 4\) \{{\s*)?'
+                                     r'nextWorldIndex = (\d+);')
+        return int(target) + 1
+
+    def pipe_destination(nodes, index):
+        # An exit can reveal a map pipe instead of a course. Follow its
+        # connection to the other pipe and take the adjacent course, even
+        # when the final edge runs against the cursor animation.
+        def adjacent(node, connection):
+            choices = [int(e[0], 0) for e in records(nodes[node][0]) if int(e[0], 0) != end
+                       and bool(len(e) > 2 and int(e[2], 0) & 0x10) == connection]
+            if len(choices) != 1:
+                raise SystemExit(f'Ambiguous pipe exit at {nodes[node][0]}')
+            return choices[0]
+
+        other = adjacent(index, True)
+        if int(nodes[other][3], 0) != 0xf:
+            raise SystemExit('Expected paired world map pipes')
+        return adjacent(other, False)
+
+    # WorldMap uses mRevealFocusNodeIndices[0] for a normal clear and [1]
+    # for a secret clear. Direction and exit-list order alone do not give
+    # these destinations (notably the two flags in 7-5 and 7-6).
+    exits = {}
+    for w, nodes in node_tables.items():
+        body = select(scene, rf'^WorldMapNodeRevealPosition gWorld{w}NodePositionsAndReveals\[\d+\] = (.*?);')
+        focus = re.findall(r'\}\},\s*\{(\d+),\s*(\d+)\}', body)
+        if len(focus) != len(nodes):
+            raise SystemExit(f'Incomplete World {w} reveal table')
+        for i, row in enumerate(nodes):
+            bits = int(row[4], 0) if len(row) > 4 else 0
+            if not bits & has_course:
+                continue
+            origin = starts[int(row[1], 0)]
+            if origin == last:
+                continue
+            if bits & travel:
+                exits[origin] = [(next_world(w), 1)] * 2
+                continue
+            outcomes = []
+            for index in map(int, focus[i]):
+                if int(nodes[index][3], 0) == 0xf:
+                    index = pipe_destination(nodes, index)
+                dest = starts.get(int(nodes[index][1], 0))
+                if dest not in mapped or dest[0] != w:
+                    raise SystemExit(f'Invalid map destination for {origin} at node {index}')
+                outcomes.append(dest)
+            exits[origin] = outcomes
+
+    # Independently follow the existing forward path. A change in either
+    # table must not silently reroute the linked replay.
+    order = []
     world = 1
     seen = set()
     while True:
@@ -87,15 +142,13 @@ def normal_course_order(last):
             bits = int(row[4], 0) if len(row) > 4 else 0
             if bits & has_course:
                 _, slot = starts[int(row[1], 0)]
-                yield world, slot, node
+                if order and exits[order[-1][:2]][0] != (world, slot):
+                    raise SystemExit(f'Normal reveal disagrees with the route to {world}-{slot}')
+                order.append((world, slot, node))
                 if (world, slot) == last:
-                    return
+                    return order, exits
             if bits & travel:
-                # ComputeNextWorldIndex uses zero-based worlds. Take the
-                # ordinary castle clear, leaving the Mini exit separate.
-                target = select(transitions, rf'case {world - 1}:\s*(?:if \(powerIndex != 4\) \{{\s*)?'
-                                             r'nextWorldIndex = (\d+);')
-                world = int(target) + 1
+                world = next_world(world)
                 break
             for edge in records(row[0]):
                 destination = int(edge[0], 0)
@@ -106,9 +159,20 @@ def normal_course_order(last):
                     break
 
 
+order, exits = course_routes(last=(8, 12))
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(8, 12)):
+for world, slot, node in order:
     parts.append(f'    {{{world}, {slot}, {node}}},')
+parts.append('};')
+# Each byte holds the one-based world and slot. Zero marks a terminal
+# course, an unused index or a cannon whose actor specifies the target.
+parts.append('constexpr std::uint8_t gCourseExits[8][12][2] = {')
+for w in range(1, 9):
+    parts.append('    {')
+    for c in range(1, 13):
+        pair = exits.get((w, c), [(0, 0)] * 2)
+        parts.append('        {' + ', '.join(f'0x{world:x}{slot:x}' for world, slot in pair) + '},')
+    parts.append('    },')
 parts.append('};')
 
 

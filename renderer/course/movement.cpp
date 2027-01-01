@@ -332,21 +332,37 @@ Stage::Stage(Course &room) : home(&room), course(&room) {
     dirty.reserve(8);
     restart();
 }
+std::optional<Address> Stage::nextAddress() const {
+    if (!cleared()) {
+        return {};
+    }
+    if (course->warp) {
+        return Address{course->warp->world, 1, 1};
+    }
+    return mapDestination(course->address, course->goal && course->goal->secret);
+}
+
+static bool matchesExit(const Stage &stage, const Level &next) {
+    auto target = stage.nextAddress();
+    const auto &start = next.start().address;
+    return target && target->world == start.world && target->course == start.course && target->area == start.area;
+}
+
 bool Stage::canAdvance() const {
-    return cleared() && level && level->nextCourse() &&
-           (thunder.phase == Thunder::Victory || kuribo.phase == Kuribo::Victory || tank.phase == Tank::Victory ||
-            petey.phase == Petey::Victory || skipper.phase == Skipper::Victory || boss.phase == TowerBoss::Gone ||
-            castle.phase == CastleBoss::Victory || worm.phase == SandWorm::Victory || course->warp ||
-            (course->goal && !course->goal->secret));
+    return level && level->nextCourse() && matchesExit(*this, *level->nextCourse());
 }
 
 bool Stage::advance() {
-    if (!canAdvance()) {
+    return level && level->nextCourse() && advance(*level->nextCourse());
+}
+
+bool Stage::advance(const Level &next) {
+    if (!matchesExit(*this, next)) {
         return false;
     }
     completedStars += std::popcount(starCoinMask);
     entrance = {form, coins, extraLives, reserveBox.power};
-    level = level->nextCourse();
+    level = &next;
     home = &level->start();
     // Reuse the simulation buffers. Restart undoes old-room writes before
     // positioning the player and beginning a fresh course clock.

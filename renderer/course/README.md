@@ -8,11 +8,37 @@ The matching project rebuilds the original DS program. This standalone port comp
 
 **Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), the [World 4 Ghost House](#world-4-ghost-house), the [World 4 Tower](#world-4-tower), [World 4 Castle](#world-4-castle), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-4](#world-7-4-spinning-platforms), [World 7-5](#world-7-5-bob-ombs-and-cannons), [World 7-6](#world-7-6-vine-and-clouds), [World 7-1](#world-7-1-cloud-rails), [World 7-2](#world-7-2-steerable-lift), [World 7-3](#world-7-3-giant-wiggler), [World 7-7](#world-7-7-rail-climb), [World 7-A](#world-7-a-pipe-maze), the [World 7 Ghost House](#world-7-ghost-house), the [World 7 tower](#world-7-tower), [World 7 Castle](#world-7-castle) and five [Warp Cannon courses](#warp-cannons) bring the total to **85 mapped courses**. Direct selection of the spare cannon room in 6-12 brings coverage to **86 of 86 main-world course slots**. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
-### Normal course order
+### Interactive course progression
 
-Run `build/linux/course/g3_course_core_tests --course-order` to list the supported course slots and map nodes without a ROM or graphics device. Cartridge slots start at one and nodes start at zero.
+Press **Enter** after a clear to follow the exit you reached. **Home** restarts the current course. The native player goes directly to the destination. It carries form, reserve item, coins, bonus lives and the running Star Coin count. The course clock, checkpoint and local Star Coin mask reset.
 
-The [build script](port.py) follows the first forward exit at each junction in the [world map tables](../../src/ov008/world_map_scene.cpp), skips junctions without a course and uses the normal castle exit from `ComputeNextWorldIndex`. It resolves each course’s first area against the [cartridge tables](../../src/main/course_table.cpp). The native player uses this list during level loading. It does no map traversal during gameplay.
+| Start | Normal clear | Secret clear |
+|---|---|---|
+| World 2-A (`2-7`) | World 2 Castle via the map pipes | World 2 cannon to World 5 |
+| World 3 Ghost House (`3-7`) | World 3 Castle | World 3 cannon to World 6 |
+| World 5 Ghost House (`5-8`) | 5-4 | World 5 cannon to World 8 |
+| World 7 Ghost House (`7-9`) | 7-2 | World 7 Tower |
+| 7-5 | 7-6 | World 7-A (`7-8`) |
+| 7-6 | Back to 7-4 | 7-7 |
+
+The [map code](../../src/ov008/world_map.cpp) focuses on a node when a path opens. The [build script](port.py) reads both focus indices for every course in the [map tables](../../src/ov008/world_map_scene.cpp). The port uses that focus as the next destination. For a pipe it follows the connection to the course beside the other end. A cannon reads the world number from its actor. The 192-byte lookup table adds no per-frame map traversal. This shortcut leaves free map navigation, unlock history, coin gates, Mini Mario branches and saving for future work. Some secret flags still need playable routes.
+
+[Live play](course_session.hpp) retains the validated cartridge in memory and prepares the next course on Enter. Its reachable rooms and actor poses stay resident for pipe and door transfers. During a course change, the simulation restores the old cells and the renderer replaces the model bank. The player resets the frame deadline after loading. Timed replays still prepare the specified course chain up front and release the cartridge before timing.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 2-7
+build/linux/course/g3_course --rom "$rom" --play --course 7-5
+build/linux/course/g3_course_tests --verify-progression "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-progression "$rom" --scale 4 --compact
+```
+
+The Vulkan checks play through both exits in World 2-A and 7-5, launch from the World 2 cannon and continue through 1-1 and 1-2. They compare each of seven destination frames with an independent renderer initialized for that course.
+
+## Normal course order
+
+Run `build/linux/course/g3_course_core_tests --course-order` to list the 49 course slots and map nodes in the linked replay without a ROM or graphics device. Cartridge slots start at one and nodes start at zero.
+
+The [build script](port.py) follows the first forward exit at each junction in the [world map tables](../../src/ov008/world_map_scene.cpp), skips junctions without a course and uses the normal castle exit from `ComputeNextWorldIndex`. It resolves each course’s first area against the [cartridge tables](../../src/main/course_table.cpp). The build checks the ordinary reveal destination against each successive course in this list.
 
 | World 5 node | Cartridge slot | Course | Linked replay | Total ticks |
 |---:|---|---|---|---:|
@@ -24,7 +50,7 @@ The [build script](port.py) follows the first forward exit at each junction in t
 | 10 | 5-4 | Moving mushrooms | `caps-run` | 114,351 |
 | 11 | 5-10 | Castle and Petey Piranha | `petey-run` | 120,259 |
 
-Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges), followed by [6-2](#world-6-2-tides-and-pipe-launchers) at node 4, the [first World 6 Tower](#world-6-first-tower) at node 5, [6-3](#world-6-3-rolling-logs) at node 6, [6-4](#world-6-4-firebars) at node 7, the [second tower](#world-6-second-tower-and-6-5) at node 8, 6-5 at node 10, [6-6](#world-6-6-spin-platforms-and-pipe-cannons) at node 11 and [World 6 Castle](#world-6-castle-monty-tank) at node 12. The normal castle exit leads to [World 8-1](#world-8-1-graveyard) at node 1, followed by [8-2](#world-8-2-cistern) at node 2, the [first tower](#world-8-first-tower) at node 3, [8-3](#world-8-3-moray) at node 4, [8-4](#world-8-4-scuttlebugs) at node 5, the [first castle](#world-8-first-castle) at node 6, [8-5](#world-8-5-balancing-platforms) at node 7, [8-6](#world-8-6-volcano) at node 8, [8-7](#world-8-7-brothers-and-lifts) at node 9, [8-8](#world-8-8-eruptions) at node 10 and the [second tower](#world-8-second-tower) at node 11. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
+Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges), followed by [6-2](#world-6-2-tides-and-pipe-launchers) at node 4, the [first World 6 Tower](#world-6-first-tower) at node 5, [6-3](#world-6-3-rolling-logs) at node 6, [6-4](#world-6-4-firebars) at node 7, the [second tower](#world-6-second-tower-and-6-5) at node 8, 6-5 at node 10, [6-6](#world-6-6-spin-platforms-and-pipe-cannons) at node 11 and [World 6 Castle](#world-6-castle-monty-tank) at node 12. The normal castle exit leads to [World 8-1](#world-8-1-graveyard) at node 1, followed by [8-2](#world-8-2-cistern) at node 2, the [first tower](#world-8-first-tower) at node 3, [8-3](#world-8-3-moray) at node 4, [8-4](#world-8-4-scuttlebugs) at node 5, the [first castle](#world-8-first-castle) at node 6, [8-5](#world-8-5-balancing-platforms) at node 7, [8-6](#world-8-6-volcano) at node 8, [8-7](#world-8-7-brothers-and-lifts) at node 9, [8-8](#world-8-8-eruptions) at node 10 and the [second tower](#world-8-second-tower) at node 11. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. Use [interactive play](#interactive-course-progression) to continue from optional courses and secret flags outside this replay.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -153,7 +179,7 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | Down while gliding | Release horizontal input and press Down while descending for a spin dive. The dive continues until contact |
 | X or left Shift | Hold to run. Press to throw a fireball in Fire form |
 | Z or Space | Jump. Release early for a short hop |
-| Enter | Continue after each normal exit in World 1, including the tower and castle |
+| Enter | Continue after a [normal or secret clear](#interactive-course-progression) |
 | R | Release the [reserve item](#reserve-items) shown between the counters |
 | Home | Restart the current course at its entrance |
 | P | Pause or resume |

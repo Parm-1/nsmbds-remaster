@@ -1,5 +1,4 @@
-#include "models.hpp"
-#include "frame_changes.hpp"
+#include "course_session.hpp"
 #include "frame_clock.hpp"
 #include "g3/vulkan.hpp"
 #include "sdl_window.hpp"
@@ -651,11 +650,13 @@ int main(int argc, char **argv) try {
         return std::cout ? 0 : 1;
     }
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
-    native::Level level(*cart, opt.address, opt.entrance, opt.play);
-    if (opt.play) {
-        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : native::normalCourseOrder().size());
+    auto level = std::make_unique<native::Level>(*cart, opt.address, opt.entrance, opt.play);
+    if (opt.play && opt.route) {
+        level->preloadNext(*cart, opt.route->exits);
     }
-    auto *course = &level.start();
+    auto *course = &level->start();
+    const bool live = opt.play && !opt.headless && !opt.route;
+    bool transitions = opt.realtime && opt.play && (live || level->size() > 1 || level->nextCourse());
     std::unique_ptr<g3::SDLWindow> window;
     if (!opt.headless) {
         SDL_SetMainReady();
@@ -673,21 +674,23 @@ int main(int argc, char **argv) try {
     const bool nearMask = renderer.terrainStats().nearMask;
     std::optional<native::FrameChanges> changes(std::in_place, course->terrain, nearMask);
     renderer.loadTerrain(course->terrain, opt.atlas);
-    std::unique_ptr<native::Stage> stage;
-    std::unique_ptr<native::Models> models;
+    std::unique_ptr<native::CourseSession> session;
     if (opt.play) {
-        stage = std::make_unique<native::Stage>(level);
-        models = std::make_unique<native::Models>(*cart, renderer, level);
+        session = std::make_unique<native::CourseSession>(*cart, renderer, std::move(level));
     }
-    cart.reset();
+    auto *stage = session ? &session->stage : nullptr;
+    // Replays finish all cartridge reads before the timer starts. Live
+    // play needs the cartridge again only when Enter confirms a clear.
+    if (!live) {
+        cart.reset();
+    }
     int x = course->spawnX - 32, y = course->spawnY - 160;
     auto camera = course->camera(x, y);
     std::span<const g3::Actor> actors;
     if (stage) {
         camera = stage->camera(opt.collision);
-        actors = models->draw(*stage, camera);
+        actors = session->models->draw(*stage, camera);
     }
-    bool transitions = opt.realtime && stage && (level.size() > 1 || level.nextCourse());
     renderer.startTerrain(camera, actors, transitions);
     if (!window) {
         for (unsigned i = 1; i < 32; ++i) {
@@ -770,9 +773,16 @@ int main(int argc, char **argv) try {
                     if (e.key.keysym.sym == SDLK_c) {
                         opt.collision = !opt.collision;
                     }
-                    if ((e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) && stage &&
-                        stage->advance()) {
-                        SDL_SetWindowTitle(window->handle(), "Native course");
+                    if ((e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) && live &&
+                        !paused && !hidden() && stage->cleared()) {
+                        renderer.wait();
+                        if (session->advance(*cart, renderer, changes, nearMask)) {
+                            actors = {};
+                            course = &stage->room();
+                            renderer.loadTerrain(course->terrain, opt.atlas);
+                            schedule.resume(Clock::now());
+                            SDL_SetWindowTitle(window->handle(), "Native course");
+                        }
                     }
                     if (e.key.keysym.sym == SDLK_HOME) {
                         if (stage) {
@@ -820,7 +830,7 @@ int main(int argc, char **argv) try {
             stage->step(input);
             if (window && !wasClear && stage->cleared() && !opt.frames) {
                 SDL_SetWindowTitle(window->handle(),
-                                   stage->canAdvance()
+                                   stage->nextAddress()
                                        ? "Course clear! Press Enter for the next course or Home to replay"
                                        : "Course clear! Press Home to replay");
             }
@@ -836,13 +846,13 @@ int main(int argc, char **argv) try {
             stage->dirty.clear();
             camera = stage->camera(opt.collision);
             if (opt.skipUnchanged) {
-                auto frame = changes->prepare(*models, *stage, camera, dirty);
+                auto frame = changes->prepare(*session->models, *stage, camera, dirty);
                 actors = frame.actors;
                 changed = frame.changed;
             } else {
                 // The default throughput test submits every draw. Only scenery
                 // tracking is needed to compute the terrain work.
-                actors = models->draw(*stage, camera);
+                actors = session->models->draw(*stage, camera);
                 changed = changes->updateScene(camera, {}, dirty);
             }
         } else {

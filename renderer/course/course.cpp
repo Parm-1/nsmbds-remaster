@@ -2773,6 +2773,17 @@ std::span<const MapCourse> normalCourseOrder() {
     return gNormalCourseOrder;
 }
 
+std::optional<Address> mapDestination(Address from, bool secret) {
+    if (from.world - 1 >= std::size(gCourseExits) || from.course - 1 >= std::size(gCourseExits[0])) {
+        return {};
+    }
+    unsigned target = gCourseExits[from.world - 1][from.course - 1][secret];
+    if (!target) {
+        return {};
+    }
+    return Address{target >> 4, target & 15, 1};
+}
+
 void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!count) {
         return;
