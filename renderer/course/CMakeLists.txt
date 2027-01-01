@@ -11,7 +11,7 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov010/quad_grid.cpp" "${root}/src/ov010/frame_cycles.cpp" "${root}/src/main/course_table.cpp" "${root}/src/main/course_entries.cpp" "${root}/src/ov000/tile_map_view_ov000.cpp"
         "${root}/src/ov000/tile_map_view_display_layers.cpp" "${root}/include/ov000/tile_map_view_ov000.h"
         "${root}/src/ov011/slot_player_facing_power_acceleration.cpp" "${root}/src/ov010/slot_player.cpp" "${root}/include/ov010/slot_player.h"
-        "${root}/src/ov010/slot_player_value_tables.cpp" "${root}/src/ov010/goomba.cpp" "${root}/src/ov071/kabochan.cpp" "${root}/src/ov010/koopa_troopa.cpp"
+        "${root}/include/ov010/slot_player_value_tables.h" "${root}/src/ov010/slot_player_value_tables.cpp" "${root}/src/ov010/goomba.cpp" "${root}/src/ov071/kabochan.cpp" "${root}/src/ov010/koopa_troopa.cpp"
         "${root}/src/ov108/crasher.cpp" "${root}/src/ov038/crow.cpp" "${root}/src/ov042/killer.cpp"
         "${root}/src/ov087/water_current.cpp"
         "${root}/src/ov026/hanabi.cpp" "${root}/src/ov054/w_yougan.cpp"

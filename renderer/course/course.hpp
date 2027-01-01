@@ -30,10 +30,10 @@ struct MusicCues {
     unsigned tempo = 0, loopStart = 0, loopLength = 0;
 };
 
-struct CarryHands;
+struct PlayerHands;
 
 struct Course {
-    std::shared_ptr<const CarryHands> carryHands;
+    std::shared_ptr<const PlayerHands> playerHands;
     MusicCues music;
     g3::Terrain terrain{};
     int left, top, width, height, spawnX, spawnY;
@@ -1266,7 +1266,7 @@ void decompress(Bytes source, std::span<std::uint8_t> output);
 class Cartridge {
     friend class Models;
     std::vector<std::uint8_t> playerMotion, playerFinishing;
-    std::shared_ptr<const CarryHands> carryHands;
+    std::shared_ptr<const PlayerHands> playerHands;
     void readPlayerMotion();
     void sampleBalloonHeights(Course &room) const;
     void sampleSwimmer(Course::SwampPath &path) const;

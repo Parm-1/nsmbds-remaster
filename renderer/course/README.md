@@ -30,6 +30,20 @@ Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA car
 
 **Playtest scope** — Start with World 1-1. Walk, run, chain jumps, stomp Goombas and hit blocks. Green Koopas walk off edges and red Koopas turn back. Stomp one to leave a shell, then touch it to kick it. Sliding shells rebound at walls and can knock out Goombas and other Koopas. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
 
+### Fire Flower and fireballs
+
+In World 1-1, collect the Mushroom and strike the power-up brick above the low passage past the pipe. Jump back onto the pipe and across to the Fire Flower. Press Run to shoot. Hold Run to keep running, then release and press again to fire a second shot. Up to two fireballs can be active.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route fire --frames 3040 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-fire "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --route fire --scale 1 --compare-redraw --runs 4
+```
+
+The controller replay collects the flower on update 1,114 and fires on updates 1,220 and 1,245. It takes the underground pipe and earns a 1-Up at the flag with 29 coins, two stomps and no damage. Use `--native-route fire` with the [melonDS comparison](../play/benchmark.py) to send both programs the same inputs. The benchmark checks the native finish and repeatability within each player. Matching inputs alone cannot establish identical gameplay.
+
+[SlotPlayer::AdvanceAddProjectile](../../src/ov010/slot_player.cpp) locks the firing direction before the turn and tests frame four before advancing the animation. The cartridge loader samples joint 11 for that frame. The player uses five resident poses for the 20-frame clip. Movement on the ground can end the follow-through at frame five, and airborne shots can return to falling at frame ten. A blocked launch consumes the attack. Effects, slope bounces and enemy-specific damage still need comparison with the DS.
+
 **Airborne stomp chains** — Bounce across enemies without landing. The eighth ordinary hit and every subsequent hit award a 1-Up. Lakitu and the Hammer, Fire, Boomerang and Sledge Bros. use the shorter reward table on their own hit, starting at five. A normal sixth hit after a fifth-hit Sledge Bro still needs two more hits for another life. Kicking a resting shell counts toward the player's chain. Enemies hit by that moving shell count toward the shell's separate chain.
 
 Landing, wall jumping, starting to swim, grabbing a net, vine or overhead bar, and starting a room reset the player's chain. Boss hits and bouncing on a giant Dry Bones skip the ordinary reward. [The tests](core_tests.cpp) check nine consecutive Goomba rebounds, a mixed chain with a shell kick, and a return to the ground. The World 5 Castle and World 8-1 replays each reach five. Both exits in World 7-5 reach four. The linked World 8-7 route reaches four with a shell kick where the standalone replay peaks at two.
@@ -100,7 +114,7 @@ The [desert simulation](desert.cpp) reads the enemies and platform paths from th
 
 **Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
-Carrying shells, some Piranha Plant variants, other enemies and objects, Mini and Mega forms, the other reserve powers, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, saving and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
+Some shell contacts, Piranha Plant variants, other enemies and objects, Mini and Mega forms, the other reserve powers, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, saving and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
 
 ### Reserve items
 
@@ -799,7 +813,7 @@ To compare release builds on one device, set `previous` to the path of the earli
 python3 renderer/course/benchmark.py --player build/linux/course/g3_course --previous "$previous" --rom "$rom" --route sky --runs 3
 ```
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire`, `walls`, `duel`, `ridge`, `sky`, `castle` or `hall`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `fire`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire`, `walls`, `duel`, `ridge`, `sky`, `castle` or `hall`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3

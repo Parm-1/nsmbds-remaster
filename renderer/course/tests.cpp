@@ -193,7 +193,7 @@ static void rewards() {
     CHECK(s.form == Form::Fire && s.firePalette());
     auto shoot = [&] {
         s.step({0, true, false});
-        wait(3);
+        wait(4);
     };
     shoot();
     CHECK(s.shots.size() == 1);
@@ -3046,12 +3046,13 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
+    bool fire = mode == "--verify-fire";
     bool isolated = thunderCastle || swingCastle || frameTower || turntableHouse || fingerHouse || skyPipes ||
                     waveRide || steer || cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine ||
                     swingPath || cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail ||
                     swampRide || sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks ||
                     striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft ||
-                    reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis ||
+                    fire || reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis ||
                     wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
@@ -3543,6 +3544,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (reserve) {
         ticks = ReserveRoute::ticks;
         controls = ReserveRoute::input;
+    } else if (fire) {
+        ticks = Controls::fireTicks;
+        controls = Controls::fireRoute;
     }
     for (unsigned i = 0; i < ticks; ++i) {
         if (reserve && ReserveRoute::release(i)) {
@@ -3585,6 +3589,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         bool carried = stage.ridingTable != 0;
         int oldX = turntableHouse ? int(stage.camera().x) : 0;
         stage.step(controls(i));
+        if (fire && i == 1244) {
+            CHECK(stage.shots.size() == 2 && stage.fireAttack().frame == 5);
+        }
         if (turntableHouse && (carried || stage.ridingTable)) {
             CHECK(std::abs(int(stage.camera().x) - oldX) <= 4);
         }
@@ -3647,6 +3654,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (fire) {
+        CHECK(stage.cleared() && stage.form == Form::Fire && stage.transfers == 2);
+        CHECK(stage.coins == 29 && stage.stomps == 2 && !stage.starCoinMask && stage.goal.oneUp);
     } else if (swingPath) {
         CHECK(stage.cleared() && stage.room().viewId == 0 && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && !stage.room().goal->secret && !stage.transfers && !stage.sideExits);
@@ -4386,6 +4396,7 @@ static void verifyAtlas(const char *path) {
 static constexpr std::string_view verificationModes[]{
     "--verify-tiles",
     "--verify-reserve",
+    "--verify-fire",
     "--verify-canopy",
     "--verify-summit",
     "--verify-tower",

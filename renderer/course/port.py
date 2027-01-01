@@ -436,6 +436,12 @@ reach = select(reactive, r'BOOL ReactiveObject::AdvanceBeingCarriedState\(\).*?m
 parts.append(f'constexpr unsigned shellWarning = {pause}, swimThrowFrame = {throw[0]}, throwFrame = {throw[1]};')
 model_scale = select(player_header, r'^#define SLOT_PLAYER_MODEL_SCALE_FACTOR (0x[0-9a-f]+)')
 parts.append(f'constexpr int throwReach = {reach}, playerModelScale = {model_scale};')
+fire = select(player, r'^BOOL SlotPlayer::AdvanceAddProjectile\(.*?^\}')
+fire_launch = select(fire, r'DoesAnimationReachFrame\((\d+)\)')
+drop = select(fire, r'projectilePosition.y -= (0x\w+);')
+ground, air = select(fire, r'GetAnimationFrame\(\) >= (\d+)\).*?GetAnimationFrame\(\) >= (\d+)\)')
+parts.append(f'constexpr unsigned fireLaunch = {fire_launch}, fireGround = {ground}, fireAir = {air};')
+parts.append(f'constexpr int fireDrop = {drop};')
 hop = select(koopa, r'BOOL KoopaTroopa::AdvanceJumpOnLanding\(\) \{(.*?)^\}')
 for field, pattern in [('hopGravity', r'mVerticalAcceleration = -(0x\w+);'),
                        ('hopVelocity', r'mVelocity.y = (0x\w+);'),
@@ -730,7 +736,13 @@ Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')
 # 128-byte character units. Two poses reuse a previous tile with a flip.
 file_id = select(oam, r'^FileTableEntry gFileTableSlot17Table\[2\] = \{\{(0x\w+),')
 hand = select(reactive, r'BOOL ReactiveObject::AdvanceBeingCarriedState\(\).*?TryFollowCarrier\((0x[0-9a-f]+), (-0x[0-9a-f]+), 0\);')
-parts = [f'constexpr int handDepth = {hand[0]}, handHeight = {hand[1]};',
+values = (root / 'include/ov010/slot_player_value_tables.h').read_text()
+fire_row = int(select(values, r'^#define PLAYER_ANIMATION_FIRE_AT (\w+)$'), 0)
+animations = select(player, r'^StartAnimationRow gStartAnimationTable\[\d+\] = \{(.*?)^\};')
+bank, clip = re.findall(r'\{(0x\w+), (0x\w+),', animations)[fire_row]
+parts = [f'static_assert(FILE_PLAYER_PL_LZ_BIN == {bank});',
+         f'constexpr unsigned fireClip = {clip}, fireLaunchFrame = {fire_launch};',
+         f'constexpr int handDepth = {hand[0]}, handHeight = {hand[1]};',
          f'constexpr unsigned shellWarningAge = {rest} - {pause}, shellWakeAge = {rest};',
          f'constexpr unsigned koopaFile = {int(file_id, 16) & 0xffff};',
          'constexpr struct { unsigned offset, height; int left; bool flip; } koopaFrames[] = {']

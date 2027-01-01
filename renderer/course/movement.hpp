@@ -51,6 +51,23 @@ struct Controls {
                     (tick >= 2156 && tick < 2186) || (tick >= 2199 && tick < 2240);
         return {1, true, jump};
     }
+    // Stop below the flower brick, then turn back over the pipe
+    // to land on it. Fire twice before rejoining the underground route.
+    static constexpr unsigned fireTicks = finishTicks + 315;
+    static Controls fireRoute(unsigned tick) {
+        if (tick < 940) {
+            return pipeRoute(tick);
+        }
+        if (tick < 1114) {
+            bool jump = (tick >= 992 && tick < 1009) || (tick >= 1030 && tick < 1062) ||
+                        (tick >= 1072 && tick < 1110);
+            return {tick < 964 ? -1 : tick < 1009 ? 0 : tick < 1048 ? -1 : 1, true, jump};
+        }
+        if (tick < 1250) {
+            return {0, tick == 1215 || tick == 1240};
+        }
+        return finishRoute(tick - (fireTicks - finishTicks));
+    }
     // Take the high jump in the cave, turn back toward the buried coin
     // after exiting the pipe and break the bricks from above. Resume the
     // finish route on the far side of the pipe.
@@ -5194,11 +5211,23 @@ struct CarryMotion {
     }
 };
 
-struct CarryHands {
+struct PlayerHands {
     struct Offset {
         int x, y;
     };
     CarryMotion::Clips<Offset> clips;
+    Offset fire;
+};
+
+// FIRE_AT stores a joint key every four frames. A nonzero facing
+// marks an active attack, including the follow-through after launch.
+struct FireAttack {
+    static constexpr unsigned frames = 20, step = 4;
+    std::uint8_t frame = 0;
+    std::int8_t facing = 0;
+    unsigned key() const {
+        return frame / step;
+    }
 };
 
 struct GroundPound {
@@ -6078,7 +6107,7 @@ class Stage {
     bool runHeld = false, jumping = false;
     std::uint8_t starChainCount = 0, slipChainCount = 0;
     unsigned jumpStage = 0, jumpChain = 0;
-    int fireDelay = 0, fireDirection = 1;
+    FireAttack fireMotion;
     Form previous = Form::Small, requested = Form::Small;
     struct CoinBlock {
         Course *room;
@@ -6097,7 +6126,7 @@ class Stage {
     void advanceDrop(Item &item);
     void updateRewards();
     void collectCoins(int contactX, int contactY);
-    void updateShots(bool fire);
+    void updateShots(bool available, bool pressed, int direction);
     bool updateKoopas(int viewX, bool afterPlayer, bool run);
     void resolveShellHits(bool afterPlayer);
     void updateStarCoins();
@@ -6564,6 +6593,9 @@ public:
     }
     const CarryMotion &carryMotion() const {
         return carry;
+    }
+    const FireAttack &fireAttack() const {
+        return fireMotion;
     }
     bool hasShell() const {
         return carryingShell;

@@ -46,6 +46,7 @@ class Models {
         std::array<g3::Actor, 5> celebrate{};
         g3::Actor slide{}, slip{}, wait{}, stoop{};
     } small, large;
+    std::array<g3::Actor, FireAttack::frames / FireAttack::step> fireAttack{};
     std::vector<g3::Actor> swimDeath;
     using Rising = std::array<g3::Actor, 16>;
     Rising mushroom{}, flower{}, star{}, life{};

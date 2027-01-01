@@ -717,7 +717,8 @@ void Stage::place(const Course::Entrance *entry) {
     }
     skidding = false;
     landing = -1;
-    fireDelay = horizontalFrames = 0;
+    fireMotion = {};
+    horizontalFrames = 0;
     floorShape = flat;
     stride = groundTimer = deathTicks = exitProtection = 0;
     submergedDeath = false;
@@ -1373,6 +1374,7 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
     if (!destination) {
         return false;
     }
+    fireMotion = {};
     transit.mouth = mouth;
     transit.destination = destination;
     transit.swapScreens = source.flags & 0x10;
@@ -12504,11 +12506,11 @@ static int thrownSpeed(int speed, int playerSpeed) {
 }
 
 Body Stage::carriedBody(int direction, unsigned distance) const {
-    if (!course->carryHands) {
+    if (!course->playerHands) {
         // Synthetic rooms can run without character animation data.
         return {(player.x + direction * 14 * unit) & course->wrapMask, player.y - (form == Form::Small ? 4 : 12) * unit};
     }
-    const auto &offset = carry.key(course->carryHands->clips, distance, player.vx != 0);
+    const auto &offset = carry.key(course->playerHands->clips, distance, player.vx != 0);
     const auto &power = form == Form::Small ? gPowerRecordRow0 : gPowerRecordRows1256;
     int scale = scaled(power.mScale, playerModelScale);
     int dx = scaled(offset.x, scaled(scale, power.mDrawScaleXZFactor));
@@ -14499,7 +14501,7 @@ void Stage::changeForm(Form target) {
     jumping = false;
     jumpChain = 0;
     transform = SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES;
-    fireDelay = 0;
+    fireMotion = {};
 }
 
 float Stage::verticalScale() const {
@@ -14773,11 +14775,8 @@ void Stage::updateRewards() {
     });
 }
 
-void Stage::updateShots(bool fire) {
-    if (fire && form == Form::Fire && shots.size() < 2 && !fireDelay) {
-        fireDelay = 4;
-        fireDirection = facing;
-    }
+void Stage::updateShots(bool available, bool pressed, int direction) {
+    bool trigger = pressed && shots.size() < 2;
     if (!shots.empty()) {
         auto view = viewOrigin();
         advanceAndErase(shots, [&](Body &b) {
@@ -14821,9 +14820,46 @@ void Stage::updateShots(bool fire) {
             return true;
         });
     }
-    if (fireDelay && !--fireDelay) {
-        shots.push_back({player.x + fireDirection * 8 * unit, player.y - 12 * unit,
-                         gSlotKindVelocityXs[fireDirection < 0], 0x3000});
+
+    // AdvanceAddProjectile starts before the facing update. It tests
+    // the current animation frame before advancing to the next key.
+    auto &fire = fireMotion;
+    if (!available) {
+        fire = {};
+        return;
+    }
+    if (!fire.facing) {
+        if (!trigger) {
+            return;
+        }
+        fire.facing = std::int8_t(direction);
+    } else if (fire.frame >= fireGround) {
+        if (player.grounded ? player.vx != 0 : fire.frame >= fireAir) {
+            fire = {};
+            return;
+        }
+        if (trigger) {
+            fire.frame = 0; // Restart the same attack without retargeting.
+        }
+    }
+    if (fire.frame == fireLaunch) {
+        // The previous draw used the hand at frame four. Share its
+        // fixed-point position with the headless player.
+        int dx = 8 * unit, dy = -12 * unit;
+        if (course->playerHands) {
+            auto hand = course->playerHands->fire;
+            int scale = scaled(gPowerRecordRows1256.mScale, playerModelScale);
+            dx = scaled(hand.x, scaled(scale, gPowerRecordRows1256.mDrawScaleXZFactor));
+            dy = unit + fireDrop - scaled(hand.y, scaled(scale, gPowerRecordRows1256.mDrawScaleYFactor));
+        }
+        int x = (player.x + fire.facing * dx) & course->wrapMask;
+        int y = player.y + dy;
+        if (!(flags(x, y) & solid)) {
+            shots.push_back({x, y, gSlotKindVelocityXs[fire.facing < 0], 0x3000});
+        }
+    }
+    if (++fire.frame == FireAttack::frames) {
+        fire = {};
     }
 }
 
@@ -15218,6 +15254,7 @@ void Stage::advanceCheckpoint() {
 }
 
 void Stage::die() {
+    fireMotion = {};
     cannon = {};
     slideSide = wallGrace = wallCooldown = 0;
     wallLaunch = wallRising = false;
@@ -16092,6 +16129,7 @@ void Stage::step(Controls input) {
     if (pursuit.lock && --pursuit.lock >= 16) {
         input = {};
     }
+    int startFacing = facing;
     bool pressed = input.jump && !held;
     bool guided = cannon.phase != Cannon::Free;
     if (guided) {
@@ -16439,8 +16477,11 @@ void Stage::step(Controls input) {
     held = input.jump;
     downHeld = !input.direction && input.vertical > 0;
     // A fireball can still be in flight after losing the power-up.
-    if (form == Form::Fire || fireDelay || !shots.empty()) {
-        updateShots(!controlled && !pounding && !carryingShell && input.run && !runHeld);
+    if (!shots.empty() || fireMotion.facing || (form == Form::Fire && input.run && !runHeld)) {
+        bool available = form == Form::Fire && !controlled && !pounding && !carryingShell && !boardMotion.carried &&
+                         !carry.facing && !pendulum.grip && !jumpBoard.timer && !hanging && !spinning && !crouched &&
+                         !slipping && !sliding() && (p.grounded || jumpStage != SLOT_PLAYER_JUMP_STAGE_THIRD);
+        updateShots(available, input.run && !runHeld, startFacing);
     }
     runHeld = input.run;
     // Release the stair collision before probing the leading foot.

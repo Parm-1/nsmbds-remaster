@@ -9,7 +9,7 @@ import struct
 import subprocess
 import tempfile
 
-COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
+COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'fire': 3040, 'stars': 3116,
                 'relay': 6072, 'canopy': 7873, 'summit': 8445,
                 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
                 'sky': 19161, 'castle': 21149, 'castle-clear': 23384, 'hall': 1988, 'castle-stars': 3189, 'bridge': 4223,
@@ -560,6 +560,7 @@ def compare_course(args, player, movie):
                     'triple': ('2372,481', '16', '0', 'super', '1', '1', '0'),
                     'pipe': ('3336,451', '26', '0', 'super', '2', '1', '2'),
                     'finish': ('4248,480', '29', '0', 'super', '2', '1', '2'),
+                    'fire': ('4248,480', '29', '0', 'fire', '2', '0', '2'),
                     'stars': ('4248,480', '32', '0', 'super', '5', '7', '2'),
                     'relay': ('744,240', '54', '0', 'small', '0', '1', '1'),
                     'canopy': ('4200,992', '64', '0', 'small', '1', '0', '0'),
@@ -652,8 +653,8 @@ def compare_course(args, player, movie):
                     'tower': ('488,1632', '96', '0', 'small', '1', '1', '0'),
                     'summit': ('4200,992', '78', '0', 'small', '0', '7', '0'),
                 }[route]
-                if route in ('finish', 'stars'):
-                    bonus = '17600' if route == 'stars' else '18050'
+                if route in ('finish', 'fire', 'stars'):
+                    bonus = {'finish': '18050', 'fire': '17700', 'stars': '17600'}[route]
                     goal = fields['cleared'], fields['goal_one_up'], fields['time_bonus']
                     if goal != ('1', '1', bonus):
                         raise SystemExit('Unexpected standalone castle result')

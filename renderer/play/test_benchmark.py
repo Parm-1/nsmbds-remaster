@@ -15,7 +15,7 @@ import benchmark
 class CourseBenchmark(unittest.TestCase):
     def compare(self, fault=None, route=None, gpu=None, window=None, clears=None):
         ticks = {
-            'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
+            'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'fire': 3040, 'stars': 3116,
             'relay': 6072, 'canopy': 7873, 'summit': 8445,
             'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
             'sky': 19161,
@@ -333,6 +333,7 @@ class CourseBenchmark(unittest.TestCase):
                         'damage': ('2372,481', 17, 'small', 2, 1, 0, 0),
                         'pipe': ('3336,451', 26, 'super', 2, 1, 2, 0),
                         'finish': ('4248,480', 29, 'super', 2, 1, 2, 18050),
+                        'fire': ('4248,480', 29, 'fire', 2, 0, 2, 17700),
                         'stars': ('4248,480', 32, 'super', 5, 7, 2, 17600),
                         'relay': ('744,240', 54, 'small', 0, 1, 1, 17450),
                         'canopy': ('4200,992', 64, 'small', 1, 0, 0, 18500),
@@ -430,7 +431,7 @@ class CourseBenchmark(unittest.TestCase):
                         mask = 0
                     if fault == 'goal':
                         bonus = 0
-                    one_up = int((route in ('finish', 'stars', 'haunt', 'haunt-run')) != (fault == 'one_up'))
+                    one_up = int((route in ('finish', 'fire', 'stars', 'haunt', 'haunt-run')) != (fault == 'one_up'))
                     checkpoint = (tower and route not in ('tower', 'chute', 'chute-run', 'drift', 'drift-run', 'shore', 'shore-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run')) != (fault == 'checkpoint')
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
                     if fault == 'stomps':
@@ -582,7 +583,7 @@ class CourseBenchmark(unittest.TestCase):
             self.compare('star', 'hill')
 
     def test_contact(self):
-        for route in ('damage', 'triple', 'pipe', 'finish', 'stars', 'relay', 'canopy', 'summit'):
+        for route in ('damage', 'triple', 'pipe', 'finish', 'fire', 'stars', 'relay', 'canopy', 'summit'):
             with self.subTest(route=route):
                 self.compare(route=route)
                 with self.assertRaises(SystemExit):
@@ -1244,7 +1245,7 @@ class CourseBenchmark(unittest.TestCase):
         self.assertEqual(movie[30229 - 4200:], bridge)
 
     def test_castle_bonus(self):
-        for route in ('finish', 'stars', 'relay', 'canopy', 'summit'):
+        for route in ('finish', 'fire', 'stars', 'relay', 'canopy', 'summit'):
             with self.subTest(route=route), self.assertRaises(SystemExit):
                 self.compare('goal', route)
         with self.assertRaises(SystemExit):

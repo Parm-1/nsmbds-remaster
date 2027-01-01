@@ -35,6 +35,7 @@ constexpr Route routes[] = {
     {"triple", Controls::pipeRoute, Controls::contactTicks, "1-1"},
     {"pipe", Controls::pipeRoute, Controls::pipeTicks, "1-1"},
     {"finish", Controls::finishRoute, Controls::finishTicks, "1-1"},
+    {"fire", Controls::fireRoute, Controls::fireTicks, "1-1"},
     {"stars", Controls::starRoute, Controls::starTicks, "1-1"},
     {"relay", Controls::relay, Controls::relayTicks, "1-1", 1},
     {"canopy", Controls::canopy, Controls::canopyTicks, "1-1", 2},
@@ -288,7 +289,7 @@ struct Options {
                 if (route == std::end(routes)) {
                     throw std::invalid_argument(
                         "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                        "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
+                        "finish, fire, stars, relay, canopy, summit, tower, ascent, vault, spire, "
                         "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
                         "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis, "
@@ -491,7 +492,7 @@ struct Options {
                        "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime] "
                        "[--skip-unchanged]"
                        "\n          [--route "
-                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|canopy|summit|tower|ascent|vault|"
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
                        "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|oasis|oasis-run|"
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"

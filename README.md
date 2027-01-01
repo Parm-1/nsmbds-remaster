@@ -161,6 +161,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 | Route | Measured gameplay | Updates |
 | --- | --- | ---: |
+| [`fire`](renderer/course/README.md#fire-flower-and-fireballs) | World 1-1 with the Fire Flower, two fireballs, underground passage and 1-Up flag | 3,040 |
 | [`mummy`](renderer/play/README.md#world-2-castle-boss-and-key) | World 2 castle entrance through the boss fight and exit | 5,268 |
 | [`mummy-run`](renderer/course/README.md#world-2-castle-boss-and-key) | World 1-1 through 15 consecutive clears | 57,170 |
 | [`shore`](renderer/play/README.md#world-3-1-beach-and-underwater-opening) | Beach entrance through the first swim | 600 |

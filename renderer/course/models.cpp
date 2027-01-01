@@ -1306,14 +1306,11 @@ void Cartridge::readSnowSpike(Course::Snowfield &field) const {
 void Cartridge::readPlayerMotion() {
     playerMotion = unpack(file(FILE_PLAYER_PL_LZ_BIN));
     playerFinishing = unpack(file(FILE_PLAYER_PLNOVS_LZ_BIN));
-    auto hands = std::make_shared<CarryHands>();
+    auto hands = std::make_shared<PlayerHands>();
     // CharacterModel::RefreshNodeMatrices records joints 14 and 11.
-    // GetAttachPosition uses the first hand during pickup and a land
-    // throw, and the midpoint for walking, waiting and swimming.
-    carryClips(hands->clips, playerMotion, playerFinishing, true, [](Bytes bank, unsigned index, unsigned frame) {
-        auto clip = Resource{bank}.at(20).item(index);
+    auto sample = [](Resource clip, unsigned frame, unsigned index) {
         if (frame >= clip.u16(4) || clip.u16(6) != 16) {
-            throw std::runtime_error("Invalid player carry clip");
+            throw std::runtime_error("Invalid player hand clip");
         }
         ContactTransform root;
         root.basis = {{{playerCos, 0, -playerSin}, {0, 4096, 0}, {playerSin, 0, playerCos}}};
@@ -1327,15 +1324,29 @@ void Cartridge::readPlayerMotion() {
             }
             return arm.origin;
         };
+        if (index == fireClip) {
+            // AdvanceAddProjectile reads node matrix 1 directly.
+            auto hand = wrist(11);
+            return PlayerHands::Offset{hand[0], hand[1]};
+        }
         auto grip = wrist(14);
         if (index != 19 && index != 23) {
             auto other = wrist(11);
             grip[0] += (other[0] - grip[0]) >> 1;
             grip[1] += (other[1] - grip[1]) >> 1;
         }
-        return CarryHands::Offset{grip[0] + offset[0], grip[1] + offset[1]};
+        return PlayerHands::Offset{grip[0] + offset[0], grip[1] + offset[1]};
+    };
+    // GetAttachPosition uses one hand for pickup and land throws.
+    carryClips(hands->clips, playerMotion, playerFinishing, true, [&](Bytes bank, unsigned index, unsigned frame) {
+        return sample(Resource{bank}.at(20).item(index), frame, index);
     });
-    carryHands = std::move(hands);
+    auto fire = Resource{playerMotion}.at(20).item(fireClip);
+    if (fire.u16(4) != FireAttack::frames) {
+        throw std::runtime_error("Invalid FIRE_AT length");
+    }
+    hands->fire = sample(fire, fireLaunchFrame, fireClip);
+    playerHands = std::move(hands);
 }
 
 // SlotPlayer uses joint 5 instead of the standing collider offset during
@@ -1959,6 +1970,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         character.jump = player(motion, big ? 11 : 36, 0);
         character.fall = player(motion, big ? 11 : 36, 8);
         character.wall = player(motion, 26, 0);
+        if (big) {
+            for (unsigned i = 0; i < fireAttack.size(); ++i) {
+                fireAttack[i] = player(motion, fireClip, i * FireAttack::step);
+            }
+        }
         if (carry) {
             character.carry = std::make_unique<Character::CarryPoses>();
             carryClips(*character.carry, motion, finishing, swimCarry, player);
@@ -5937,6 +5953,11 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                                                  : character.floatPose;
     }
     int playerFacing = stage.facing;
+    if (const auto &fire = stage.fireAttack(); fire.facing && stage.pipe() == Pipe::None && !stage.dying() &&
+        stage.goal.phase == Finish::Playing) {
+        pose = fireAttack[fire.key()];
+        playerFacing = fire.facing;
+    }
     if (const auto &motion = stage.carryMotion();
         motion.phase != CarryMotion::None && character.carry && !stage.dying() && stage.pipe() == Pipe::None &&
         stage.goal.phase == Finish::Playing && stage.pound.phase == GroundPound::Phase::None && !stage.net.active &&

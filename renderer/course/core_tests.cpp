@@ -2955,11 +2955,11 @@ static void carryShell() {
     };
 
     // Synthetic joint keys isolate pose selection and size from the ROM.
-    auto hands = std::make_shared<CarryHands>();
+    auto hands = std::make_shared<PlayerHands>();
     hands->clips.pickup[0] = {4 * u, 6 * u};
     hands->clips.pickup[1] = {5 * u, 7 * u};
     hands->clips.wait[0] = {6 * u, 8 * u};
-    room->carryHands = hands;
+    room->playerHands = hands;
     for (auto form : {Form::Small, Form::Super}) {
         pickUp(10, false, form);
         int scale = form == Form::Small ? 4147 : 7372;
@@ -2973,7 +2973,7 @@ static void carryShell() {
             }
         }
     }
-    room->carryHands.reset();
+    room->playerHands.reset();
 
     // 97 ticks left at pickup pauses for 97 more. At 96, the
     // same shell continues counting down in the player's hands.
@@ -5151,6 +5151,79 @@ static void goals() {
     CHECK(stage.deaths == 1 && stage.goal.phase == Finish::Playing && !stage.ticks);
 }
 
+static void fireThrows() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 256;
+    room->height = 192;
+    room->spawnX = 96;
+    room->spawnY = 144;
+    room->terrain.flags[1] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 16, 1);
+    auto hands = std::make_shared<PlayerHands>();
+    hands->fire = {8 * u, 7 * u};
+    room->playerHands = hands;
+    Stage s(*room);
+    auto start = [&] {
+        s.restart();
+        s.items.push_back({s.player, Reward::Flower, 0});
+        s.step({});
+        s.step({});
+        CHECK(s.form == Form::Fire);
+        s.transform = 0;
+        CHECK(s.player.grounded && !s.fireAttack().facing && s.shots.empty());
+    };
+    start();
+    auto capacity = s.shots.capacity();
+    for (unsigned t = 0; t < 20; ++t) {
+        // Holding Run fires once. The projectile leaves the hand on
+        // the update starting at frame four, before player movement.
+        s.step({0, true});
+        CHECK(s.fireAttack().frame == (t + 1) % 20);
+        CHECK(s.shots.size() == unsigned(t >= 4));
+        if (t == 4) {
+            const auto &b = s.shots.front();
+            CHECK(b.x == s.player.x + 8 * 7372 && b.y == s.player.y + 5 * u - 7 * 7372);
+            CHECK(b.vx == 0x3a00 && b.vy == 0x3000);
+        }
+    }
+    CHECK(!s.fireAttack().facing);
+
+    start();
+    for (unsigned t = 0; t <= 14; ++t) {
+        s.step({0, t == 0 || t == 2 || t == 5 || t == 10});
+        CHECK(s.shots.size() == unsigned(t >= 4) + unsigned(t >= 9));
+    }
+    CHECK(s.shots.capacity() == capacity && s.fireAttack().frame == 10);
+
+    start();
+    for (unsigned t = 0; t < 11; ++t) {
+        // Direction changes on the attack tick do not retarget a shot.
+        s.step({-1, t == 0, true});
+        CHECK(s.fireAttack().facing == (t < 10 ? 1 : 0));
+        if (t == 4) {
+            CHECK(s.facing == -1 && s.shots.size() == 1 && s.shots[0].vx > 0);
+        }
+    }
+
+    start();
+    room->terrain.cells[9][7] = 1;
+    s.player.x = 99 * u;
+    for (unsigned t = 0; t < 5; ++t) {
+        s.step({0, true});
+    }
+    CHECK(s.fireAttack().frame == 5 && s.shots.empty());
+    room->terrain.cells[9][7] = 0;
+
+    room->wrapMask = 256 * u - 1;
+    start();
+    s.player.x = 250 * u;
+    for (unsigned t = 0; t < 5; ++t) {
+        s.step({0, true});
+    }
+    CHECK(s.shots.size() == 1 && s.shots[0].x == 8 * 7372 - 6 * u);
+}
+
 static void reserveItems() {
     auto room = std::make_unique<Course>();
     room->width = 512;
@@ -5234,6 +5307,43 @@ static void musicClock() {
     }
     clock.start(silent);
     CHECK(!clock.advance(silent));
+}
+
+static void fireRoute(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned pose = 0;
+    for (unsigned t = 0; t < Controls::fireTicks; ++t) {
+        s.step(Controls::fireRoute(t));
+        s.dirty.clear();
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == Controls::fireTicks));
+        if (t == 1113) {
+            CHECK(s.form == Form::Fire && s.transform == 40 && s.player.row() == 384);
+        }
+        if (t >= 1215 && t < 1250) {
+            unsigned frame = (t - 1215) % 25 + 1;
+            CHECK(s.shots.size() == unsigned(t >= 1219) + unsigned(t >= 1244));
+            if (frame < 20) {
+                CHECK(s.fireAttack().facing == 1 && s.fireAttack().frame == frame);
+                auto actors = models.draw(s, s.camera());
+                auto player = std::ranges::find_if(actors, [](const auto &a) { return a.anchor[3] == 0.25f; });
+                CHECK(player != actors.end() && player->paletteShift == 32 && gpu.coverage.valid(*player));
+                if (frame > 1) {
+                    CHECK((player->pose != pose) == (frame % 4 == 0));
+                }
+                pose = player->pose;
+            } else {
+                CHECK(!s.fireAttack().facing);
+            }
+            if (frame == 5) {
+                const auto &shot = s.shots.back();
+                CHECK(shot.x == 7979984 && shot.y == 1535511 && shot.vx == 0x3a00 && shot.vy == 0x3000);
+            }
+        }
+    }
+    CHECK(s.form == Form::Fire && s.transfers == 2 && s.goal.oneUp && s.coins == 29 && s.stomps == 2);
 }
 
 static void reserveRoute(const Cartridge &cart) {
@@ -15357,6 +15467,7 @@ static Address worldCannon(const Cartridge &cart, Address start, unsigned target
 static void courseCoverage(const Cartridge &cart) {
     skewerRetry(cart);
     reserveRoute(cart);
+    fireRoute(cart);
     coinBrickRoute(cart);
     auto clears = driftRun(cart);
     for (auto exit : hauntRun(cart)) {
@@ -17097,6 +17208,7 @@ int main(int argc, char **argv) {
     pickupAreas();
     coinContacts();
     coinProbeOrder();
+    fireThrows();
     reserveItems();
     castlePlatforms();
     chainChompMotion();

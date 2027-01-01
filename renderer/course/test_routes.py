@@ -442,6 +442,9 @@ assert len(hill) == 1017 and len(damage) == len(triple) == 1293
 assert hill == damage[:1017]
 pipe = route('pipe')
 finish = route('finish')
+fire = route('fire')
+assert len(fire) == 3040 and fire[:940] == pipe[:940] and fire[1250:] == finish[935:]
+assert [i for i in range(1114, 1250) if not (fire[i] & 2048)] == [1215, 1240]
 stars = route('stars')
 relay = route('relay')
 canopy = route('canopy')
@@ -1259,7 +1262,7 @@ assert pipe == finish[:len(pipe)]
 assert triple == [key & ~1 if 1012 <= i < 1028 else key for i, key in enumerate(damage)]
 # Active-low masks from the input movies used to verify fixed-point player state.
 for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea2ea5),
-                       (pipe, 0xb19166b4), (finish, 0x1287d6eb), (stars, 0xc5ddbf76), (relay, 0x3be86af4),
+                       (pipe, 0xb19166b4), (finish, 0x1287d6eb), (fire, 0x35a247f9), (stars, 0xc5ddbf76), (relay, 0x3be86af4),
                        (canopy, 0x547c28e8), (summit, 0x447a1a83), (tower, 0xdb8ae23e), (ascent, 0xe71b99fc),
                        (vault, 0x8b7debf2), (spire, 0xa5bcf7fd), (duel, 0x20ed5f41), (ridge, 0x67989659),
                        (sky, 0x837ca492), (castle, 0x4f32eabd), (castle_stars, 0x4f7f951e), (bridge, 0xe7e9d384),

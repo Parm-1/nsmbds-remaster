@@ -687,7 +687,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.netPanels.clear();
     c.netKoopas.clear();
     c.sparks.clear();
-    c.carryHands = carryHands;
+    c.playerHands = playerHands;
     c.koopas.clear();
     c.goal.reset();
     c.towerBoss.reset();

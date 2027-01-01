@@ -10,7 +10,7 @@ import tempfile
 
 ROUTE_TICKS = {
     'run': 450, 'mushroom': 450, 'idle': 450, 'hill': 1017,
-    'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
+    'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'fire': 3040, 'stars': 3116,
     'relay': 6072, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517,
     'ridge': 16553,
     'sky': 19161,
@@ -680,21 +680,21 @@ def check_course_result(route, fields):
     if route in contacts:
         if state[:5] != contacts[route] or fields['star_mask'] != '1' or fields['pipes'] != '0':
             raise SystemExit(f'Unexpected World 1-1 {route} result')
-    if route in ('pipe', 'finish', 'stars'):
+    if route in ('pipe', 'finish', 'fire', 'stars'):
         state += tuple(fields[k] for k in ('pipes', 'final_area', 'final_view'))
         if fields['pipes'] != '2' or fields['final_area'] != '1' or fields['deaths'] != '0':
             raise SystemExit('The underground round trip did not complete')
         if 'star_mask' in fields:
-            expected_mask = '7' if route == 'stars' else '1'
+            expected_mask = {'stars': '7', 'fire': '0'}.get(route, '1')
             if fields['star_mask'] != expected_mask:
                 raise SystemExit('Unexpected Star Coin collection')
     if route == 'pipe' and state[:5] != ('3336,451', '26', '2', '0', 'super'):
         raise SystemExit('Unexpected World 1-1 pipe result')
-    if route in ('finish', 'stars'):
+    if route in ('finish', 'fire', 'stars'):
         coins, stomps = ('32', '5') if route == 'stars' else ('29', '2')
         state += tuple(fields[k] for k in ('cleared', 'goal_points', 'goal_one_up'))
         if (state[-3:] != ('1', '0', '1') or fields['coins'] != coins or fields['stomps'] != stomps
-                or fields['form'] != 'super' or fields['player'] != '4248,480'):
+                or fields['form'] != ('fire' if route == 'fire' else 'super') or fields['player'] != '4248,480'):
             raise SystemExit('Unexpected World 1-1 goal result')
     if route == 'stars':
         if fields.get('star_coins') != '3' or fields.get('star_mask') != '7':
@@ -969,8 +969,8 @@ def check_course_result(route, fields):
         state += (fields['seconds'], fields['time_bonus'])
         if route == 'tower' and state[-2:] != ('462', '0'):
             raise SystemExit('Unexpected tower clock')
-        if route in ('finish', 'stars', 'relay', 'canopy', 'summit'):
-            expected = {'stars': '17600', 'finish': '18050', 'relay': '17450', 'canopy': '18500', 'summit': '17900'}[route]
+        if route in ('finish', 'fire', 'stars', 'relay', 'canopy', 'summit'):
+            expected = {'stars': '17600', 'finish': '18050', 'fire': '17700', 'relay': '17450', 'canopy': '18500', 'summit': '17900'}[route]
             if state[-2:] != ('0', expected):
                 raise SystemExit('Unexpected course time bonus')
     return state
