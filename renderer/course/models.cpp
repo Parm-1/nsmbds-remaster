@@ -1595,6 +1595,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
          hasPoison = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false, dryFight = false, firstBridge = false,
          railHall = false;
+    bool carry = false, swimCarry = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false, hasBarrels = false, hasGrowingBlocks = false;
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasTornadoes = false,
@@ -1681,7 +1682,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             for (auto at : room->fish) {
                 fishPresent[at.large] = true;
             }
-            swimming |= room->underwater || room->water.has_value();
+            bool wet = room->underwater || room->water.has_value();
+            swimming |= wet;
+            if (!room->koopas.empty() || room->jumpBoard || room->maskedArena()) {
+                carry = true;
+                swimCarry |= wet;
+            }
             if (room->water) {
                 surfaces[room->water->bank()] = &*room->water;
             }
@@ -1887,6 +1893,26 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         character.jump = player(motion, big ? 11 : 36, 0);
         character.fall = player(motion, big ? 11 : 36, 8);
         character.wall = player(motion, 26, 0);
+        if (carry) {
+            // gStartAnimationTable rows 0x1c..0x1f and 0x39..0x3a.
+            // Bake each distinct joint key once, including the last
+            // key of the odd-length wait, paddle and swim throw clips.
+            character.carry = std::make_unique<Character::CarryPoses>();
+            auto &clips = *character.carry;
+            auto bake = [&](auto &out, Bytes bank, unsigned clip, unsigned start = 0) {
+                for (unsigned i = 0; i < out.size(); ++i) {
+                    out[i] = player(bank, clip, start + 2 * i);
+                }
+            };
+            bake(clips.pickup, motion, 19, CarryMotion::pickupStart);
+            bake(clips.wait, motion, 20);
+            bake(clips.walk, motion, 21);
+            bake(clips.toss, motion, 23);
+            if (swimCarry) {
+                bake(clips.paddle, finishing, 65);
+                bake(clips.swimToss, finishing, 64);
+            }
+        }
         if (pendulum || foliage || level.start().swingCourse() || level.start().railClouds()) {
             // PLAYER_ANIMATION_ROPE_SWING spans one 128-frame cycle.
             for (unsigned i = 0; i < character.swing.size(); ++i) {
@@ -5860,6 +5886,37 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                : frame < character.paddle.size() ? character.paddle[frame]
                                                  : character.floatPose;
     }
+    int playerFacing = stage.facing;
+    if (const auto &motion = stage.carryMotion();
+        motion.phase != CarryMotion::None && character.carry && !stage.dying() && stage.pipe() == Pipe::None &&
+        stage.goal.phase == Finish::Playing && stage.pound.phase == GroundPound::Phase::None && !stage.net.active &&
+        !stage.ledge.attached() && !stage.spin.active && !stage.slipping && !stage.sliding() && !stage.crouched) {
+        const auto &clips = *character.carry;
+        unsigned tick = motion.tick;
+        switch (motion.phase) {
+            case CarryMotion::Pickup:
+                pose = clips.pickup[tick / 2];
+                break;
+            case CarryMotion::Hold:
+                // Level-ground CARRY_WALK advances 1.5 frames per pixel.
+                pose = p.vx ? clips.walk[(stage.stride * 3u / (4 * Body::unit)) % clips.walk.size()]
+                            : clips.wait[tick / 4];
+                break;
+            case CarryMotion::Paddle:
+                pose = clips.paddle[tick / 2];
+                break;
+            case CarryMotion::Throw:
+                pose = clips.toss[tick / 2];
+                playerFacing = motion.facing;
+                break;
+            case CarryMotion::SwimThrow:
+                pose = clips.swimToss[tick / 2];
+                playerFacing = motion.facing;
+                break;
+            default:
+                break;
+        }
+    }
     auto pound = stage.pound;
     switch (pound.phase) {
         case GroundPound::Phase::Flip:
@@ -6379,7 +6436,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                                                      : deathPoseKeys + (tick - Stage::deathPause - 1) / swimDeathStep;
             add(swimDeath.at(key), p, 1, 0.25f);
         } else {
-            float sign = pose.yaw ? 1 : stage.facing;
+            float sign = pose.yaw ? 1 : playerFacing;
             if (stage.net.turning && stage.room().frameTower()) {
                 // KaitenWaku::GetPerspectiveScale uses the panel's
                 // absolute angle, including any previous half turn.

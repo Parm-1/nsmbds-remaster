@@ -2944,6 +2944,7 @@ static void carryShell() {
         s.step({0, true});
         CHECK(s.hasShell() && s.koopas.size() == 1 && k.phase == Phase::Carried);
         CHECK(!k.playerKick && !k.chain && !s.stompChain() && k.age == age + 1);
+        CHECK(s.carryMotion().phase == CarryMotion::Pickup && !s.carryMotion().tick);
     };
 
     // 97 ticks left at pickup pauses for 97 more. At 96, the
@@ -2954,25 +2955,36 @@ static void carryShell() {
             for (unsigned i = 1; i < (left > 96 ? 2 * left : left); ++i) {
                 s.step({0, true});
                 CHECK(s.hasShell() && s.koopas[0].phase == Phase::Carried);
+                CHECK(s.carryMotion().phase == (i < 10 ? CarryMotion::Pickup : CarryMotion::Hold));
+                CHECK(s.carryMotion().tick == (i < 10 ? i : (i - 10) % 150));
             }
             s.step({0, true});
             CHECK(!s.hasShell() && s.koopas[0].phase == Phase::Walk);
+            CHECK(s.carryMotion().phase == CarryMotion::None);
         }
     }
 
     pickUp(10);
     s.step({0, false});
-    CHECK(s.koopas[0].throwDelay == 5);
+    CHECK(s.carryMotion().phase == CarryMotion::Throw && !s.carryMotion().tick);
     for (unsigned i = 1; i <= 5; ++i) {
         // Turning back and pressing Run cannot cancel or redirect a throw.
         s.step({-1, true});
         CHECK(s.hasShell() == (i < 5));
+        CHECK(s.carryMotion().tick == i && s.carryMotion().facing == 1);
     }
     CHECK(s.koopas[0].phase == Phase::Slide && s.koopas[0].playerKick);
     CHECK(s.koopas[0].body.vx == 0x2800 && !s.stompChain());
     s.enemies.emplace_back(s.koopas[0].body.x + 9 * u, 160 * u);
     s.step({});
     CHECK(s.enemies.empty() && s.koopas[0].chain == 1);
+    s.koopas.clear();
+    for (unsigned i = 7; i < 30; ++i) {
+        s.step({});
+        CHECK(s.carryMotion().tick == i && s.carryMotion().phase == CarryMotion::Throw);
+    }
+    s.step({});
+    CHECK(s.carryMotion().phase == CarryMotion::None && !s.carryMotion().facing);
 
     // Releasing while running adds half the same-direction velocity.
     pickUp(10, true);
@@ -2985,11 +2997,14 @@ static void carryShell() {
     room->underwater = true;
     s.player.grounded = false;
     s.player.y = 96 * u;
+    s.step({0, true});
+    CHECK(s.swimming && s.carryMotion().phase == CarryMotion::Paddle);
     s.step({});
-    CHECK(s.swimming && s.koopas[0].throwDelay == 12);
+    CHECK(s.swimming && s.carryMotion().phase == CarryMotion::SwimThrow && !s.carryMotion().tick);
     for (unsigned i = 1; i <= 12; ++i) {
         s.step({});
         CHECK(s.hasShell() == (i < 12));
+        CHECK(s.carryMotion().tick == i && s.carryMotion().phase == CarryMotion::SwimThrow);
     }
     CHECK(s.koopas[0].phase == Phase::Slide);
     room->underwater = false;
@@ -3008,6 +3023,7 @@ static void carryShell() {
     pickUp(10);
     s.enemies.emplace_back(119 * u, 160 * u);
     s.step({0, true});
+    CHECK(s.carryMotion().phase == CarryMotion::None);
     CHECK(!s.hasShell() && s.enemies.empty() && s.koopas[0].phase == Phase::Flipped && !s.dying());
     pickUp(10, true);
     s.koopas.push_back({{119 * u, 160 * u}, true, -1});
@@ -3017,7 +3033,7 @@ static void carryShell() {
 
     pickUp(10);
     s.restart();
-    CHECK(!s.hasShell() && s.koopas.empty());
+    CHECK(!s.hasShell() && s.koopas.empty() && s.carryMotion().phase == CarryMotion::None);
 }
 
 static void shellChains() {
@@ -10266,13 +10282,14 @@ static Address balanceRoute(const Cartridge &cart, bool linked, bool toss = fals
     unsigned hash = 2166136261u, skipped = 0;
     auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
     bool wide = false, narrow = false, kicked = false;
+    unsigned lastPose = 0;
     for (unsigned t = 0; t < Controls::balanceTicks; ++t) {
         s.step(linked ? Controls::balanceRun(Controls::dryCastleRunTicks + t)
                       : toss ? Controls::balanceToss(t) : Controls::balance(t));
         CHECK(s.hasShell() == (toss && t >= 1059 && t < 1081));
         if (toss && t == 1076) {
             const auto &shell = s.koopas.at(0);
-            CHECK(shell.phase == Koopa::Phase::Carried && shell.age == 24 && shell.throwDelay == 5);
+            CHECK(shell.phase == Koopa::Phase::Carried && shell.age == 24 && !s.carryMotion().tick);
         }
         if (toss && t == 1081) {
             // Throw left while moving right. Only movement in the
@@ -10287,6 +10304,20 @@ static Address balanceRoute(const Cartridge &cart, bool linked, bool toss = fals
             FrameChanges::enter(changes, room->terrain);
         }
         auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
+        if (toss && t >= 1075 && t <= 1106) {
+            auto actor = std::ranges::find_if(f.actors, [](const auto &a) { return a.anchor[3] == 0.25f; });
+            CHECK(actor != f.actors.end());
+            if (t >= 1076 && t < 1106) {
+                CHECK(s.carryMotion().phase == CarryMotion::Throw && s.carryMotion().tick == t - 1076);
+                CHECK(actor->anchor[2] == -1);
+                // The ROM holds each throw key for two frames. The
+                // follow-through still faces left after launch.
+                CHECK((actor->pose != lastPose) == (t % 2 == 0));
+            } else {
+                CHECK(s.carryMotion().phase == (t == 1075 ? CarryMotion::Hold : CarryMotion::None));
+            }
+            lastPose = actor->pose;
+        }
         s.dirty.clear();
         skipped += !f.changed;
         mix(s.stomps);
@@ -11056,9 +11087,12 @@ static void graveyardBonus(const Cartridge &cart) {
         s.step(Controls::graveyardStars(t));
         CHECK(!s.deaths && !s.dying());
         if (t == 689) {
-            CHECK(s.boardMotion.active && s.boardMotion.carried);
+            CHECK(s.boardMotion.active && s.boardMotion.carried && s.carryMotion().phase == CarryMotion::Pickup);
+        } else if (t == 699) {
+            CHECK(s.boardMotion.carried && s.carryMotion().phase == CarryMotion::Hold);
         } else if (t == 769) {
             const auto &board = s.boardMotion.body;
+            CHECK(s.carryMotion().phase == CarryMotion::None);
             CHECK(!s.boardMotion.carried && board.grounded && board.column() == 2007 && board.row() == 640);
         } else if (t == 962) {
             CHECK(s.room().address.area == 2 && s.starCoinMask == 1 && !s.atCheckpoint());

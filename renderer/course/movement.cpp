@@ -725,6 +725,7 @@ void Stage::place(const Course::Entrance *entry) {
     ceilingPipes = {};
     pipeTimer = 60;
     pipeStep = 0;
+    carry = {};
     carryingShell = false;
     shellPause = 0;
     koopas.clear();
@@ -12462,6 +12463,23 @@ unsigned Tightrope::advance(const Body *rider) {
     return jump;
 }
 
+void CarryMotion::advance(bool swimming) {
+    ++tick;
+    if (facing) {
+        if (tick == (phase == SwimThrow ? swimThrowFrames : throwFrames)) {
+            *this = {};
+        }
+    } else if (swimming != (phase == Paddle)) {
+        begin(swimming, false);
+    } else if (phase == Pickup && tick == pickupEnd - pickupStart) {
+        begin(false, false);
+    } else if (phase == Hold && tick == 2 * waitFrames) {
+        tick = 0; // CARRY_WAIT advances at half speed.
+    } else if (phase == Paddle && tick == paddleFrames) {
+        tick = 0;
+    }
+}
+
 void Stage::advanceJumpBoard(Controls input) {
     auto &p = player;
     auto &board = boardMotion.body;
@@ -12502,12 +12520,16 @@ void Stage::advanceJumpBoard(Controls input) {
             std::abs(p.x - board.x) < box.halfWidth + 8 * unit &&
             std::abs(p.y - box.y - board.y + 12 * unit) < box.halfHeight + 12 * unit) {
             boardMotion.carried = true;
+            carry.begin(swimming, !p.vx);
+        } else if (boardMotion.carried) {
+            carry.advance(swimming);
         }
         if (boardMotion.carried) {
             // Follow the hand in front of the player until Run is released.
             board = {p.x + facing * 14 * unit, p.y - 4 * unit};
             if (!input.run) {
                 boardMotion.carried = false;
+                carry = {};
                 boardMotion.release = 4;
                 board.vx = facing * 0x100;
             }
@@ -13963,6 +13985,7 @@ void Stage::resolveShellHits(bool afterPlayer) {
     auto flip = [&](Koopa &k, int direction) {
         if (k.phase == Phase::Carried) {
             carryingShell = false;
+            carry = {};
         }
         // ReactToEnemyContact enters defeated flight. Reuse the
         // existing upside-down pose and collision-free fall.
@@ -14076,9 +14099,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer, bool run) {
         auto follow = [&] {
             // Approximate the hand anchor with the same horizontal
             // offset as the jump board. Freeze facing for the throw.
-            if (!k.throwDelay) {
-                k.direction = facing;
-            }
+            k.direction = carry.facing ? carry.facing : facing;
             b = {(p.x + k.direction * 14 * unit) & course->wrapMask, p.y - (form == Form::Small ? 4 : 12) * unit};
             shellContacts = true;
         };
@@ -14095,14 +14116,15 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer, bool run) {
             } else {
                 awake = ++k.age == shellDuration;
             }
-            if (!awake) {
-                if (!k.throwDelay) {
-                    if (!run) {
-                        k.throwDelay = swimming ? swimThrowFrame : throwFrame;
-                    }
-                    return false;
-                }
-                if (--k.throwDelay) {
+            if (awake) {
+                carry = {};
+            } else if (!carry.facing && !run) {
+                carry = {swimming ? CarryMotion::SwimThrow : CarryMotion::Throw, 0, std::int8_t(k.direction)};
+                return false;
+            } else {
+                carry.advance(swimming);
+                unsigned release = carry.phase == CarryMotion::SwimThrow ? swimThrowFrame : throwFrame;
+                if (!carry.facing || carry.tick != release) {
                     return false;
                 }
             }
@@ -14328,7 +14350,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer, bool run) {
                 unsigned remaining = shellDuration - k.age;
                 shellPause = remaining > shellWarning ? remaining : 0;
                 k.phase = Phase::Carried;
-                k.throwDelay = 0;
+                carry.begin(swimming, !p.vx);
                 k.chain = 0;
                 k.playerKick = false;
                 follow();
@@ -16007,6 +16029,10 @@ void Stage::step(Controls input) {
     }
     if (!springs.empty()) {
         selectSprings(old.x);
+    }
+    // A launched shell can despawn while the player's throw continues.
+    if (carry.facing && !carryingShell) {
+        carry.advance(swimming);
     }
     bool pendingKoopas = false;
     if (!koopas.empty()) {

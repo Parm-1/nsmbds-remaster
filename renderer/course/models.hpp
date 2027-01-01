@@ -17,6 +17,17 @@ class Models {
         std::array<g3::Actor, 12> run{};
         std::array<g3::Actor, 8> swim{}, traverse{};
         g3::Actor grip{};
+        struct CarryPoses {
+            // A2DE stores one joint key every two animation frames.
+            template <unsigned frames> using Clip = std::array<g3::Actor, (frames + 1) / 2>;
+            Clip<CarryMotion::pickupEnd - CarryMotion::pickupStart> pickup;
+            Clip<CarryMotion::waitFrames> wait;
+            Clip<CarryMotion::walkFrames> walk;
+            Clip<CarryMotion::throwFrames> toss;
+            Clip<CarryMotion::paddleFrames> paddle;
+            Clip<CarryMotion::swimThrowFrames> swimToss;
+        };
+        std::unique_ptr<CarryPoses> carry;
         struct LedgePoses {
             g3::Actor stand{}, hang{};
             std::array<g3::Actor, 12> lower{}, up{};

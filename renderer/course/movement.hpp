@@ -5116,7 +5116,6 @@ struct Koopa {
     std::int16_t capAngle = 0;
     std::uint8_t dance = 0;
     bool afterPlayer = false, buzzy = false;
-    std::uint8_t throwDelay = 0;
     void startFlight(int sign, bool accelerate);
     void advanceFlight();
     bool winged() const {
@@ -5148,6 +5147,23 @@ struct Bump {
     std::int8_t orbit = 0;
     std::array<std::int16_t, 2> turn() const;
     Body pose() const;
+};
+
+// A single player clock drives the held object and the follow-through
+// after release. Frame counts are from the A2DE joint animation banks.
+struct CarryMotion {
+    enum Phase : std::uint8_t { None, Pickup, Hold, Paddle, Throw, SwimThrow };
+    static constexpr unsigned pickupStart = 6, pickupEnd = 16, waitFrames = 75, walkFrames = 60;
+    static constexpr unsigned paddleFrames = 19, throwFrames = 30, swimThrowFrames = 35;
+    Phase phase = None;
+    std::uint8_t tick = 0;
+    std::int8_t facing = 0; // locked only during a throw
+    void begin(bool swimming, bool stationary) {
+        phase = swimming ? Paddle : stationary ? Pickup : Hold;
+        tick = 0;
+        facing = 0;
+    }
+    void advance(bool swimming);
 };
 
 struct GroundPound {
@@ -5992,6 +6008,7 @@ class Stage {
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
     bool boost = false, springRise = false, alwaysRise = false, enteringWater = false;
     bool swimRebound = false;
+    CarryMotion carry;
     bool carryingShell = false;
     std::uint16_t shellPause = 0;
     std::int32_t remaining = 0; // fixed12 seconds, shared across pipe transfers
@@ -6506,6 +6523,9 @@ public:
     }
     unsigned starChain() const {
         return starChainCount;
+    }
+    const CarryMotion &carryMotion() const {
+        return carry;
     }
     bool hasShell() const {
         return carryingShell;

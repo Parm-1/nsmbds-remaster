@@ -40,7 +40,9 @@ The [Star pickup](../../src/ov010/content_object.cpp) supplies a 600-update time
 
 **Carrying shells** — Stomp a Koopa or Buzzy Beetle. Touch the resting shell with Run held (X or Left Shift) to pick it up. Release Run to throw it in the direction you face, or touch it without Run for an immediate kick. A held shell can absorb one contact with a Goomba or another Koopa. It can also wake up in your hands.
 
-[KoopaTroopa](../../src/ov010/koopa_troopa.cpp) pauses the recovery timer for its remaining duration if more than 96 updates remain at pickup. Once the countdown drops below 96, the shell shakes. [SlotPlayer](../../src/ov010/slot_player.cpp) locks the throw direction on release and launches on frame 5, or frame 12 while swimming. The shell inherits half your horizontal speed when moving in the throw direction. The hand position is approximate. The native port still lacks the original carrying and throwing character animations.
+[KoopaTroopa](../../src/ov010/koopa_troopa.cpp) pauses the recovery timer for its remaining duration if more than 96 updates remain at pickup. Once the countdown drops below 96, the shell shakes. [SlotPlayer](../../src/ov010/slot_player.cpp) locks the throw direction on release and launches on frame 5, or frame 12 while swimming. The shell inherits half your horizontal speed when moving in the throw direction. The player keeps facing the throw direction through the follow-through, even if you reverse direction.
+
+[Models](models.cpp) loads the original pickup, idle, walking and throwing animations for both player sizes when a course has shells or a jump board. Rooms with water and a carryable object also enable the paddle and swimming throw animations. The loader prepares each stored joint key once. During play, the renderer selects resident geometry without decoding joint data or uploading new meshes each tick. Stationary pickups start on animation frame 6. The jump board uses the same pickup and carrying poses and drops immediately on release. Hand placement and the walking cadence on slopes remain approximate.
 
 **Shell chains and 1-Ups** — A kick or throw starts a sliding shell. The eighth enemy hit with that shell earns a 1-Up. Each subsequent hit earns another until the shell stops. Bouncing off a wall preserves the count. Stomping the sliding shell resets it. Two sliding shells that collide both fall away and the longer chain gets credit.
 
@@ -1608,7 +1610,7 @@ The [course wrap flag](../../src/ov052/course_scene_upper_file_setup.cpp) enable
 
 Start with `--play --course 8-5` or use `--play --route balance` to replay the three Star Coins. Drop through the gap on the right of the high platform, stomp the red Koopa and kick its shell left to collect the second coin over lava. Hold Right at the horizontal pipe to reach the flag.
 
-To throw the shell instead, keep Run held at the red Koopa. Release Run while jumping left from the tilting platform. The `balance-toss` replay picks up the shell on update 1,060, releases Run on 1,077, throws on 1,082 and collects the coin on 1,099. Only two Run inputs change between these two replays.
+To throw the shell instead, keep Run held at the red Koopa. Release Run while jumping left from the tilting platform. The `balance-toss` replay picks up the shell on update 1,060, releases Run on 1,077, throws on 1,082 and collects the coin on 1,099. Only two Run inputs change between these two replays. Watch the player face left through update 1,106 while moving back to the right.
 
 ```sh
 ./g3_course --rom "$rom" --play --route balance-toss --frames 2370 --window-height 720 --scale 4
