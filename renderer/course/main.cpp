@@ -547,7 +547,7 @@ struct Options {
                        "[--dump "
                        "NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n"
-                       "Press M in live play to choose an unlocked course.\n"
+                       "Press M to choose a course. Tab switches between the list and route map.\n"
                        "--progress FILE saves clears and Star Coin purchases. --course overrides the start.\n"
                        "During interactive play press R to release the item between the counters.\n";
                 std::exit(0);
@@ -650,6 +650,7 @@ double cpuMicros(clockid_t clock) {
 // Vulkan frame untouched. Only rebuild the LCD on a selection change.
 bool chooseCourse(g3::SDLWindow &window, g3::Vulkan &renderer, native::CourseSelector &menu, native::Address current,
                   bool cleared, bool &quit, auto &&purchase) {
+    using Direction = native::CourseSelector::Direction;
     auto pixels = std::make_unique<native::CourseSelector::Screen>();
     bool confirm = false, failed = false, redraw = true, repaint = true;
     for (;;) {
@@ -688,7 +689,17 @@ bool chooseCourse(g3::SDLWindow &window, g3::Vulkan &renderer, native::CourseSel
         if (key == SDLK_F11) {
             window.toggleFullscreen();
             repaint = true;
+        } else if (key == SDLK_TAB && !confirm) {
+            if (menu.toggleMap()) {
+                redraw = repaint = true;
+            }
         } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+            if (!menu.selected().course) {
+                if (menu.navigate(Direction::Pipe)) {
+                    redraw = repaint = true;
+                }
+                continue;
+            }
             if (menu.price()) {
                 if (!menu.affordable()) {
                     continue;
@@ -715,8 +726,10 @@ bool chooseCourse(g3::SDLWindow &window, g3::Vulkan &renderer, native::CourseSel
                 return false;
             }
             confirm = redraw = repaint = true;
-        } else if (!confirm && ((key == SDLK_LEFT && menu.move(-1)) || (key == SDLK_RIGHT && menu.move(1)) ||
-                                (key == SDLK_UP && menu.changeWorld(-1)) || (key == SDLK_DOWN && menu.changeWorld(1)))) {
+        } else if (!confirm && ((key == SDLK_LEFT && menu.navigate(Direction::Left)) ||
+                                (key == SDLK_RIGHT && menu.navigate(Direction::Right)) ||
+                                (key == SDLK_UP && menu.navigate(Direction::Up)) ||
+                                (key == SDLK_DOWN && menu.navigate(Direction::Down)))) {
             redraw = repaint = true;
         }
     }

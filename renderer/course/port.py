@@ -23,6 +23,91 @@ def tables(source, names):
         parts.append('constexpr ' + select(source, rf'^u\d+ {name}\[\d+\] = \{{[^}}]+\}};'))
 
 
+def route_map(world, nodes, courses, paths, positions, reveals, records, end, gated, action):
+    """Reduce the DS map to the bidirectional paths between playable courses."""
+    slots = {node: slot for node, slot, _ in courses}
+    exits = {}
+    for node, row in enumerate(nodes):
+        for edge in records(row[0]):
+            dest = int(edge[0], 0)
+            if dest == end:
+                break
+            path = int(edge[1], 0)
+            bits = int(edge[2], 0) if len(edge) > 2 else 0
+            exits.setdefault(path, []).append((node, dest, 4 if bits & action else bits & 3))
+    # Remove terminal spurs to houses, empty points and the world entrance.
+    # Keep house nodes on through routes, e.g. the secret exit of 1-2.
+    keep = set(range(1, len(nodes)))
+    while True:
+        edges = {p: links for p, links in exits.items()
+                 if all(a in keep and b in keep for a, b, _ in links)}
+        degree = {n: 0 for n in keep}
+        for links in edges.values():
+            for a, _, _ in links:
+                degree[a] += 1
+        remove = {n for n in keep if n not in slots and degree[n] < 2}
+        if not remove:
+            break
+        keep -= remove
+
+    # WorldMapNodeRevealPosition stores X, Y (height), Z, with omitted
+    # trailing fields initialized to zero. Space the X columns evenly on
+    # the LCD so narrow branches and the large gaps in World 8 both fit.
+    coords = []
+    for tail in re.findall(r'\}\},\s*\{\d+,\s*\d+\}([^}]*)\}', positions):
+        xyz = [int(x, 0) for x in tail.split(',') if x.strip()] + [0, 0, 0]
+        coords.append((xyz[0], xyz[2]))
+    if len(coords) != len(nodes) or len(paths) > 32:
+        raise SystemExit(f'Invalid World {world} map dimensions')
+    columns = sorted({coords[n][0] for n in keep})
+    points = sorted(keep)
+    prefix = f'world{world}'
+    lines = [f'constexpr RouteStop {prefix}Stops[] = {{']
+    placed = []
+    for n in points:
+        x, z = coords[n]
+        px = 14 + round(columns.index(x) * 227 / (len(columns) - 1))
+        py = 73 + round(z * 27 / 64)
+        if not 40 <= py <= 107 or any(abs(px - a) < 15 and abs(py - b) < 15 for a, b in placed):
+            raise SystemExit(f'Overlapping map point in World {world} at node {n}: {px}, {py}')
+        placed.append((px, py))
+        lines.append(f'    {{{slots.get(n, 0)}, {int(nodes[n][3], 0)}, {px}, {py}}},')
+    lines.extend(['};', f'constexpr RouteLink {prefix}Links[] = {{'])
+    directions = set()
+    mask = 0
+    for path, links in sorted(edges.items()):
+        if len(links) != 2 or links[0][:2] != links[1][1::-1]:
+            raise SystemExit(f'Invalid World {world} connection {path}')
+        (a, b, forward), (_, _, back) = links
+        for n, _, key in links:
+            if (n, key) in directions:
+                raise SystemExit(f'Ambiguous World {world} exit at {n}')
+            directions.add((n, key))
+        target = 0
+        if len(paths[path]) > 2 and int(paths[path][2], 0) & gated:
+            target = slots.get(a) or slots[b]
+        else:
+            mask |= 1 << path
+        lines.append(f'    {{{points.index(a)}, {points.index(b)}, {path}, {forward}, {back}, {target}}},')
+
+    def bits(row):
+        value = 0
+        for cell in row.split(','):
+            path = int(cell, 0)
+            if not path:
+                break
+            value |= 1 << path
+        return value & mask
+
+    lines.extend(['};', f'constexpr RouteReveal {prefix}Reveals[] = {{'])
+    for node, slot in slots.items():
+        normal, secret = map(bits, reveals[node])
+        if normal or secret:
+            lines.append(f'    {{{slot}, {normal:#x}, {secret:#x}}},')
+    lines.append('};')
+    return lines, f'    {{{prefix}Stops, {prefix}Links, {prefix}Reveals, {bits(reveals[0][0]):#x}}},'
+
+
 def course_routes(last):
     """Compile course destinations for interactive play and the normal replay."""
     scene = (root / 'src/ov008/world_map_scene.cpp').read_text()
@@ -107,6 +192,8 @@ def course_routes(last):
     # these destinations (notably the two flags in 7-5 and 7-6).
     exits = {}
     gates = []
+    maps = []
+    action = flag('EXIT_BIT_NOT_RANDOM_CHOICE')
     for w, nodes in node_tables.items():
         body = select(scene, rf'^WorldMapNodeRevealPosition gWorld{w}NodePositionsAndReveals\[\d+\] = (.*?);')
         # Cross-check course destinations against the free paths that
@@ -121,6 +208,7 @@ def course_routes(last):
         focus = re.findall(r'\}\},\s*\{(\d+),\s*(\d+)\}', body)
         if len(focus) != len(nodes) or len(reveals) != len(nodes):
             raise SystemExit(f'Incomplete World {w} reveal table')
+        maps.append(route_map(w, nodes, menu[w - 1], paths, body, reveals, records, end, gated, action))
         # Keep only boards leading to courses, excluding Toad Houses.
         # A junction on path 0 is accessible on entering the world.
         # Other boards appear when the upstream exit reveals the branch.
@@ -173,6 +261,12 @@ def course_routes(last):
                     raise SystemExit(f'Path reveal disagrees with map focus for {origin}')
                 outcomes.append(dest)
             exits[origin] = outcomes
+
+    lines = [line for block, _ in maps for line in block]
+    lines.append('constexpr RouteMap routes[] = {')
+    lines.extend(row for _, row in maps)
+    lines.append('};')
+    Path(sys.argv[1]).with_name('routes.inc').write_text('\n'.join(lines) + '\n')
 
     # Independently follow the existing forward path. A change in either
     # table must not silently reroute the linked replay.

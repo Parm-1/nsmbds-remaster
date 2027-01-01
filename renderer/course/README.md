@@ -20,6 +20,17 @@ Green tiles mark clears, red flags mark secret exits and the three coin slots sh
 
 The [selector](selector.cpp) reads the 85 playable map nodes in the order generated from the decompilation. It rebuilds availability on opening and uses the existing Vulkan display path for a 256 × 192 menu. Gameplay stops while the window waits for events. Navigating the menu reads no course data from the cartridge. The selected course loads on confirmation.
 
+### World route map
+
+Press **M**, then **Tab** to see the highlighted world. Follow the gold arrows with the direction keys. White roads are open, dotted paths are closed and orange paths lead to [Star Coin gates](#star-coin-gates). Coral dots are intermediate stops. At a green pipe, press **Enter** to travel to its partner. At a course, **Enter** uses the same rules as the list.
+
+* After clearing 1-4, start at 1-5. Press **Left** to reach the junction, then **Down** to inspect the gate to 1-A.
+* After the normal exit in 2-A, highlight 2-A in the list and press **Tab**. Press **Right**, **Enter**, then **Up** to reach World 2 Castle through the pipes.
+
+Press **Tab** again to return to the list and change worlds. At a junction or pipe this returns to the last highlighted course. The spare cannon room in 6-12 has no map node and stays in the list.
+
+This static view covers 85 courses and 30 intermediate stops across eight worlds. The build reads positions, directions and path reveals from the [original map tables](../../src/ov008/world_map_scene.cpp). The player checks normal and secret exits separately when you open the map. It keeps junctions on through routes and omits dead ends that only serve unsupported activities. The map waits for input while idle.
+
 ### Star Coin gates
 
 Press **M** and select a gold coin tile. **Enter** asks whether to spend five Star Coins. Press **Enter** again to open the path or **Esc** to cancel. Buying the path keeps the selector open. Press **Enter** on the unlocked course to play. **M** returns to the current attempt. A purchase leaves your resume point, inventory and earned coin history intact.
@@ -80,7 +91,7 @@ The exit report's `star_mask` and `star_coins` describe this attempt. `total_sta
 | 7-5 | 7-6 | World 7-A (`7-8`) |
 | 7-6 | Back to 7-4 | 7-7 |
 
-The [map code](../../src/ov008/world_map.cpp) focuses on a node when a path opens. The [build script](port.py) reads both focus indices for every course in the [map tables](../../src/ov008/world_map_scene.cpp). The port uses that focus as the next destination. For a pipe it follows the connection to the course beside the other end. A cannon reads the world number from its actor. The 192-byte lookup table adds no per-frame map traversal. The build checks the destinations against the ungated paths revealed by the map tables. Free map navigation, Toad House gates and Mini Mario branches remain incomplete. Some secret flags still need playable routes.
+The [map code](../../src/ov008/world_map.cpp) focuses on a node when a path opens. The [build script](port.py) reads both focus indices for every course in the [map tables](../../src/ov008/world_map_scene.cpp). The port uses that focus as the next destination. For a pipe it follows the connection to the course beside the other end. A cannon reads the world number from its actor. The 192-byte lookup table adds no per-frame map traversal. The build checks the destinations against the ungated paths revealed by the map tables. The animated map, Toad House gates and Mini Mario branches remain incomplete. Some secret flags still need playable routes.
 
 [Live play](course_session.hpp) retains the validated cartridge in memory and prepares the next course on Enter. Its reachable rooms and actor poses stay resident for pipe and door transfers. During a course change, the simulation restores the old cells and the renderer replaces the model bank. The player resets the frame deadline after loading. Timed replays still prepare the specified course chain up front and release the cartridge before timing.
 
@@ -244,6 +255,7 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | R | Release the [reserve item](#reserve-items) shown between the counters |
 | Home | Restart the current course at its entrance |
 | M | Choose a course or open a [Star Coin gate](#star-coin-gates) |
+| Tab in selector | Switch between the list and the [world route map](#world-route-map) |
 | S | Retry a failed [native save](#native-course-saves) at the clear prompt |
 | P | Pause or resume |
 | C | Tint terrain with the base solid flag (`0x10000`) |

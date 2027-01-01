@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "selector.hpp"
 #include "gates.hpp"
+#include <span>
 #include <stdexcept>
 #include <string_view>
 
@@ -12,6 +13,24 @@ struct Node {
 constexpr Node nodes[8][12] = {
 #include "selector.inc"
 };
+
+struct RouteStop {
+    std::uint8_t slot, kind, x, y;
+};
+struct RouteLink {
+    std::uint8_t a, b, path, forward, back, gate;
+};
+struct RouteReveal {
+    unsigned slot;
+    std::uint32_t normal, secret;
+};
+struct RouteMap {
+    std::span<const RouteStop> stops;
+    std::span<const RouteLink> links;
+    std::span<const RouteReveal> reveals;
+    std::uint32_t entry;
+};
+#include "routes.inc"
 
 unsigned gateIndex(Address a) {
     for (unsigned i = 0; i < std::size(gates); ++i) {
@@ -92,6 +111,9 @@ CourseSelector::CourseSelector(const CourseProgress &state, Address current, boo
     for (unsigned i = 0; i < std::size(gates); ++i) {
         if (state.paidPaths & (1u << i)) {
             unlock({gates[i].world, gates[i].target, 1});
+            if (!gates[i].source) {
+                unlock({gates[i].world, 1, 1});
+            }
         }
     }
     for (unsigned i = 0; i < state.courses.size(); ++i) {
@@ -128,10 +150,115 @@ CourseSelector::CourseSelector(const CourseProgress &state, Address current, boo
 }
 
 Address CourseSelector::selected() const {
+    // Slot zero denotes a waypoint. Enter can use a pipe here, but
+    // cannot load a course until the cursor reaches a playable slot.
+    if (inMap()) {
+        return {world, routes[world - 1].stops[stop].slot, 1};
+    }
     return {world, at(world, cursor).slot, 1};
 }
 
+bool CourseSelector::toggleMap() {
+    if (inMap()) {
+        stop = -1;
+        return true;
+    }
+    const auto &map = routes[world - 1];
+    auto slot = selected().course;
+    for (unsigned i = 0; i < map.stops.size(); ++i) {
+        if (map.stops[i].slot == slot) {
+            stop = int(i);
+            paths = map.entry;
+            for (auto reveal : map.reveals) {
+                unsigned flags = progress.courses[(world - 1) * 12 + reveal.slot - 1];
+                if (flags & CourseProgress::normal) {
+                    paths |= reveal.normal;
+                }
+                if (flags & CourseProgress::secret) {
+                    paths |= reveal.secret;
+                }
+            }
+            return true;
+        }
+    }
+    // The spare World 6 cannon has no playable node.
+    return false;
+}
+
+bool CourseSelector::pathOpen(unsigned path, unsigned gate) const {
+    if (!gate) {
+        return (paths & (1u << path)) != 0;
+    }
+    auto i = gateIndex({world, gate, 1});
+    return i < std::size(gates) && (progress.paidPaths & (1u << i));
+}
+
+int CourseSelector::destination(Direction key) const {
+    if (!inMap()) {
+        return -1;
+    }
+    const auto &map = routes[world - 1];
+    for (auto link : map.links) {
+        int next;
+        if (stop == link.a && link.forward == unsigned(key)) {
+            next = link.b;
+        } else if (stop == link.b && link.back == unsigned(key)) {
+            next = link.a;
+        } else {
+            continue;
+        }
+
+        if (price()) {
+            // An unpaid board can only return to the approach junction.
+            return link.gate == selected().course ? next : -1;
+        }
+        // Stop on the board to offer a purchase. Never cross a closed
+        // board in reverse, including after a direct course start.
+        Address target{world, map.stops[next].slot, 1};
+        if (!pathOpen(link.path, link.gate)) {
+            if (link.gate && target.course == link.gate && price(target)) {
+                return next;
+            }
+            return -1;
+        }
+        if (target.course && !open(target)) {
+            return -1;
+        }
+        return next;
+    }
+    return -1;
+}
+
+bool CourseSelector::navigate(Direction key) {
+    if (!inMap()) {
+        switch (key) {
+            case Direction::Left:
+                return move(-1);
+            case Direction::Right:
+                return move(1);
+            case Direction::Up:
+                return changeWorld(-1);
+            case Direction::Down:
+                return changeWorld(1);
+            case Direction::Pipe:
+                return false;
+        }
+    }
+    auto dest = destination(key);
+    if (dest < 0) {
+        return false;
+    }
+    stop = dest;
+    if (auto slot = selected().course) {
+        cursor = find(slot);
+    }
+    return true;
+}
+
 bool CourseSelector::move(int direction) {
+    if (inMap()) {
+        return false;
+    }
     auto previous = cursor;
     do {
         cursor = (cursor + (direction < 0 ? 11 : 1)) % 12;
@@ -140,6 +267,9 @@ bool CourseSelector::move(int direction) {
 }
 
 bool CourseSelector::changeWorld(int direction) {
+    if (inMap()) {
+        return false;
+    }
     auto previous = world;
     do {
         world = (world - 1 + (direction < 0 ? 7 : 1)) % 8 + 1;
@@ -242,6 +372,93 @@ struct Canvas {
         bar(0, 164, 256, 1, 0x375474);
     }
 
+    static char label(unsigned kind) {
+        return kind < 9                   ? char('0' + kind)
+               : kind < 12                ? char('A' + kind - 9)
+               : kind == 12               ? 'G'
+               : kind == 16               ? 'W'
+               : kind == 13 || kind == 21 ? 'T'
+                                          : 'C';
+    }
+    void road(const RouteStop &a, const RouteStop &b, const RouteLink &link, bool enabled, bool board) {
+        // Draw the first and last segments along the DS exit directions.
+        // The last two World 8 buildings both use Down, so the road bends
+        // around below them. Pipe jumps have no visible surface segment.
+        for (int pass = 0; pass < (enabled || board ? 2 : 1); ++pass) {
+            auto segment = [&](int x, int y, int u, int v) {
+                int w = std::abs(x - u), h = std::abs(y - v);
+                x = std::min(x, u);
+                y = std::min(y, v);
+                if (!enabled && !board) {
+                    for (int i = 0; i <= w + h; i += 5) {
+                        bar(x + (w ? i : 0) - 1, y + (h ? i : 0) - 1, 3, 3, 0x53849a);
+                    }
+                } else {
+                    int r = pass ? 1 : 2;
+                    bar(x - r, y - r, w + 2 * r + 1, h + 2 * r + 1, pass ? (board ? orange : white) : ink);
+                }
+            };
+            if (link.forward == 0 && link.back == 0) {
+                segment(a.x, a.y, a.x, 100);
+                segment(a.x, 100, b.x, 100);
+                segment(b.x, 100, b.x, b.y);
+            } else if (a.x == b.x || a.y == b.y) {
+                segment(a.x, a.y, b.x, b.y);
+            } else {
+                int x = link.forward & 1 ? b.x : a.x;
+                int y = link.forward & 1 ? a.y : b.y;
+                segment(a.x, a.y, x, y);
+                segment(x, y, b.x, b.y);
+            }
+        }
+    }
+    void marker(RouteStop node, bool enabled, bool board, bool chosen, unsigned flags) {
+        int x = node.x, y = node.y;
+        Color fill = chosen ? gold : board ? orange : !enabled ? 0x40658a : flags ? 0x35b283 : white;
+        if (chosen) {
+            panel(x - 9, y - 9, 19, 19, white);
+            for (int i = 0; i < 5; ++i) {
+                bar(x - 5 + i, y - 16 + i, 11 - 2 * i, 1, ink);
+                if (i < 4) {
+                    bar(x - 4 + i, y - 16 + i, 9 - 2 * i, 1, gold);
+                }
+            }
+        }
+        if (node.slot) {
+            panel(x - 7, y - 7, 15, 16, ink);
+            panel(x - 6, y - 6, 13, 13, fill);
+            char ch = label(node.kind);
+            text(x - 2, y - 3, {&ch, 1}, chosen || board || (!flags && enabled) ? ink : enabled ? white : 0x99bbd7);
+            if (flags & CourseProgress::secret) {
+                bar(x + 3, y - 8, 1, 6, ink);
+                bar(x + 4, y - 8, 4, 3, 0xf94356);
+            }
+            if (board) {
+                bar(x + 2, y + 4, 5, 4, ink);
+                bar(x + 3, y + 4, 3, 3, gold);
+            }
+        } else if (node.kind == 15) {
+            panel(x - 5, y - 4, 11, 11, ink);
+            bar(x - 4, y, 9, 6, chosen ? gold : 0x2cb268);
+            bar(x - 7, y - 6, 15, 7, ink);
+            bar(x - 6, y - 5, 13, 5, chosen ? gold : 0x4fe898);
+            bar(x - 4, y - 5, 2, 5, white);
+        } else {
+            panel(x - 4, y - 4, 9, 9, ink);
+            panel(x - 3, y - 3, 7, 7, chosen ? gold : node.kind == 20 ? white : 0xff9278);
+        }
+    }
+    void arrow(int x, int y, CourseSelector::Direction d, bool active) {
+        auto color = active ? gold : 0x456080;
+        using D = CourseSelector::Direction;
+        for (int i = 0; i < 5; i++) {
+            if (d == D::Left || d == D::Right) {
+                bar(x + (d == D::Right ? i : -i), y - 4 + i, 1, 9 - 2 * i, color);
+            } else {
+                bar(x - 4 + i, y + (d == D::Down ? i : -i), 9 - 2 * i, 1, color);
+            }
+        }
+    }
     void tile(int x, int y, unsigned kind, bool enabled, bool chosen, unsigned flags, unsigned cost) {
         Color edge = chosen ? 0xb35818 : ink;
         Color fill = chosen ? gold : cost ? 0xffac55 : !enabled ? 0x40658a : flags ? 0x35b283 : 0xf1faff;
@@ -264,13 +481,8 @@ struct Canvas {
             bar(x + 16, y + 17, 2, 4, navy);
             return;
         }
-        char label = kind < 9                   ? char('0' + kind)
-                     : kind < 12                ? char('A' + kind - 9)
-                     : kind == 12               ? 'G'
-                     : kind == 16               ? 'W'
-                     : kind == 13 || kind == 21 ? 'T'
-                                                : 'C';
-        text(x + 12, y + 6, {&label, 1}, chosen || !flags ? ink : white, 2);
+        char ch = label(kind);
+        text(x + 12, y + 6, {&ch, 1}, chosen || !flags ? ink : white, 2);
         if (kind != 16) {
             for (unsigned i = 0; i < 3; ++i) {
                 int dx = x + 7 + i * 8;
@@ -315,26 +527,49 @@ void CourseSelector::paint(Screen &screen, bool confirm, bool failed) const {
     for (unsigned i = 0, div = 100; i < 3; ++i, div /= 10) {
         c.number(214 + i * 12, 6, total / div, white, 2);
     }
-    auto visible = [&](unsigned i) {
-        auto a = at(world, i);
-        return a.slot && (world != 6 || i != 11 || open({6, 12, 1}));
-    };
-    unsigned count = 0;
-    while (count < 12 && visible(count)) {
-        ++count;
-    }
-    for (unsigned i = 0; i < count; ++i) {
-        auto node = at(world, i);
-        unsigned flags = progress.courses[(world - 1) * 12 + node.slot - 1];
-        int offset = i < 6 ? 0 : 20 * (12 - int(count));
-        c.tile(11 + offset + (i % 6) * 40, 38 + (i / 6) * 40, node.kind, open({world, node.slot, 1}), cursor == i,
-               flags, price({world, node.slot, 1}));
+    const auto &map = routes[world - 1];
+    bool waypoint = inMap() && !selected().course;
+    bool pipe = waypoint && map.stops[stop].kind == 15;
+    if (inMap()) {
+        for (auto link : map.links) {
+            // The two pipe mouths connect underground.
+            if (link.forward == unsigned(Direction::Pipe)) {
+                continue;
+            }
+            c.road(map.stops[link.a], map.stops[link.b], link, pathOpen(link.path, link.gate),
+                   link.gate && price({world, link.gate, 1}));
+        }
+        for (unsigned i = 0; i < map.stops.size(); ++i) {
+            const auto &node = map.stops[i];
+            Address a{world, node.slot, 1};
+            unsigned flags = node.slot ? progress.courses[(world - 1) * 12 + node.slot - 1] : 0;
+            c.marker(node, open(a), price(a) != 0, int(i) == stop, flags);
+        }
+    } else {
+        auto visible = [&](unsigned i) {
+            auto a = at(world, i);
+            return a.slot && (world != 6 || i != 11 || open({6, 12, 1}));
+        };
+        unsigned count = 0;
+        while (count < 12 && visible(count)) {
+            ++count;
+        }
+        for (unsigned i = 0; i < count; ++i) {
+            auto node = at(world, i);
+            unsigned flags = progress.courses[(world - 1) * 12 + node.slot - 1];
+            int offset = i < 6 ? 0 : 20 * (12 - int(count));
+            c.tile(11 + offset + (i % 6) * 40, 38 + (i / 6) * 40, node.kind, open({world, node.slot, 1}), cursor == i,
+                   flags, price({world, node.slot, 1}));
+        }
     }
     c.panel(6, 119, 244, 44, ink);
     c.panel(8, 121, 240, 40, navy);
     auto node = at(world, cursor);
     unsigned flags = progress.courses[(world - 1) * 12 + node.slot - 1];
-    if (failed) {
+    if (waypoint) {
+        c.text(16, 126, pipe ? "MAP PIPE" : "JUNCTION", white, 2);
+        c.text(16, 147, pipe ? "ENTER TO USE PIPE" : "FOLLOW THE LIT ARROWS", 0x91edcc);
+    } else if (failed) {
         c.text(16, 126, "SAVE FAILED", gold, 2);
         c.text(16, 147, "NO CHARGE - ENTER TO RETRY", white);
     } else if (confirm && cost) {
@@ -376,19 +611,29 @@ void CourseSelector::paint(Screen &screen, bool confirm, bool failed) const {
         }
     }
     if (!confirm) {
-        for (int i = 0; i < 4; ++i) {
-            c.bar(11 - i, 175 + i, 1, 7 - 2 * i, 0x94d6ff);
-            c.bar(16 + i, 175 + i, 1, 7 - 2 * i, 0x94d6ff);
-            c.bar(69 + i, 175 - i, 7 - 2 * i, 1, 0x94d6ff);
-            c.bar(69 + i, 180 + i, 7 - 2 * i, 1, 0x94d6ff);
+        if (inMap()) {
+            unsigned i = 0;
+            for (auto d : {Direction::Left, Direction::Down, Direction::Up, Direction::Right}) {
+                c.arrow(11 + 14 * i++, 178, d, destination(d) >= 0);
+            }
+        } else {
+            c.arrow(9, 178, Direction::Left, true);
+            c.arrow(13, 178, Direction::Right, true);
+            c.text(19, 175, "LVL", white);
+            c.arrow(42, 177, Direction::Up, true);
+            c.arrow(42, 180, Direction::Down, true);
+            c.text(48, 175, "WLD", white);
         }
-        c.text(24, 175, "COURSE", white);
-        c.text(80, 175, "WORLD", white);
+        if (world != 6 || selected().course != 12) {
+            c.panel(67, 171, 23, 15, 0x96c7e6);
+            c.text(70, 175, "TAB", ink);
+            c.text(94, 175, inMap() ? "LIST" : "MAP", white);
+        }
     }
-    if (!cost || affordable()) {
+    if ((!waypoint || pipe) && (!cost || affordable())) {
         c.panel(122, 171, 37, 15, gold);
         c.text(126, 175, "ENTER", ink);
-        c.text(164, 175, failed ? "RETRY" : cost ? (confirm ? "YES" : "OPEN") : "PLAY", white);
+        c.text(164, 175, pipe ? "WARP" : failed ? "RETRY" : cost ? (confirm ? "YES" : "OPEN") : "PLAY", white);
     }
     c.panel(198, 171, 24, 15, 0x96c7e6);
     c.text(201, 175, "ESC", ink);

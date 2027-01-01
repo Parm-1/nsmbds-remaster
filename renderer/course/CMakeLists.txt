@@ -4,7 +4,7 @@ endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${root}/nsmb_usa.sha1")
 file(READ "${root}/nsmb_usa.sha1" cartridge_id LIMIT 40)
-add_custom_command(OUTPUT gates.inc selector.inc ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc moray.inc shark.inc scuttlebug.inc wiggler.inc bob_omb.inc
+add_custom_command(OUTPUT routes.inc gates.inc selector.inc ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc moray.inc shark.inc scuttlebug.inc wiggler.inc bob_omb.inc
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/port.py" "${CMAKE_CURRENT_BINARY_DIR}/matching.inc"
     DEPENDS port.py "${root}/src/ov015/boss_packun.cpp" "${root}/src/ov008/world_map_scene.cpp" "${root}/include/ov008/common.h"
         "${root}/src/main/view_bounds_checks.cpp"
@@ -85,7 +85,7 @@ endif()
 
 # Save handling runs only at interactive course boundaries. Keep the
 # benchmark and renderer independent of the filesystem implementation.
-add_library(g3_course_progress STATIC progress.cpp selector.cpp gates.inc selector.inc)
+add_library(g3_course_progress STATIC progress.cpp selector.cpp routes.inc gates.inc selector.inc)
 target_include_directories(g3_course_progress PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(g3_course_progress PUBLIC g3_course_data)
 

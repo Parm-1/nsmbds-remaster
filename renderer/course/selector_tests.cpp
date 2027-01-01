@@ -83,6 +83,169 @@ void gates() {
     expectError<std::logic_error>([&] { next.purchase(state); });
 }
 
+using D = CourseSelector::Direction;
+void mapRoutes() {
+    CourseProgress state;
+    CourseSelector fresh(state, state.next, false);
+    CHECK(fresh.toggleMap() && fresh.inMap() && !fresh.navigate(D::Right));
+    CHECK(fresh.toggleMap() && !fresh.inMap() && fresh.selected().course == 1);
+    CourseSelector spare(state, {6, 12, 1}, false);
+    CHECK(!spare.toggleMap() && !spare.inMap());
+
+    state.courses[1] = CourseProgress::secret;
+    CourseSelector bypass(state, {1, 2, 1}, false);
+    CHECK(bypass.toggleMap() && !bypass.navigate(D::Right));
+    CHECK(bypass.navigate(D::Down) && !bypass.selected().course);
+    CHECK(bypass.navigate(D::Right) && !bypass.selected().course);
+    CHECK(!bypass.navigate(D::Left) && !bypass.navigate(D::Pipe));
+    CHECK(bypass.navigate(D::Right) && bypass.selected().course == 7);
+    CHECK(bypass.navigate(D::Left) && bypass.toggleMap() && bypass.selected().course == 7);
+
+    state.courses[18] = CourseProgress::normal;
+    CourseSelector pipes(state, {2, 7, 1}, false);
+    CHECK(pipes.toggleMap() && !pipes.navigate(D::Left));
+    CHECK(pipes.navigate(D::Right) && !pipes.selected().course && !pipes.navigate(D::Right));
+    CHECK(pipes.navigate(D::Pipe) && !pipes.selected().course);
+    CHECK(pipes.navigate(D::Up) && pipes.selected().course == 9);
+    CHECK(pipes.navigate(D::Down) && pipes.navigate(D::Pipe) && pipes.navigate(D::Left));
+    CHECK(pipes.selected().course == 7 && pipes.toggleMap());
+
+    state.courses[18] |= CourseProgress::secret;
+    CourseSelector cannon(state, {2, 7, 1}, false);
+    CHECK(cannon.toggleMap() && cannon.navigate(D::Left) && cannon.selected().course == 10);
+    CHECK(!cannon.changeWorld(1) && !cannon.move(1));
+
+    state.courses[76] = CourseProgress::secret;
+    CourseSelector fork(state, {7, 5, 1}, false);
+    CHECK(fork.toggleMap() && !fork.navigate(D::Down));
+    CHECK(fork.navigate(D::Right) && fork.selected().course == 8 && fork.navigate(D::Left));
+    CHECK(fork.selected().course == 5);
+    state.courses[76] |= CourseProgress::normal;
+    CourseSelector both(state, {7, 5, 1}, false);
+    CHECK(both.toggleMap() && both.navigate(D::Down));
+    CHECK(both.selected().course == 6 && !both.navigate(D::Left));
+
+    state.courses[93] = CourseProgress::normal;
+    CourseSelector last(state, {8, 10, 1}, false);
+    CHECK(last.toggleMap() && !last.navigate(D::Right));
+    CHECK(last.navigate(D::Down) && last.selected().course == 12);
+    CHECK(last.navigate(D::Down) && last.selected().course == 10);
+}
+
+void mapBoards() {
+    CourseProgress state;
+    state.next = {3, 1, 1};
+    CourseSelector menu(state, state.next, false);
+    CHECK(menu.toggleMap() && menu.navigate(D::Left));
+    CHECK(!menu.selected().course && menu.navigate(D::Down) && menu.selected().course == 4);
+    CHECK(menu.price() == 5 && !menu.affordable() && !menu.navigate(D::Right));
+    CHECK(menu.navigate(D::Left) && menu.navigate(D::Up) && menu.selected().course == 1);
+    state.courses[0] = state.courses[1] = CourseProgress::normal | 7;
+    CHECK(menu.navigate(D::Left) && menu.navigate(D::Down) && menu.affordable());
+    state = menu.purchase(state);
+    CHECK(!menu.price() && state.balance() == 1 && !menu.navigate(D::Right));
+    CHECK(menu.navigate(D::Left) && menu.navigate(D::Up) && menu.selected().course == 1);
+    state.courses[27] = CourseProgress::normal;
+    CourseSelector reopened(state, {3, 4, 1}, false);
+    CHECK(reopened.toggleMap() && reopened.navigate(D::Right) && reopened.navigate(D::Right));
+    CHECK(reopened.selected().course == 2 && reopened.navigate(D::Left));
+}
+
+// The longest course-to-course shortcut has three intermediate stops.
+// Do not cross a playable course to reach the expected destination.
+
+bool reachable(CourseSelector menu, unsigned target, unsigned moves = 4) {
+    if (!moves) {
+        return false;
+    }
+    for (auto d : {D::Up, D::Down, D::Left, D::Right, D::Pipe}) {
+        auto next = menu;
+        if (!next.navigate(d)) {
+            continue;
+        }
+        if (next.selected().course == target) {
+            return true;
+        }
+        if (!next.selected().course && reachable(next, target, moves - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void singleExits() {
+    unsigned reached = 0;
+    for (unsigned w = 1; w <= 8; ++w) {
+        for (unsigned c = 1; c <= 12; ++c) {
+            for (bool secret : {false, true}) {
+                Address src{w, c, 1};
+                auto dest = mapDestination(src, secret);
+                if (!dest || dest->world != w) {
+                    continue;
+                }
+                CourseProgress state;
+                state.courses[(w - 1) * 12 + c - 1] = secret ? CourseProgress::secret : CourseProgress::normal;
+                CourseSelector menu(state, src, false);
+                CHECK(menu.toggleMap());
+                // Five unused alternate rows have camera focus but no reveal.
+                bool unused = w == 5 && secret && (c == 3 || c == 4 || c == 5 || c == 7 || c == 9);
+                CHECK(reachable(menu, dest->course) == !unused);
+                if (!unused) {
+                    ++reached;
+                }
+            }
+        }
+    }
+    CHECK(reached == 139);
+}
+void allRoutes() {
+    // Use the actual LCD images to distinguish stops. This also catches a
+    // cursor that moves logically but leaves the screen unchanged.
+    CourseProgress state;
+    for (unsigned i = 0; i < state.courses.size(); ++i) {
+        if (Address::areaCount(i / 12 + 1, i % 12 + 1)) {
+            state.courses[i] = CourseProgress::normal | CourseProgress::secret | 7;
+        }
+    }
+    state.paidPaths = 127;
+    unsigned stops = 0, edges = 0, courses = 0, pipes = 0;
+    auto image = std::make_unique<CourseSelector::Screen>();
+    for (unsigned world = 1; world <= 8; ++world) {
+        CourseSelector start(state, {world, 1, 1}, false);
+        CHECK(start.toggleMap());
+        std::vector<CourseSelector> queue{start};
+        std::vector<CourseSelector::Screen> images(1);
+        start.paint(images.front());
+        for (size_t i = 0; i < queue.size(); ++i) {
+            CHECK(queue.size() < 32);
+            ++stops;
+            auto a = queue[i].selected();
+            CHECK(a.world == world);
+            if (a.course) {
+                ++courses;
+                CHECK(queue[i].open(a));
+            }
+            for (auto key : {D::Left, D::Right, D::Up, D::Down, D::Pipe}) {
+                auto next = queue[i];
+                if (!next.navigate(key)) {
+                    continue;
+                }
+                ++edges;
+                pipes += key == D::Pipe;
+                next.paint(*image);
+                CHECK(*image != images[i]);
+                if (std::find(images.begin(), images.end(), *image) == images.end()) {
+                    queue.push_back(next);
+                    images.push_back(*image);
+                }
+            }
+        }
+    }
+    CHECK(stops == 115 && courses == 85 && edges == 250 && pipes == 6);
+    std::cout << "map_stops=" << stops << " mapped_courses=" << courses << " directed_exits=" << edges
+              << " pipe_pairs=" << pipes / 2 << '\n';
+}
+
 void everyCourse() {
     CourseProgress state;
     for (unsigned i = 0; i < 96; ++i) {
@@ -129,7 +292,8 @@ void buyAfterRidge(const Cartridge &cart) {
     state.clear(stage);
     CHECK(state.earned() == 10 && state.balance() == 10 && state.next.course == 5);
     CourseSelector menu(state, stage.room().address, true);
-    CHECK(menu.selected().course == 5 && menu.move(1) && menu.selected().course == 6);
+    CHECK(menu.selected().course == 5 && menu.toggleMap() && menu.navigate(D::Left) && menu.navigate(D::Down) &&
+          menu.selected().course == 6);
     state = menu.purchase(state);
     CHECK(state.balance() == 5 && state.next.course == 5);
     Level branch(cart, menu.selected());
@@ -179,6 +343,10 @@ int main(int argc, char **argv) try {
     routes();
     gates();
     everyCourse();
+    mapRoutes();
+    mapBoards();
+    singleExits();
+    allRoutes();
     if (argc == 2) {
         Cartridge cart(argv[1]);
         cartridge(cart);
