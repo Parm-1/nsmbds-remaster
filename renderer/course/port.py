@@ -36,7 +36,7 @@ def course_routes(last):
         return [int(x, 0) for x in row.split(',') if x.strip()]
 
     def records(name):
-        length, body = select(scene, rf'^WorldMapNode(?:Exit)? {name}\[(\d+)\] = (.*?);')
+        length, body = select(scene, rf'^WorldMap(?:Node(?:Exit)?|Path) {name}\[(\d+)\] = (.*?);')
         rows = re.findall(r'\{([^{}]+)\}', body)
         if len(rows) != int(length):
             raise SystemExit(f'Incomplete world map table {name}')
@@ -59,7 +59,10 @@ def course_routes(last):
     cannon = flag('NODE_KIND_FIRST_KIND_HIGH_SET')
     node_tables = {w: records(f'gWorld{w}Nodes') for w in range(1, 9)}
     mapped = set()
+    menu = []
+    gated = flag('PATH_BIT_COUNT_GATED')
     for w, nodes in node_tables.items():
+        slots = []
         for i, row in enumerate(nodes):
             bits = int(row[4], 0) if len(row) > 4 else 0
             if bits & has_course or int(row[3], 0) == cannon:
@@ -67,6 +70,8 @@ def course_routes(last):
                 if not course_id or course_id[0] != w:
                     raise SystemExit(f'Course outside world {w} at node {i}')
                 mapped.add(course_id)
+                slots.append((i, course_id[1], int(row[3], 0)))
+        menu.append(slots)
     if set(starts.values()) - mapped != {(6, 12)}:
         raise SystemExit('Expected 6-12 to be the only spare main-world course')
 
@@ -103,8 +108,17 @@ def course_routes(last):
     exits = {}
     for w, nodes in node_tables.items():
         body = select(scene, rf'^WorldMapNodeRevealPosition gWorld{w}NodePositionsAndReveals\[\d+\] = (.*?);')
+        # Cross-check course destinations against the free paths that
+        # WorldMap reveals. Paid paths require a separate purchase.
+        paths = records(f'gWorld{w}Paths')
+        targets = [set() for _ in paths]
+        for node, slot, kind in menu[w - 1]:
+            for edge in records(nodes[node][0]):
+                if int(edge[0], 0) != end:
+                    targets[int(edge[1], 0)].add(slot)
+        reveals = re.findall(r'\{\{\{([^}]+)\},\s*\{([^}]+)\}\}', body)
         focus = re.findall(r'\}\},\s*\{(\d+),\s*(\d+)\}', body)
-        if len(focus) != len(nodes):
+        if len(focus) != len(nodes) or len(reveals) != len(nodes):
             raise SystemExit(f'Incomplete World {w} reveal table')
         for i, row in enumerate(nodes):
             bits = int(row[4], 0) if len(row) > 4 else 0
@@ -117,12 +131,22 @@ def course_routes(last):
                 exits[origin] = [(next_world(w), 1)] * 2
                 continue
             outcomes = []
-            for index in map(int, focus[i]):
+            for index, row_paths in zip(map(int, focus[i]), reveals[i]):
                 if int(nodes[index][3], 0) == 0xf:
                     index = pipe_destination(nodes, index)
                 dest = starts.get(int(nodes[index][1], 0))
                 if dest not in mapped or dest[0] != w:
                     raise SystemExit(f'Invalid map destination for {origin} at node {index}')
+                free = set()
+                for path in (int(x, 0) for x in row_paths.split(',')):
+                    if path == 0:
+                        break
+                    if len(paths[path]) < 3 or not int(paths[path][2], 0) & gated:
+                        free.update(targets[path])
+                free.discard(origin[1])
+                # A few unused alternate entries in World 5 have no paths.
+                if free and free != {dest[1]}:
+                    raise SystemExit(f'Path reveal disagrees with map focus for {origin}')
                 outcomes.append(dest)
             exits[origin] = outcomes
 
@@ -146,7 +170,7 @@ def course_routes(last):
                     raise SystemExit(f'Normal reveal disagrees with the route to {world}-{slot}')
                 order.append((world, slot, node))
                 if (world, slot) == last:
-                    return order, exits
+                    return order, exits, menu
             if bits & travel:
                 world = next_world(world)
                 break
@@ -159,7 +183,11 @@ def course_routes(last):
                     break
 
 
-order, exits = course_routes(last=(8, 12))
+order, exits, menu = course_routes(last=(8, 12))
+# Preserve map node order. World 6's spare cannon is a direct-start
+# course, so it has no entry among the 85 map nodes.
+rows = ['    {' + ', '.join(f'{{{slot}, {kind}}}' for _, slot, kind in world) + '},' for world in menu]
+Path(sys.argv[1]).with_name('selector.inc').write_text('\n'.join(rows) + '\n')
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
 for world, slot, node in order:
     parts.append(f'    {{{world}, {slot}, {node}}},')

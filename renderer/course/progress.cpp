@@ -113,6 +113,14 @@ void CourseProgress::clear(const Stage &s) {
     flags |= (s.starCoinMask & 7) | (s.course->goal && s.course->goal->secret ? secret : normal);
 }
 
+void CourseProgress::enter(Stage &s, const Level &nextLevel) const {
+    // As in Stage::advance, restart must still be able to undo changes
+    // in the previous room before its owning Level is released.
+    s.level = &nextLevel;
+    s.home = &nextLevel.start();
+    restore(s);
+}
+
 void CourseProgress::restore(Stage &s) const {
     static_assert(sizeof(s.clearedStars) == std::tuple_size_v<decltype(courses)>);
     s.completedStars = 0;

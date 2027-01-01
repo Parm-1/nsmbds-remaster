@@ -17,6 +17,7 @@ struct CourseProgress {
 
     void clear(const Stage &stage);
     void restore(Stage &stage) const;
+    void enter(Stage &stage, const Level &nextLevel) const;
     Record encode() const;
     static CourseProgress decode(const Record &bytes);
 };
@@ -32,6 +33,10 @@ public:
     explicit ProgressFile(std::filesystem::path file);
     const CourseProgress *saved() const {
         return original ? &*original : nullptr;
+    }
+    // Include clears made while a disk write was blocked.
+    const CourseProgress &current() const {
+        return progress;
     }
     void save(const Stage &stage);
 };

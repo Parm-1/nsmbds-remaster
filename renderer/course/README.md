@@ -12,6 +12,14 @@ The matching project rebuilds the original DS program. This standalone port comp
 
 Press **Enter** after a clear to follow the exit you reached. **Home** restarts the current course. The native player goes directly to the destination. It carries form, reserve item, coins, bonus lives and the running Star Coin count. The course clock, checkpoint and local Star Coin mask reset.
 
+### Course selector
+
+Press **M** during live play or at a clear prompt. **Left** and **Right** cycle through available courses in map order. **Up** and **Down** switch worlds, skipping empty ones. **Enter** starts the highlighted course. **Esc** or **M** returns to play. Choosing your current course during an attempt resumes it. To leave an unfinished course for a different one, press Enter again to confirm. You keep inventory and Star Coins from the last clear and give up pickups from the unfinished attempt.
+
+Green tiles mark clears, red flags mark secret exits and the three coin slots show your best combined collection across visits. After a clear, the selector highlights the next destination. It includes World 1-1, your current and resume courses, previous clears, and destinations reached by normal exits, secret exits and cannon launches. A direct start with `--course` bypasses locks. The spare World 6 cannon appears only after a direct start or a recorded clear. Selecting a course leaves your disk resume point unchanged until the next clear.
+
+The [selector](selector.cpp) reads the 85 playable map nodes in the order generated from the decompilation. It rebuilds availability on opening and uses the existing Vulkan display path for a 256 × 192 menu. Gameplay stops while the window waits for events. Navigating the menu reads no course data from the cartridge. The selected course loads on confirmation.
+
 ### Native course saves
 
 Use the same command to start a new campaign or continue the last one. Choose a different filename for another player.
@@ -26,10 +34,11 @@ Add `--course 7-4` to revisit a course using your saved inventory. Your next cle
 
 **If saving fails**, the game stays open. Check the terminal, fix the problem and press **S** at the clear prompt. Keep the file in a writable directory. The player creates an adjacent `.tmp` file exclusively, closes it, checks that the previous record is unchanged and renames it into place. If a crash leaves a temporary file, close all players and move the temporary file aside before retrying. A changed or damaged record is never silently reset. Use a different filename to start fresh.
 
-The [native format](progress.cpp) is separate from the DS player's `.g3.sav`. Version 1 uses a 124-byte little-endian record for the USA A2DE cartridge. It stores normal and secret clears and three Star Coin bits per course, plus a CRC-32 for accidental corruption. The flags record exits taken. Map navigation and unlock rules remain incomplete.
+The [native format](progress.cpp) is separate from the DS player's `.g3.sav`. Version 1 uses a 124-byte little-endian record for the USA A2DE cartridge. It stores normal and secret clears and three Star Coin bits per course, plus a CRC-32 for accidental corruption. The selector uses these flags even when progress is kept only in memory.
 
 ```sh
 build/linux/course/g3_course_progress_tests "$rom"
+build/linux/course/g3_course_selector_tests "$rom"
 ```
 
 The [progress tests](progress_tests.cpp) cover corrupt and partial files, concurrent writers and both exit types. With a cartridge they save after 1-1, reopen the file, and compare all 2,956 updates of 1-2 with uninterrupted play before checking the saved destination in 1-3.
@@ -53,7 +62,7 @@ The exit report's `star_mask` and `star_coins` describe this attempt. `total_sta
 | 7-5 | 7-6 | World 7-A (`7-8`) |
 | 7-6 | Back to 7-4 | 7-7 |
 
-The [map code](../../src/ov008/world_map.cpp) focuses on a node when a path opens. The [build script](port.py) reads both focus indices for every course in the [map tables](../../src/ov008/world_map_scene.cpp). The port uses that focus as the next destination. For a pipe it follows the connection to the course beside the other end. A cannon reads the world number from its actor. The 192-byte lookup table adds no per-frame map traversal. This shortcut leaves free map navigation, unlock rules, coin gates and Mini Mario branches for future work. Some secret flags still need playable routes.
+The [map code](../../src/ov008/world_map.cpp) focuses on a node when a path opens. The [build script](port.py) reads both focus indices for every course in the [map tables](../../src/ov008/world_map_scene.cpp). The port uses that focus as the next destination. For a pipe it follows the connection to the course beside the other end. A cannon reads the world number from its actor. The 192-byte lookup table adds no per-frame map traversal. The build checks the destinations against the ungated paths revealed by the map tables. Free map navigation, Star Coin gates and Mini Mario branches remain incomplete. Some secret flags still need playable routes.
 
 [Live play](course_session.hpp) retains the validated cartridge in memory and prepares the next course on Enter. Its reachable rooms and actor poses stay resident for pipe and door transfers. During a course change, the simulation restores the old cells and the renderer replaces the model bank. The player resets the frame deadline after loading. Timed replays still prepare the specified course chain up front and release the cartridge before timing.
 

@@ -547,6 +547,7 @@ struct Options {
                        "[--dump "
                        "NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n"
+                       "Press M in live play to choose an unlocked course.\n"
                        "--progress FILE resumes native play and saves at each clear. --course overrides the start.\n"
                        "During interactive play press R to release the item between the counters.\n";
                 std::exit(0);
@@ -644,6 +645,59 @@ double cpuMicros(clockid_t clock) {
     }
     return 1e6 * t.tv_sec + t.tv_nsec / 1000.;
 }
+
+// While the selector owns the display, leave gameplay and its most recent
+// Vulkan frame untouched. Only rebuild the LCD on a selection change.
+bool chooseCourse(g3::SDLWindow &window, g3::Vulkan &renderer, native::CourseSelector &menu, native::Address current,
+                  bool cleared, bool &quit) {
+    auto pixels = std::make_unique<native::CourseSelector::Screen>();
+    bool confirm = false, redraw = true, repaint = true;
+    for (;;) {
+        if (repaint && !(SDL_GetWindowFlags(window.handle()) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))) {
+            if (redraw) {
+                menu.paint(*pixels, confirm);
+            }
+            renderer.present(false, false, pixels->data(), pixels->data());
+            redraw = repaint = false;
+        }
+        SDL_Event e;
+        if (!SDL_WaitEvent(&e)) {
+            throw std::runtime_error(SDL_GetError());
+        }
+        if (e.type == SDL_QUIT) {
+            quit = true;
+            return false;
+        }
+        if (e.type == SDL_WINDOWEVENT &&
+            (e.window.event == SDL_WINDOWEVENT_EXPOSED || e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+             e.window.event == SDL_WINDOWEVENT_RESTORED || e.window.event == SDL_WINDOWEVENT_SHOWN)) {
+            repaint = true;
+        }
+        if (e.type != SDL_KEYDOWN || e.key.repeat) {
+            continue;
+        }
+        auto key = e.key.keysym.sym;
+        if (key == SDLK_ESCAPE || key == SDLK_m) {
+            return false;
+        }
+        if (key == SDLK_F11) {
+            window.toggleFullscreen();
+            repaint = true;
+        } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+            auto dest = menu.selected();
+            if (cleared || confirm) {
+                return true;
+            }
+            if (dest.world == current.world && dest.course == current.course) {
+                return false;
+            }
+            confirm = redraw = repaint = true;
+        } else if (!confirm && ((key == SDLK_LEFT && menu.move(-1)) || (key == SDLK_RIGHT && menu.move(1)) ||
+                                (key == SDLK_UP && menu.changeWorld(-1)) || (key == SDLK_DOWN && menu.changeWorld(1)))) {
+            redraw = repaint = true;
+        }
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) try {
@@ -701,6 +755,7 @@ int main(int argc, char **argv) try {
         progress->saved()->restore(*stage);
         std::cout << "progress=loaded total_star_coins=" << stage->totalStars() << '\n';
     }
+    native::CourseProgress localProgress;
     auto finish = [&]() {
         std::string title = "Course clear! ";
         if (progress) {
@@ -712,12 +767,15 @@ int main(int argc, char **argv) try {
                 std::cerr << "Native progress was not saved: " << error.what() << '\n';
                 title += "Save failed. Press S to retry. ";
             }
+        } else {
+            localProgress.clear(*stage);
         }
         title += stage->nextAddress() ? "Press Enter for the next course or Home to replay" : "Press Home to replay";
+        title += " / M for courses";
         SDL_SetWindowTitle(window->handle(), title.c_str());
     };
     // Replays finish all cartridge reads before the timer starts. Live
-    // play needs the cartridge again only when Enter confirms a clear.
+    // play needs the cartridge again when entering another course.
     if (!live) {
         cart.reset();
     }
@@ -800,6 +858,26 @@ int main(int argc, char **argv) try {
                     if (e.key.keysym.sym == SDLK_F11) {
                         repaint = true;
                         window->toggleFullscreen();
+                    }
+                    if (e.key.keysym.sym == SDLK_m && live && !opt.frames && !hidden() && !quit) {
+                        const auto &campaign = progress ? progress->current() : localProgress;
+                        auto current = stage->room().address;
+                        native::CourseSelector menu(campaign, current, stage->cleared());
+                        if (chooseCourse(*window, renderer, menu, current, stage->cleared(), quit)) {
+                            renderer.wait();
+                            session->select(*cart, renderer, changes, nearMask, menu, campaign);
+                            actors = {};
+                            course = &stage->room();
+                            renderer.loadTerrain(course->terrain, opt.atlas);
+                            SDL_SetWindowTitle(window->handle(), "Native course");
+                            paused = false;
+                        } else if (quit) {
+                            break;
+                        } else {
+                            renderer.present(false, false);
+                        }
+                        schedule.resume(Clock::now());
+                        continue;
                     }
                     if (e.key.keysym.sym == SDLK_p) {
                         paused = !paused;

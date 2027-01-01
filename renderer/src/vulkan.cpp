@@ -2604,8 +2604,12 @@ void Vulkan::present(bool dual, bool bottom, const Word *topPixels, const Word *
         auto &slot = v.ring[index];
         v.wait(index);
         constexpr auto bytes = 256 * 192 * sizeof(Word);
-        std::memcpy(slot.upload.mapped, topPixels, bytes);
-        std::memcpy(slot.upload.mapped + bytes, bottomPixels, bytes);
+        if (dual || !bottom) {
+            std::memcpy(slot.upload.mapped, topPixels, bytes);
+        }
+        if (dual || bottom) {
+            std::memcpy(slot.upload.mapped + bytes, bottomPixels, bytes);
+        }
         v.swapchain->draw(index, Scanout::Software, dual, bottom);
     } else {
         auto &slot = v.ring[index];

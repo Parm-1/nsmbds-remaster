@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "frame_changes.hpp"
+#include "selector.hpp"
 
 namespace native {
 // Interactive play keeps only the active course and its reachable rooms.
@@ -26,12 +27,25 @@ public:
         if (!stage.advance(*next)) {
             return false;
         }
+        replace(cart, gpu, changes, nearMask, std::move(next));
+        return true;
+    }
+
+    void select(const Cartridge &cart, g3::ActorUpload &gpu, std::optional<FrameChanges> &changes, bool nearMask,
+                const CourseSelector &menu, const CourseProgress &progress) {
+        auto next = std::make_unique<Level>(cart, menu.selected());
+        progress.enter(stage, *next);
+        replace(cart, gpu, changes, nearMask, std::move(next));
+    }
+
+private:
+    void replace(const Cartridge &cart, g3::ActorUpload &gpu, std::optional<FrameChanges> &changes, bool nearMask,
+                 std::unique_ptr<Level> next) {
         // Restart restores edited cells in the old course. The tracker
         // compares immutable masks while both courses are still alive.
         FrameChanges::enter(changes, next->start().terrain, nearMask);
         models = std::make_unique<Models>(cart, gpu, *next, true);
         level = std::move(next);
-        return true;
     }
 };
 } // namespace native
