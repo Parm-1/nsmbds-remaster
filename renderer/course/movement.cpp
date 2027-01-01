@@ -4108,7 +4108,12 @@ bool Stage::rideTurntable(Controls input) {
         player.vy = 2 * unit;
         player.grounded = true;
         groundTimer = 4;
-        cameraX = std::clamp(player.column() - 128, course->left, course->left + course->width - 256);
+        // Keep the walking look-ahead through the flip. The cup moves
+        // at most four pixels per tick. Ease over the initial offset
+        // from landing near the edge instead of snapping to its centre.
+        int target = (player.x + cameraLead - 128 * unit) >> 12;
+        cameraX += std::clamp(target - cameraX, -4, 4);
+        cameraY = std::clamp(cameraY, player.row() - course->walking.lower, player.row() - course->walking.upper);
         if (table.phase++ == Turntable::release) {
             ridingTable = 0;
             facing = -facing;

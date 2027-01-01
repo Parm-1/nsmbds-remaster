@@ -3535,7 +3535,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                                                                  : 7u));
             CHECK(stage.advance());
         }
+        bool carried = stage.ridingTable != 0;
+        int oldX = turntableHouse ? int(stage.camera().x) : 0;
         stage.step(controls(i));
+        if (turntableHouse && (carried || stage.ridingTable)) {
+            CHECK(std::abs(int(stage.camera().x) - oldX) <= 4);
+        }
         if (!changes || room != &stage.room()) {
             room = &stage.room();
             FrameChanges::enter(changes, room->terrain);
