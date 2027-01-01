@@ -538,6 +538,9 @@ void Stage::place(const Course::Entrance *entry) {
     wigglers.reserve(course->wigglers.size());
     scuttlebugs.clear();
     swimmer = {};
+    if (course->swamp && entry && course->checkpoint && entry->id == course->checkpoint->entry) {
+        swimmer.start = course->swamp->retryIndex;
+    }
     if (course->webs) {
         webState = {};
         scuttlebugs.reserve(course->webs->nests.size() + 6);
@@ -7803,6 +7806,34 @@ Controls Controls::cloudClimb(unsigned tick) {
     return sprint<inputs>(tick);
 }
 
+// World 4-6. Boost Dorrie three times and dismount for the dive.
+// Use the P Switch and the inverted red switch to reach the coins
+// in the second half, including the trip through the bonus room.
+Controls Controls::deepSwamp(unsigned tick) {
+    static constexpr Run inputs[] = {{60, 1},        {90, 1, true},     {41, 1},           {40, -1},
+                                     {129, 0},       {12, 0, true},     {34, 0, false, 1}, {484, 0},
+                                     {12, 0, true},  {33, 0, false, 1}, {205, 0},          {40, 1},
+                                     {40, 1, true},  {10, 0},           {10, 1, true},     {30, 1},
+                                     {20, -1, true}, {140, 0, true},    {20, 1},           {10, -1, true},
+                                     {100, 0},       {22, -1},          {78, 0, true},     {36, 1},
+                                     {54, -1},       {36, 1},           {6, -1},           {158, 0},
+                                     {12, 0, true},  {36, 0, false, 1}, {722, 0},          {80, 1, true},
+                                     {8, -1},        {64, 1, true},     {24, -1, true},    {56, 0, true},
+                                     {8, 1, true},   {505, 0},          {77, 1},           {21, 0},
+                                     {16, 0, true},  {16, -1},          {112, 0, true},    {8, 1, true},
+                                     {185, 0},       {10, 0, true},     {40, 0},           {54, 1},
+                                     {18, -1},       {6, -1, true},     {6, 1, true},      {12, 0, true},
+                                     {48, 1},        {54, -1, true},    {18, 1, true},     {102, 0, true},
+                                     {872, 0},       {12, 1},           {36, 1, true},     {18, -1},
+                                     {24, -1, true}, {66, 1},           {6, 1, true},      {12, 1},
+                                     {6, 1, true},   {285, 1},          {9, -1, true},     {18, 1, true},
+                                     {9, 1},         {90, 1, true},     {36, 1},           {27, 1, true},
+                                     {9, 1},         {15, 1, false, 1}, {40, 1, true, 1},  {5, 1, false, 1},
+                                     {268, 1},       {63, 1, true},     {272, 1},          {34, 1, true},
+                                     {18, 1},        {496, 1, true}};
+    return sprint<inputs>(tick);
+}
+
 // World 4-1. Ride across the poison, collect all three Star Coins
 // and use a ground pound to accelerate the crossing.
 Controls Controls::swampRide(unsigned tick) {
@@ -8454,15 +8485,18 @@ void Stage::Dossy::advance(const Course::SwampPath &path, bool rider, bool dive)
     }
     bool refresh = !target;
     if (!target) {
-        target = 1;
-        x = path.points.front().x;
-        baseY = path.points.front().y;
+        target = start + 1;
+        x = path.points[start].x;
+        baseY = path.points[start].y;
     } else if (started && !stopped) {
         x += scaled(speed, cosine);
         baseY -= scaled(speed, sine);
         auto &next = path.points[target];
         std::int64_t dx = next.x - x, dy = next.y - baseY;
         if (dx * dx + dy * dy < std::int64_t(speed) * speed) {
+            if (next.headCue) {
+                lowered = next.headCue == 1;
+            }
             if (target + 1 == path.points.size()) {
                 stopped = true;
             } else {
@@ -8485,22 +8519,33 @@ void Stage::Dossy::advance(const Course::SwampPath &path, bool rider, bool dive)
         speed = accel ? speed + std::clamp(goal - speed, -accel, accel) : goal;
     }
     if (started) {
-        if (boost && !--boost) {
-            clip = 1; // head up
-            frame = 0;
-        }
-        if (rider && dive) {
-            if (!boost) {
-                clip = 2; // head down
-                frame = 0;
-            }
+        if (boost) {
+            --boost;
+        } else if (rider && dive) {
             boost = 300;
         }
-        if (++frame == 2 * path.frames) {
-            frame = 0;
-            if (clip == 1 || clip == 2) {
-                clip = boost ? 3 : 0;
+        // AdvanceFollowPath keeps the head down while either the
+        // waypoint or the five-second speed boost requests it. A cue
+        // during a transition reverses the current animation in place.
+        bool down = lowered || boost;
+        bool moving = clip == 1 || clip == 2;
+        bool headingDown = moving ? (clip == 2) != reverse : clip == 3;
+        if (down != headingDown) {
+            if (moving) {
+                reverse = !reverse;
+            } else {
+                clip = down ? 2 : 1;
+                frame = 0;
             }
+        }
+        if (reverse ? frame < 2 : frame + 1 == 2 * path.frames) {
+            clip = down ? 3 : 0;
+            frame = 0;
+            reverse = false;
+        } else if (reverse) {
+            --frame;
+        } else {
+            ++frame;
         }
     }
     started |= rider;
@@ -8510,11 +8555,17 @@ void Stage::advanceSwimmer(const Body &before) {
     auto &p = player;
     auto &d = swimmer;
     const auto &path = *course->swamp;
-    if ((!d.target && viewOrigin().x + 320 < path.points.front().x / unit) ||
-        (d.stopped && !d.occupied && viewOrigin().x > d.x / unit + 128)) {
+    if (!d.target) {
+        // The bonus-room return pipe can put the camera beyond the ride.
+        int startX = path.points[d.start].x / unit;
+        int camera = viewOrigin().x;
+        if (camera + 320 < startX || camera > startX + 128) {
+            return;
+        }
+    } else if (d.stopped && !d.occupied && viewOrigin().x > d.x / unit + 128) {
         return;
     }
-    constexpr int scale = Course::SwampPath::scale;
+    const int scale = path.scale;
     // The back and tail translate rigidly. The animated head also
     // changes the slope and length of the neck joining it to the back.
     auto surfaces = [&] {
@@ -8532,7 +8583,7 @@ void Stage::advanceSwimmer(const Body &before) {
                                     {left - dx, back + dy, dx, dy, 0}}};
     };
     int hit = -1, offset = 0;
-    if (d.target && !riding && p.vy >= 0 && std::abs(p.x - d.x) < 96 * unit) {
+    if (d.target && !riding && p.vy >= 0 && std::abs(p.x - d.x) < 144 * scale) {
         auto lines = surfaces();
         for (int i = 0; i < 4; ++i) {
             auto &line = lines[i];

@@ -46,7 +46,7 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov054/file_table_slot_image_oam_entries.cpp" "${root}/src/ov054/surface_waves.cpp"
         "${root}/src/ov078/hojiro.cpp" "${root}/src/ov078/hojiro_creator.cpp"
         "${root}/src/ov042/togezo.cpp" "${root}/src/ov042/bombhei.cpp" "${root}/src/ov022/goomba_or_bombhei_creator.cpp"
-        "${root}/src/ov033/wiggler.cpp" "${root}/src/ov079/moray.cpp" "${root}/src/ov080/gasagoso.cpp" "${root}/src/ov080/gasagoso_creator.cpp"
+        "${root}/src/ov047/dossy.cpp" "${root}/src/ov033/wiggler.cpp" "${root}/src/ov079/moray.cpp" "${root}/src/ov080/gasagoso.cpp" "${root}/src/ov080/gasagoso_creator.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"
     VERBATIM)
 add_library(g3_course_data STATIC course.cpp movement.cpp world_cannon.cpp bridge.cpp sand_worm.cpp skipper.cpp petey.cpp tank.cpp snail.cpp snow.cpp desert.cpp cloud.cpp river.cpp sewer.cpp shark.cpp moray.cpp scuttlebug.cpp wiggler.cpp bob_omb.cpp drawbridge.cpp models.cpp ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc moray.inc shark.inc scuttlebug.inc wiggler.inc bob_omb.inc)

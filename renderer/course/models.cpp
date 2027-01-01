@@ -1287,7 +1287,7 @@ void Cartridge::readHangTracks(Course::HangTracks &tracks) const {
 // the root, neck and head in model space once, then apply the current
 // yaw in the simulation. The CPU-only player needs no draw callbacks.
 void Cartridge::sampleSwimmer(Course::SwampPath &path) const {
-    constexpr int scale = Course::SwampPath::scale;
+    const int scale = path.scale;
     auto clips = Resource{file(FILE_ENEMY_DOSSY_NSBCA)}.at(20);
     for (unsigned i = 0; i < path.head.size(); ++i) {
         auto clip = clips.item(i);
@@ -1538,7 +1538,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasTornadoes = false,
          hasPosts = false, hasBlueSwitch = false;
     bool hasBombs = false, hasCeilingSpinies = false, hasDrawbridge = false;
-    bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false, hasSwimmer = false, hasWiggler = false;
+    bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false, hasWiggler = false;
+    int swimmerScale = 0;
     bool hasSpinyFish = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
@@ -1606,7 +1607,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasCeilingSpinies |= !room->ceilingSpinies.empty();
             hasDrawbridge |= !room->drawbridges.empty();
             hasWiggler |= !room->wigglers.empty();
-            hasSwimmer |= bool(room->swamp);
+            if (room->swamp) {
+                swimmerScale = room->swamp->scale;
+            }
             hasSpinyFish |= !room->spinyFishZones.empty();
             fishPresent[0] |= !room->surfaceJumpers.empty() || !room->fishZones.empty() || !room->chaseZones.empty() ||
                               room->skipperRoom();
@@ -2125,7 +2128,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     // Both Cheep Cheeps animate at half speed. Sample the four joints
     // at load time, so each visible fish only selects a resident pose.
-    if (hasSwimmer) {
+    if (swimmerScale) {
         using Path = Course::SwampPath;
         Model dossy(gpu, cart.file(FILE_ENEMY_DOSSY_NSBMD), 0, 0x70000, 0x15000);
         auto clips = Resource{cart.file(FILE_ENEMY_DOSSY_NSBCA)}.at(20);
@@ -2137,7 +2140,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 Pose pose(Pose::View::Front);
                 pose.animate(clip, t, parents, true);
                 dossy.shape(pose, 4, 0, 0);
-                auto mesh = cache.append(pose, float(Path::scale) / Body::unit);
+                auto mesh = cache.append(pose, float(swimmerScale) / Body::unit);
                 mesh.yaw = true;
                 swimPoses.push_back(mesh);
             }
@@ -6892,7 +6895,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         if (auto &d = stage.swimmer; d.target) {
             float x = d.x / float(Body::unit) - view.x;
             float y = d.y / float(Body::unit) - view.y - 8;
-            if (x >= -80 && x <= 336 && y >= -48 && y <= 288) {
+            int margin = stage.room().swamp->scale == Body::unit ? 48 : 0;
+            if (x >= -80 - margin && x <= 336 + margin && y >= -48 && y <= 288 + margin) {
                 auto &mesh = visible.emplace_back(swimPoses[d.clip * Course::SwampPath::frames + d.frame / 2]);
                 mesh.anchor = {x, y, 1, 0.66f};
                 mesh.turn = fixedTurn(d.yaw);

@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods) and five [Warp Cannon courses](#warp-cannons) bring the total to **69 of 86**. The other 17 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods) and five [Warp Cannon courses](#warp-cannons) bring the total to **70 of 86**. The other 16 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -2243,6 +2243,20 @@ The replay clears the normal exit in 3,095 updates with two stomps, one coin and
 [Bob-ombs and ceiling Spinies](bob_omb.cpp) use movement tables from [Bombhei](../../src/ov042/bombhei.cpp), [Togezo](../../src/ov042/togezo.cpp) and the [pipe creator](../../src/ov022/goomba_or_bombhei_creator.cpp). The renderer caches the walking, carrying and lit poses when the level loads. Each [drawbridge](drawbridge.cpp) uses the same precomputed angle cycle for collision and drawing. Vulkan rotates and mirrors the two leaves from a single textured mesh.
 
 The replay skips the bonus room and Star Coins. The blast uses an animated flame while the particle effects and fuse warning remain unfinished. Enemy interactions, throwing, bridge collisions and timing still need comparison with DS gameplay.
+
+### World 4-6 deep swamp
+
+Use `--play --course 4-6` to start at the swamp. Jump onto Dorrie to start moving. Ground-pound her back to double the target speed for five seconds. Jump onto the ledge for the first Star Coin and wait for Dorrie to catch up. Leave her back before the deep dive and cross the low passage on foot. After the checkpoint, use the P Switch near the second Star Coin. Hit the red ceiling switch and jump onto the two temporary blocks at the mouth of the bonus pipe. Hold Right to enter. Collect the third Star Coin and press Down on the return pipe.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route deep-swamp --frames 7014
+build/linux/course/g3_course_tests --verify-deep-swamp "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-deep-swamp "$rom" --scale 4 --compact
+```
+
+The replay collects three Star Coins and 27 regular coins, stomps four enemies and reaches the normal flag without a death. The [course tests](core_tests.cpp) also check a death during the dive and a checkpoint retry. [Dossy](../../src/ov047/dossy.cpp) uses a larger model here than in World 4-1. The native player reads its scale from the same table for drawing and collision. It shares the 46-point path between the initial ride and the checkpoint start at index 31. [Waypoint flags](../../src/ov010/path_progress_tracker.cpp) control head height independently of the speed boost.
+
+The replay takes the bonus room route. The direct crossing, map-dependent flying blocks, particle effects, exact animation blending and timing against a DS remain unverified.
 
 ### World 5-1 snow
 

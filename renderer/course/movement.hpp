@@ -4161,6 +4161,8 @@ struct Controls {
     static Controls wigglerTrail(unsigned tick);
     static constexpr unsigned bombBridgesTicks = 3095;
     static Controls bombBridges(unsigned tick);
+    static constexpr unsigned deepSwampTicks = 7014;
+    static Controls deepSwamp(unsigned tick);
     static constexpr unsigned swampRideTicks = 3794;
     static Controls swampRide(unsigned tick);
     static constexpr unsigned swingPathTicks = 3771;
@@ -6412,6 +6414,8 @@ public:
         unsigned target = 0, clip = 0, frame = 0, boost = 0;
         std::uint16_t bob = 0, sway = 0, yaw = 0x4000;
         bool started = false, stopped = false, occupied = false;
+        bool lowered = false, reverse = false;
+        std::uint8_t start = 0;
         void advance(const Course::SwampPath &path, bool rider, bool dive);
     } swimmer;
     struct Drawbridge {

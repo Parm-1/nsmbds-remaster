@@ -197,6 +197,9 @@ struct Course {
     bool wigglerCourse() const {
         return address.world == 4 && address.course == 4 && address.area == 1;
     }
+    bool deepSwamp() const {
+        return address.world == 4 && address.course == 6 && address.area == 1;
+    }
     bool swampCourse() const {
         return address.world == 4 && address.course == 1 && address.area == 1;
     }
@@ -741,11 +744,13 @@ struct Course {
     struct SwampPath {
         struct Point {
             int x, y, speed, acceleration;
+            unsigned headCue;
         };
         struct Joint {
             int x, y, z;
         };
-        static constexpr int scale = 0xa00;
+        int scale;
+        unsigned retryIndex;
         static constexpr unsigned frames = 60;
         std::vector<Point> points;
         // Joint 4 drives the moving head contact independently of drawing.

@@ -830,7 +830,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // In 6-4 the aligned coins use the tile path below. Only offset
         // coins need their own pickup state across pipe transfers.
         if (word(entry, 0) == 0x39 && !word(entry, 6) &&
-            (((c.sewerRoom() || c.netTower() || c.iceCave()) &&
+            (((c.sewerRoom() || c.netTower() || c.iceCave() || c.deepSwamp()) &&
               (!dword(entry, 8) || (c.netTower() && dword(entry, 8) == 0x100))) ||
              ((c.firebarCourse() || c.spinCliffs() || c.swampCourse()) && dword(entry, 8) &&
               !(dword(entry, 8) & ~0x1100000u)))) {
@@ -1354,7 +1354,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
                 ((c.ironHall() || c.iceFields() || c.pulseCourse()) &&
                  (settings == 0x10000000 || settings == 0x10001000)) ||
-                (c.balanceHall() && settings == 0x10000000u) ||
+                (c.balanceHall() && settings == 0x10000000u) || (c.deepSwamp() && settings == 0x10000004u) ||
                 ((c.squareRoom() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse()) &&
                  (settings == 0 || settings == 0x10000000u)) ||
                 (c.wheelRoom() && (settings == 0x10001000u || settings == 0x10000100u || settings == 0x10000008u))) {
@@ -1508,26 +1508,47 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 seq.steps.push_back({u16(x / 16), u16(y / 16), u8(w), u8(h), u8(handles)});
             }
         }
-        if (c.swampCourse() && !word(entry, 6)) {
+        if ((c.swampCourse() || c.deepSwamp()) && !word(entry, 6)) {
             if (kind == 0x103 && dword(entry, 8) == 0x190000) {
                 c.poison = y;
-            } else if (kind == 0x67 && dword(entry, 8) == 0xff) {
-                // Dossy uses the first point for an unrestricted start,
-                // including retries from the midpoint entrance.
+            } else if (kind == 0x6c && dword(entry, 8) == 0x101) {
+                c.redSwitch = {x, y, true};
+            } else if (kind == 0x67 && !c.swamp) {
+                // Dossy::TryInitOnCreate selects one of two actors on
+                // the same path according to remembered checkpoint state.
+                // An unrestricted 0xff starts at point zero in either case.
+                unsigned retry = 0, size = (dword(entry, 8) >> 20) & 3;
+                for (size_t k = 0; k < c.objects; ++k) {
+                    auto spawn = actors.subspan(12 * k, 12);
+                    if (word(spawn, 0) != 0x67 || word(spawn, 6)) {
+                        continue;
+                    }
+                    auto param = dword(spawn, 8);
+                    require((param >> 8) == size << 12, "Unsupported Dorrie path or facing");
+                    unsigned start = param & 0xff;
+                    if (start && start != 0xff) {
+                        retry = start;
+                    }
+                }
                 auto paths = block(10);
                 require(paths.size() == 8 && !paths[0] && !word(paths, 6), "Invalid swamp path");
                 auto points = slice(block(12), word(paths, 2) * 16, word(paths, 4) * 16);
-                require(points.size() >= 32, "Missing swamp points");
+                require(points.size() / 16 > retry + 1, "Missing swamp points");
                 auto path = std::make_shared<Course::SwampPath>();
+                path->scale = gDossyScaleBySize[size];
+                path->retryIndex = retry;
                 path->points.reserve(points.size() / 16);
                 for (size_t j = 0; j < points.size(); j += 16) {
                     int px = word(points, j), py = word(points, j + 2);
                     auto speed = dword(points, j + 4), acceleration = dword(points, j + 8);
                     bool last = j + 16 == points.size();
-                    require(px < c.width && py <= c.top + c.height && speed <= 4096 && acceleration <= 4096 &&
-                                (last || speed) && !word(points, j + 12) && word(points, j + 14) == unsigned(last),
+                    // When Dorrie dives, the origin can be below the view.
+                    unsigned cue = word(points, j + 14);
+                    require(px < c.width && py <= c.top + c.height + 64 && speed <= 4096 && acceleration <= 4096 &&
+                                (last || speed) && !word(points, j + 12) &&
+                                (last ? cue == 1 : (cue == 0 || cue == 0x100 || cue == 0x200)),
                             "Unsupported swamp waypoint");
-                    path->points.push_back({px << 12, py << 12, int(speed), int(acceleration)});
+                    path->points.push_back({px << 12, py << 12, int(speed), int(acceleration), cue >> 8});
                 }
                 sampleSwimmer(*path);
                 c.swamp = std::move(path);
@@ -1541,7 +1562,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         if ((c.swingCourse() || c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave() ||
-             c.iceCastleHall() || c.pipeForest() || c.pipeMaze()) &&
+             c.iceCastleHall() || c.pipeForest() || c.pipeMaze() || c.deepSwamp()) &&
             !word(entry, 6) &&
             (!dword(entry, 8) || (dword(entry, 8) == 1 && ((c.pipeForest() && kind == 0x17) ||
                                                            (c.pipeMaze() && (kind == 0x17 || kind == 0x18)))))) {
@@ -1848,9 +1869,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0x5f && !word(entry, 6) && (!dword(entry, 8) || (c.spinRiver() && dword(entry, 8) == 0x1800))) {
             c.launchers.push_back({x + 8, y});
         }
-        // The upright P Switches in 5-A and 5-B are single-use. Both the brick
+        // The upright P Switches in 4-6, 5-A and 5-B are single-use. Both the brick
         // conversion and the switch timer use the shared blue event.
-        if ((c.iceFields() || c.vineRoom()) && kind == 0x42 && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.iceFields() || c.vineRoom() || c.deepSwamp()) && kind == 0x42 && !word(entry, 6) && !dword(entry, 8)) {
             c.sandSwitches.push_back({{x, y, 0}, false, false, true, true});
         }
         // The two underwater caps are inverted, single-use P Switches.

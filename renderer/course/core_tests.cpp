@@ -7296,6 +7296,33 @@ static void firebarMotion() {
     CHECK(!spin.age && hit(36, 0));
 }
 
+static void swimmerMotion() {
+    // Lower the head, then reverse the animation before it finishes.
+    constexpr int u = Body::unit;
+    Course::SwampPath path{};
+    path.points = {{0, 0, u, 0, 0}, {u, 0, u, 0, 1}, {9 * u, 0, u, 0, 2}, {18 * u, 0, 0, 0, 0}};
+    Stage::Dossy d;
+    d.advance(path, true, false);
+    for (int i = 0; i < 8; ++i) {
+        d.advance(path, true, false);
+    }
+    CHECK(d.lowered && d.clip == 2 && d.frame == 8);
+    d.advance(path, true, false);
+    CHECK(!d.lowered && d.reverse && d.clip == 2 && d.frame == 7);
+    for (int i = 0; i < 7; ++i) {
+        d.advance(path, true, false);
+    }
+    CHECK(!d.reverse && !d.clip && !d.frame);
+    // An active boost overrides the raise cue. A second pound during
+    // the boost must not restart its timer.
+    d = {};
+    d.advance(path, true, false);
+    for (int i = 0; i < 10; ++i) {
+        d.advance(path, true, true);
+    }
+    CHECK(!d.lowered && d.clip == 2 && d.boost == 291);
+}
+
 static void logMotion() {
     // WMaruta accelerates faster after crossing speed 0x80. Stepping
     // off restores the line but preserves the roll and its momentum.
@@ -12833,6 +12860,70 @@ static Address eelCrossingRoute(const Cartridge &cart) {
     return level.start().address;
 }
 
+static Address deepSwampRoute(const Cartridge &cart) {
+    Level level(cart, {4, 6, 1});
+    auto &room = level.start();
+    CHECK(room.deepSwamp() && room.swamp && room.swamp->points.size() == 46 && room.poison == 736);
+    CHECK(room.swamp->scale == Body::unit && room.swamp->retryIndex == 31 && !room.webs);
+    CHECK(room.pipePlants.size() == 10 && room.starCoins.size() == 2 && room.ring);
+    CHECK(room.sandSwitches.size() == 1 && room.blueTiles.size() == 33);
+    CHECK(room.redSwitch && room.redSwitch->inverted && room.redTiles.size() == 2);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    unsigned boosts = 0, clips = 0;
+    for (unsigned t = 1; t <= Controls::deepSwampTicks; ++t) {
+        s.step(Controls::deepSwamp(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::deepSwampTicks));
+        CHECK(s.atCheckpoint() == (t >= 3526));
+        CHECK(s.starCoinMask == (t < 1258 ? 0u : t < 4055 ? 1u : t < 5750 ? 3u : 7u));
+        CHECK(s.transfers == (t < 5435 ? 0u : t < 5992 ? 1u : t < 6308 ? 2u : 3u));
+        const auto &d = s.swimmer;
+        CHECK(d.clip < 4 && d.frame < 2 * Course::SwampPath::frames);
+        clips |= 1u << d.clip;
+        boosts += d.boost == 300;
+        if (t == 232) {
+            CHECK(d.started && d.occupied && d.target == 1);
+        } else if (t == 3100) {
+            CHECK(d.lowered && d.clip == 3 && !d.occupied && d.y > *room.poison * Body::unit);
+            CHECK(s.player.grounded && s.player.row() == 672);
+        } else if (t == 5319) {
+            CHECK(s.redTicks == 453 && s.player.grounded && s.player.row() == 640);
+            for (auto cell : room.redTiles) {
+                CHECK(room.terrain.cells[cell.row][cell.column] == Course::redPanel);
+            }
+        }
+        CHECK(s.blueActive == (t >= 3938 && t < 4478));
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(boosts == 3 && clips == 15 && s.stomps == 4 && s.coins == 27);
+    CHECK(s.room().goal && !s.room().goal->secret && !s.sideExits && s.room().viewId == 1);
+    CHECK(s.player.column() == 1560 && s.player.row() == 240);
+
+    // Stay aboard during the dive, then retry and run off after the
+    // checkpoint. Only the second death selects the later path start.
+    s.restart();
+    for (unsigned t = 0; t < 2884; ++t) {
+        s.step(t < 2720 ? Controls::deepSwamp(t) : Controls{0, true});
+        s.dirty.clear();
+    }
+    CHECK(s.dying() && !s.atCheckpoint() && s.deaths == 1);
+    s.restart();
+    for (unsigned t = 0; t < 3725; ++t) {
+        s.step(t < 3465 ? Controls::deepSwamp(t) : Controls{1, true});
+        s.dirty.clear();
+        if (t == 3667) {
+            CHECK(s.atCheckpoint() && s.deaths == 2 && !s.dying() && s.starCoinMask == 1);
+            CHECK(s.player.column() == 2664 && s.player.row() == 672 && !s.swimmer.started);
+        }
+    }
+    CHECK(s.swimmer.target == 32 && s.swimmer.occupied && s.swimmer.x / Body::unit == 2720);
+    return room.address;
+}
+
 static Address bombBridgesRoute(const Cartridge &cart) {
     Level level(cart, {4, 5, 1});
     auto &start = level.start();
@@ -13695,6 +13786,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(eelCrossingRoute(cart));
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
+    clears.push_back(deepSwampRoute(cart));
     clears.push_back(brickRoute(cart));
     clears.push_back(pulseCapsRoute(cart));
     clears.push_back(iceFieldsRoute(cart));
@@ -13730,7 +13822,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=15 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=16 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
@@ -15308,6 +15400,7 @@ int main(int argc, char **argv) {
     whirlpoolMotion();
     firebarMotion();
     burnerCycle();
+    swimmerMotion();
     logMotion();
     skewerMotion();
     whompMotion();
