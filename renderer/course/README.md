@@ -1968,19 +1968,27 @@ The [save test](selector_tests.cpp) checks all three pickups and the handoff to 
 
 ### World 3-B pipe maze
 
-World 3-B uses internal slot `3-5`. The `pipe-maze` replay crosses the checkpoint and reaches the normal flag in 1,871 updates with three coins and no deaths. The separate coverage test enters the red pipe before the checkpoint, jumps into the overhead pipe in the lower room and collects the first Star Coin back outside. Neither sequence changes the linked route.
+World 3-B uses internal slot `3-5`. The `pipe-maze` replay crosses the checkpoint and reaches the normal flag in 1,871 updates with three coins and no deaths. The [`pipe-stars` replay](pipe_stars.hpp) takes 3,475 updates. Small Mario starts without a reserve and carries all three Star Coins to the flag without dying. Both replays use the same controls for the first 792 updates. They leave the linked route unchanged.
+
+1. Before the checkpoint, take the red pipe down. Cross the lower room to the left and jump while holding Up under the ceiling pipe. Jump in the enclosed shaft for the first Star Coin on update 1,467.
+2. Go back down and take the right ceiling pipe to the surface. Jump between the tall pipes before the checkpoint. Kick off the right wall, then the left. Clear the rim and drop onto the second Star Coin on update 2,461. Keep moving right to fall past the hidden block.
+3. Brake before the hanging pipe. Run beneath the last elbow, hop for the third Star Coin on update 2,934 and jump the gap to reach the normal flag.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 3-5
 build/linux/course/g3_course --rom "$rom" --play --route pipe-maze --frames 1871
 build/linux/course/g3_course_tests --verify-pipe-maze "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-pipe-maze "$rom" --scale 4 --compact
+build/linux/course/g3_course --rom "$rom" --play --route pipe-stars --window-height 720
+build/linux/course/g3_course_tests --verify-pipe-stars "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-pipe-stars "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --route pipe-stars --skip-unchanged --runs 3
 build/linux/course/g3_course_core_tests --coverage "$rom"
 ```
 
 The upper room has 29 pipe plants and the lower room has five. [Plant updates](cloud.cpp) and [drawing](models.cpp) share a list of nearby pipe mouths in placement order. The list changes when the camera crosses a 128-pixel boundary. Each plant still has its own activation and retirement checks. Pipe-only levels skip loading Lakitu, his cloud and Spiny models.
 
-The other two Star Coins remain unverified. Projectile timing, camera movement and pixels still need comparison with the DS version.
+At course entry the simulation reserves storage for the largest group of switch blocks and roulette blocks in any one loaded view. The lower room needs one slot. The four transfers reuse that storage. The tests check pickup and checkpoint timing, room transitions, actor coverage and the final result. Projectile timing, camera movement and pixels still need comparison with the DS version.
 
 ### World 3-C jumping fish
 

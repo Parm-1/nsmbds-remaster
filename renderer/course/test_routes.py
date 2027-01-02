@@ -1563,13 +1563,17 @@ pipe_maze = route('pipe-maze')
 assert pipe_maze == route('pipe-maze', '--course', '3-5')
 result = dict(player='3352,480', coins='3', stomps='0', deaths='0', form='small', bonus_lives='0',
               final_course='3-5', final_area='1', cleared='1', checkpoint='1', star_mask='0', pipes='0')
-check_course_result('pipe-maze', result)
-for key in result:
-    try:
-        check_course_result('pipe-maze', dict(result, **{key: 'wrong'}))
-    except SystemExit:
-        continue
-    raise AssertionError(f'Accepted incorrect {key} for pipe-maze')
+pipe_stars = route('pipe-stars')
+assert pipe_stars == route('pipe-stars', '--course', '3-5')
+assert pipe_stars[:792] == pipe_maze[:792]
+for name, expected in [('pipe-maze', result), ('pipe-stars', dict(result, star_mask='7', pipes='4'))]:
+    check_course_result(name, expected)
+    for key in expected:
+        try:
+            check_course_result(name, dict(expected, **{key: 'wrong'}))
+        except SystemExit:
+            continue
+        raise AssertionError(f'Accepted incorrect {key} for {name}')
 
 warp = route('warp-1')
 spare_warp = route('warp-6')
@@ -1960,7 +1964,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (spin_river_secret, 0xdd98d3ea), (sharks, 0xc9a49e57), (shark_shell, 0xc0a51fed),
                        (striders, 0xc0c02657), (mini_striders, 0xb6fcd9c0),
                        (jumping_fish, 0xb8529036),
-                       (pipe_maze, 0x708a64e9), (warp, 0xb6b6e9bb), (spare_warp, 0xbbb92a2e),
+                       (pipe_maze, 0x708a64e9), (pipe_stars, 0xf981b50a), (warp, 0xb6b6e9bb), (spare_warp, 0xbbb92a2e),
                        (snake, 0xa52fe3c2), (snake_run, 0xd8a0d3c1),
                        (eruption, 0xa43852bb), (eruption_run, 0xa2676342),
                        (brigade, 0x8584d095), (brigade_run, 0x3c24c3b8),

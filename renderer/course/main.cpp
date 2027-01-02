@@ -10,6 +10,7 @@
 #include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "mini_haunt.hpp"
+#include "pipe_stars.hpp"
 #include "steer_stars.hpp"
 #include "mini_maze.hpp"
 #include "mini_striders.hpp"
@@ -251,6 +252,7 @@ constexpr Route routes[] = {
      native::miniStridersRelease, native::Reward::Mini},
     {"jumping-fish", Controls::jumpingFish, Controls::jumpingFishTicks, "3-6"},
     {"pipe-maze", Controls::pipeMaze, Controls::pipeMazeTicks, "3-5"},
+    {"pipe-stars", native::pipeStars, native::pipeStarsTicks, "3-5"},
     {"warp-1", Controls::warp, Controls::warpTicks, "1-9"},
     {"warp-2", Controls::warp, Controls::warpTicks, "2-10"},
     {"warp-3", Controls::warp, Controls::warpTicks, "3-10"},
@@ -443,7 +445,7 @@ struct Options {
                         "spin-river-secret, sharks, shark-shell, "
                         "striders, mini-striders, "
                         "jumping-fish, "
-                        "pipe-maze, warp-1 "
+                        "pipe-maze, pipe-stars, warp-1 "
                         "through "
                         "warp-6, mirror, burner, maze, "
                         "rescue, castle-stairs, "
@@ -649,7 +651,7 @@ struct Options {
                        "river|spin-river-"
                        "secret|sharks|shark-shell|"
                        "striders|mini-striders|"
-                       "jumping-fish|pipe-maze|warp-1|"
+                       "jumping-fish|pipe-maze|pipe-stars|warp-1|"
                        "warp-2|"
                        "warp-3|warp-"
                        "4|warp-5|warp-6|"

@@ -10,6 +10,7 @@
 #include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "mini_haunt.hpp"
+#include "pipe_stars.hpp"
 #include "steer_stars.hpp"
 #include "mini_maze.hpp"
 #include "mini_striders.hpp"
@@ -3060,7 +3061,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool miniStridersMode = mode == "--verify-mini-striders";
     bool striders = miniStridersMode || mode == "--verify-striders";
     bool jumpingFish = mode == "--verify-jumping-fish";
-    bool pipeMaze = mode == "--verify-pipe-maze";
+    bool pipeAll = mode == "--verify-pipe-stars";
+    bool pipeMaze = pipeAll || mode == "--verify-pipe-maze";
     bool spareWarp = mode == "--verify-warp-6";
     bool warp = mode == "--verify-warp" || spareWarp;
     bool rescueRun = mode == "--verify-rescue-run";
@@ -3804,8 +3806,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = Controls::jumpingFishTicks;
         controls = Controls::jumpingFish;
     } else if (pipeMaze) {
-        ticks = Controls::pipeMazeTicks;
-        controls = Controls::pipeMaze;
+        ticks = pipeAll ? pipeStarsTicks : Controls::pipeMazeTicks;
+        controls = pipeAll ? pipeStars : Controls::pipeMaze;
     } else if (warp) {
         ticks = spareWarp ? Controls::spareWarpTicks : Controls::warpTicks;
         controls = spareWarp ? Controls::spareWarp : Controls::warp;
@@ -4188,6 +4190,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.player.column() == 1048 && stage.player.row() == 320);
     } else if (pipeMaze) {
         CHECK(stage.cleared() && stage.room().pipeMaze() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.starCoinMask == (pipeAll ? 7 : 0) && stage.transfers == (pipeAll ? 4u : 0u));
+        CHECK(stage.form == Form::Small && !stage.stomps && !stage.alternateExit());
         CHECK(stage.player.column() == 3352 && stage.player.row() == 480 && stage.coins == 3);
     } else if (warp) {
         CHECK(stage.cleared() && !stage.deaths && stage.room().warp && stage.room().warp->world == (spareWarp ? 8u : 5u));
@@ -5174,6 +5178,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-mini-striders",
     "--verify-jumping-fish",
     "--verify-pipe-maze",
+    "--verify-pipe-stars",
     "--verify-warp",
     "--verify-warp-6",
     "--verify-progression",

@@ -1,6 +1,7 @@
 #include "crusher_stars.hpp"
 #include "door_detours.hpp"
 #include "dry_stars.hpp"
+#include "pipe_stars.hpp"
 #include "moray_stars.hpp"
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
@@ -16805,24 +16806,27 @@ static Address pipeMazeRoute(const Cartridge &cart) {
     CHECK(up && down && visits * 2 < s.plants.size() * Controls::pipeMazeTicks);
     CHECK(s.atCheckpoint() && !s.transfers && s.coins == 3 && !s.starCoinMask && s.form == Form::Small);
     CHECK(s.player.column() == 3352 && s.player.row() == 480);
-    // Take the red pipe into the lower room, jump into the overhead
-    // pipe on the left, then collect the first Star Coin on return.
-    static constexpr Controls::Run detour[] = {{258, 0, false, 1}, {90, -1, true}, {6, -1},
-                                               {18, 0, true},      {36, 1},        {6, -1},
-                                               {252, 0, true, -1}, {2, 0},         {40, 0, true}};
+    // Collect the first coin in the enclosed shaft, return to the
+    // checkpoint through both pipes and carry all three coins to the flag.
     s.restart();
-    for (unsigned t = 0; t < 1500; ++t) {
-        s.step(t < 792 ? Controls::pipeMaze(t) : Controls::sprint<detour>(t - 792));
+    const auto toggleCapacity = s.toggles.capacity();
+    for (unsigned t = 1; t <= pipeStarsTicks; ++t) {
+        s.step(pipeStars(t - 1));
         s.dirty.clear();
-        CHECK(!s.dying() && !s.deaths);
-        if (t == 1049) {
-            CHECK(s.room().address.area == 2 && s.transfers == 1 && s.plants.size() == 5);
-        }
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == pipeStarsTicks));
+        CHECK(s.starCoinMask == (t < 1467 ? 0 : t < 2461 ? 1 : t < 2934 ? 3 : 7));
+        CHECK(s.atCheckpoint() == (t >= 2442));
+        unsigned transfers = (t >= 917) + (t >= 1332) + (t >= 1625) + (t >= 2005);
+        CHECK(s.transfers == transfers);
+        CHECK(s.room().address.area == (transfers % 2 ? 2u : 1u));
+        CHECK(s.plants.size() == (transfers % 2 ? 5u : 29u));
+        CHECK(s.toggles.capacity() == toggleCapacity);
         for (auto &actor : models.draw(s, s.camera())) {
             CHECK(gpu.coverage.valid(actor));
         }
     }
-    CHECK(s.room().address.area == 1 && s.transfers == 2 && s.starCoinMask == 1);
+    CHECK(s.coins == 3 && !s.stomps && s.form == Form::Small && !s.alternateExit());
+    CHECK(s.player.column() == 3352 && s.player.row() == 480 && s.goal.timeBonus == 17650);
     return s.room().address;
 }
 

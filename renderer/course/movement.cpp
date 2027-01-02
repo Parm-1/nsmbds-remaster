@@ -365,18 +365,23 @@ Stage::Stage(Course &room, const Level *rooms) : home(&room), course(&room), lev
 void Stage::reserveRoomStorage() {
     // A door replaces the active actors, but undo entries survive transfers.
     // Leave room for ordinary edits alongside a P Switch activation and expiry.
+    // Switch blocks and the optional roulette share one active list.
+    auto toggleCount = [](const Course &room) { return room.toggles.size() + room.roulette.has_value(); };
+    size_t switches = toggleCount(*home);
     size_t coins = home->starCoins.size();
     size_t patrols = home->koopas.size();
     size_t blocks = home->stripBlocks.size();
     size_t tiles = home->blueTiles.size();
     if (level) {
         for (const auto &room : level->areas().subspan(1)) {
+            switches = std::max(switches, toggleCount(*room));
             coins = std::max(coins, room->starCoins.size());
             patrols = std::max(patrols, room->koopas.size());
             blocks = std::max(blocks, room->stripBlocks.size());
             tiles = std::max(tiles, room->blueTiles.size());
         }
     }
+    toggles.reserve(switches);
     starCoins.reserve(coins);
     koopas.reserve(patrols);
     strips.reserve(blocks);
@@ -893,7 +898,6 @@ void Stage::place(const Course::Entrance *entry) {
         liftFlags = course->rails->initialFlags;
     }
     toggles.clear();
-    toggles.reserve(course->toggles.size() + unsigned(course->roulette.has_value()));
     for (auto block : course->toggles) {
         toggles.push_back({block});
     }
