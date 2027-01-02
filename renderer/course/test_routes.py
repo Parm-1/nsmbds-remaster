@@ -1222,6 +1222,19 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for sharks')
 
+shark_shell = route('shark-shell')
+assert shark_shell == route('shark-shell', '--course', '1-6')
+assert shark_shell[:2800] == sharks[:2800]
+result.update(coins='8', form='shell', final_view='1', doors='0', side_exits='0',
+              goal_points='400', goal_one_up='0', seconds='0', time_bonus='9350')
+assert check_course_result('shark-shell', result)[-2:] == ('0', '9350')
+for key in result:
+    try:
+        check_course_result('shark-shell', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for shark-shell')
+
 striders = route('striders')
 assert striders == route('striders', '--course', '3-4')
 result = dict(player='792,224', coins='15', stomps='9', deaths='0', form='small', bonus_lives='0',
@@ -1556,7 +1569,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (brick_run, 0xeb1b2762),
                        (sand_spin, 0xa1d9f3cc),
                        (sand_stars, 0xe4cb6ccb),
-                       (swing_path, 0xe3b71aa0),
+                       (swing_path, 0xd966bacc),
                        (swamp_ride, 0xaf47acc1), (swamp_secret, 0x75ded93f),
                        (cloud_climb, 0xf5477cc6),
                        (eel_crossing, 0xac9f03bb),
@@ -1585,7 +1598,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (pulse_caps, 0xaceac354),
                        (ice_fields, 0x286877cc),
                        (spin_river, 0x225814ec),
-                       (spin_river_secret, 0xdd98d3ea), (sharks, 0xea5ae577),
+                       (spin_river_secret, 0xdd98d3ea), (sharks, 0xc9a49e57), (shark_shell, 0xc0a51fed),
                        (striders, 0xc0c02657),
                        (jumping_fish, 0xb8529036),
                        (pipe_maze, 0x708a64e9), (warp, 0xb6b6e9bb), (spare_warp, 0xbbb92a2e),

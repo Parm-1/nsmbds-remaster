@@ -79,6 +79,7 @@ class Models {
     struct ShellArt {
         std::vector<g3::Actor> attachments;
         g3::Actor slide, item;
+        Rising emerging{};
     };
     std::unique_ptr<ShellArt> shell;
     std::vector<g3::Actor> flyingBlock;
@@ -126,6 +127,7 @@ class Models {
     std::array<std::vector<g3::Actor>, 2> chomp;
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};
     std::array<g3::Actor, 2> toggle{};
+    g3::Actor rouletteFrame{};
     std::unique_ptr<std::array<g3::Actor, 7>> shiftingDecks;
     g3::Actor axle{}, wheelPlatform{}, squareLift{}, jumpBoard{}, shaftLift{};
     std::array<g3::Actor, 2> ironBalls{};

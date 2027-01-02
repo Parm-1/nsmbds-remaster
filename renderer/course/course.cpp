@@ -679,6 +679,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.wavePath.clear();
     c.shiftingLifts = {};
     c.toggles.clear();
+    c.roulette.reset();
     c.jumpBoard.reset();
     c.hoppers.clear();
     c.boomerangBro.reset();
@@ -1140,6 +1141,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         int bottomMargin = rails && kind == 0x52 ? 32 : 0;
         if ((!waterLine && x < c.left - (channel ? 32 : 0)) || y < c.top - margin ||
             x >= c.left + c.width + (channel ? 48 : 0) || y >= c.top + c.height + bottomMargin) {
+            continue;
+        }
+        if (kind == 0xe4) {
+            auto row = dword(entry, 8);
+            require(!c.roulette && !word(entry, 6) && row <= 1, "Unknown roulette block");
+            c.roulette = {x + 8, y + 16, row == 1};
             continue;
         }
         if (c.snakeTower() && kind == 0x2e && !word(entry, 6)) {

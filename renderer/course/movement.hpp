@@ -4435,6 +4435,16 @@ struct ToggleBlock {
     Course::Toggle origin;
     int offset = 0, velocity = 0, scale = Body::unit;
     bool down = false;
+    // Lift switches always have a nonzero event mask. The roulette
+    // block reuses their collision probes without toggling an event.
+    bool roulette() const {
+        return !origin.flag;
+    }
+    std::uint8_t iconTick = 0;
+    Reward prize(bool mini) const {
+        constexpr Reward row[] = {Reward::Mushroom, Reward::Flower, Reward::Star, Reward::Shell};
+        return mini && iconTick >= 30 ? Reward::Mini : row[iconTick / 10];
+    }
     void advance();
 };
 
@@ -6178,6 +6188,7 @@ class Stage {
     void advanceReserve();
     void advanceDrop(Item &item);
     void updateRewards();
+    void updateRoulette(Course::ViewOrigin view);
     void collectCoins(int contactX, int contactY);
     void updateShots(bool available, bool pressed, int direction);
     bool updateKoopas(int viewX, bool afterPlayer, bool run);

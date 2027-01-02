@@ -335,6 +335,45 @@ void miniBranches() {
     }
 }
 
+void rouletteCycle() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 384;
+    room->spawnX = 32;
+    room->spawnY = 64;
+    room->roulette = {104, 96, false};
+    Stage s(*room);
+    CHECK(s.toggles.size() == 1);
+    constexpr Reward row[]{Reward::Mushroom, Reward::Flower, Reward::Star, Reward::Shell};
+    for (unsigned i = 0; i < 40; ++i) {
+        const auto &block = s.toggles.front();
+        CHECK(block.roulette() && block.iconTick == i);
+        CHECK(block.prize(false) == row[i / 10]);
+        CHECK(block.prize(true) == (i >= 30 ? Reward::Mini : row[i / 10]));
+        s.player = {32 * u, 64 * u};
+        s.step({});
+    }
+    CHECK(!s.toggles.front().iconTick);
+    for (bool down : {false, true}) {
+        room->roulette->mini = down;
+        auto &block = s.toggles.front();
+        block.iconTick = 39;
+        block.down = down;
+        block.velocity = 2 * u;
+        for (unsigned t = 1; t < 15; ++t) {
+            s.step({});
+            CHECK(s.toggles.size() == 1 && s.toggles.front().iconTick == 39);
+            CHECK(s.items.empty() && s.liftFlags == 0);
+        }
+        s.step({});
+        CHECK(s.toggles.empty() && room->terrain.cells[5][6] == 0x18);
+        CHECK(s.items.size() == 1 && s.items.front().kind == (down ? Reward::Mini : Reward::Shell));
+        s.restart();
+        CHECK(room->terrain.cells[5][6] == 0 && s.toggles.size() == 1 && s.items.empty());
+    }
+}
+
 void miniWaterSurface() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -692,6 +731,37 @@ void shellPassageCourse(const Cartridge &cart) {
     std::cout << "shell_passage=1-7 secret=1 next=1-9 ticks=" << shellPassageTicks << '\n';
 }
 
+void sharkShellCourse(const Cartridge &cart) {
+    Level water(cart, {1, 6, 1});
+    Stage s(water);
+    CourseProgress saved;
+    for (unsigned t = 0; t < sharkShellTicks; ++t) {
+        s.step(sharkShell(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == sharkShellTicks));
+        CHECK(s.form == (t < 3050 ? Form::Small : Form::Shell));
+        CHECK(s.storedPower() == Reward::None);
+        if (t == 2903) {
+            CHECK(s.starCoinMask == 3 && s.toggles.size() == 1);
+            const auto &block = s.toggles.front();
+            CHECK(block.roulette() && block.velocity && block.prize(false) == Reward::Shell);
+        } else if (t == 2918) {
+            CHECK(s.toggles.empty() && s.items.size() == 1 && s.items.front().kind == Reward::Shell);
+            CHECK(s.room().terrain.cells[26][151] == 0x18);
+        }
+    }
+    CHECK(s.starCoinMask == 7 && s.transfers == 4 && s.goal.timeBonus == 9350);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.next.world == 1 && resume.next.course == 8 && resume.earned() == 3);
+    CHECK(resume.form == Form::Shell && resume.reserve == Reward::None);
+    Level castle(cart, resume.next);
+    resume.enter(s, castle);
+    s.step({});
+    CHECK(s.totalStars() == 3 && s.form == Form::Shell && !s.dying());
+    std::cout << "shark_shell=1-6 earned=3 next=1-8 ticks=" << sharkShellTicks << '\n';
+}
+
 void iceShellCourse(const Cartridge &cart) {
     Level ice(cart, {5, 6, 1});
     Stage s(ice);
@@ -729,6 +799,7 @@ void iceShellCourse(const Cartridge &cart) {
 void miniPipeCourse(const Cartridge &cart) {
     shellPassageCourse(cart);
     iceShellCourse(cart);
+    sharkShellCourse(cart);
     Level level(cart, {1, 4, 1});
     Stage stage(level);
     CHECK(stage.form == Form::Small && stage.storedPower() == Reward::None);
@@ -873,6 +944,7 @@ int main(int argc, char **argv) try {
     allRoutes();
     miniBranches();
     miniWaterSurface();
+    rouletteCycle();
     if (argc == 2) {
         Cartridge cart(argv[1]);
         cartridge(cart);

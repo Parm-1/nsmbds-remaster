@@ -2943,7 +2943,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool iceFields = iceShellMode || mode == "--verify-ice-fields";
     bool riverSecret = mode == "--verify-spin-river-secret";
     bool spinRiver = riverSecret || mode == "--verify-spin-river";
-    bool sharks = mode == "--verify-sharks";
+    bool sharkShellMode = mode == "--verify-shark-shell";
+    bool sharks = sharkShellMode || mode == "--verify-sharks";
     bool striders = mode == "--verify-striders";
     bool jumpingFish = mode == "--verify-jumping-fish";
     bool pipeMaze = mode == "--verify-pipe-maze";
@@ -3588,8 +3589,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = riverSecret ? Controls::spinRiverSecretTicks : Controls::spinRiverTicks;
         controls = riverSecret ? Controls::spinRiverSecret : Controls::spinRiver;
     } else if (sharks) {
-        ticks = Controls::sharkTicks;
-        controls = Controls::sharks;
+        ticks = sharkShellMode ? sharkShellTicks : Controls::sharkTicks;
+        controls = sharkShellMode ? sharkShell : Controls::sharks;
     } else if (striders) {
         ticks = Controls::striderTicks;
         controls = Controls::striders;
@@ -3924,7 +3925,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.player.column() == (riverSecret ? 840 : 1448) && stage.player.row() == (riverSecret ? 496 : 480));
     } else if (sharks) {
         CHECK(stage.cleared() && stage.room().sharkCourse() && stage.atCheckpoint() && !stage.deaths);
-        CHECK(stage.transfers == 4 && stage.starCoinMask == 7 && stage.coins == 9 && !stage.stomps);
+        CHECK(stage.transfers == 4 && stage.starCoinMask == 7 && stage.coins == (sharkShellMode ? 8u : 9u) && !stage.stomps);
+        CHECK(stage.form == (sharkShellMode ? Form::Shell : Form::Small));
+        if (sharkShellMode) {
+            CHECK(stage.storedPower() == Reward::None && stage.goal.points == 400 && stage.goal.timeBonus == 9350);
+        }
         CHECK(stage.player.column() == 744 && stage.player.row() == 224);
     } else if (striders) {
         CHECK(stage.cleared() && stage.room().striderCourse() && stage.atCheckpoint() && !stage.deaths);
@@ -4823,6 +4828,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-spin-river",
     "--verify-spin-river-secret",
     "--verify-sharks",
+    "--verify-shark-shell",
     "--verify-striders",
     "--verify-jumping-fish",
     "--verify-pipe-maze",

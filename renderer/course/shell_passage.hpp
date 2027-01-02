@@ -36,4 +36,45 @@ inline Controls iceShell(unsigned tick) {
         {57, 1, true}, {5, 1}, {65, 1, true}, {25, 1}, {48, 1, true}, {47, 1}, {53, 1, true}, {430, 1}};
     return Controls::sprint<passage>(tick - split);
 }
+
+// World 1-A. The cartridge block supplies the item. No reserve or
+// special starting form is needed.
+constexpr unsigned sharkShellTicks = 6443;
+inline Controls sharkShell(unsigned tick) {
+    constexpr unsigned split = 2800;
+    if (tick < split) {
+        return Controls::sharks(tick);
+    }
+    static constexpr Controls::Run inputs[] = {
+        // Dive under the roulette block and strike the Blue Shell icon.
+        {50, 1, true, -1}, {28, 1, false, -1}, {1, 1, true, -1}, {10, 1, false, -1}, {16, 1, true, -1},
+        // Let the prize catch up, then swim past the first current.
+        {47, -1}, {321, 1}, {10, 1, false, -1}, {10, 1, true, -1}, {10, 1, false, -1}, {10, 1, true, -1},
+        {10, 1, false, -1}, {338, 1, true, -1},
+        // Pass under the low ledge.
+        {3, 1, true, -1}, {10, 0, false, -1}, {10, 0, true, -1}, {10, 0, false, -1}, {10, 1, true, -1},
+        {10, 1, false, -1}, {70, 1, true, -1}, {10, 1, false, -1}, {592, 1, true, -1}, {16, 1, false, -1},
+        {16, 1, true, -1}, {16, 1, false, -1}, {16, 1, true, -1}, {16, 1, false, -1}, {16, 1, true, -1},
+        {16, 1, false, -1}, {16, 1, true, -1}, {16, 1, false, -1}, {102, 1, true, -1}, {6, -1, false, -1},
+        {6, 1, true, -1}, {6, 1, false, -1}, {12, 1, true, -1}, {6, 1, false, -1}, {12, 1, true, -1},
+        {6, 1, false, -1}, {18, 1, true, -1}, {6, 1, false, -1}, {42, 1, true, -1}, {6, 1, false, -1},
+        {14, 1, true, -1},
+        // Double back for the third Star Coin from the right.
+        {8, -1, false, -1}, {8, -1, true, -1}, {8, -1, false, -1}, {8, -1, true, -1}, {8, -1, false, -1},
+        {8, -1, true, -1}, {8, -1, false, -1}, {8, -1, true, -1}, {8, -1, false, -1}, {8, -1, true, -1},
+        {8, -1, false, -1}, {8, -1, true, -1}, {8, -1, false, -1}, {8, -1, true, -1}, {8, -1, false, -1},
+        {8, -1, true, -1},
+        // Swim to the exit pipe.
+        {242, 1, true, -1}, {10, 1, false, -1}, {10, 1, true, -1}, {10, 1, false, -1}, {10, 1, true, -1},
+        {10, 1, false, -1}, {10, 1, true, -1}, {10, 1, false, -1}, {10, 1, true, -1}, {10, 1, false, -1},
+        {10, 1, true, -1}, {10, 1, false, -1}, {10, 1, true, -1}, {10, 1, false, -1}, {295, 1, true, -1},
+        // Release Run on land to climb the steps without sliding.
+        {105, 1, false, 0, false}, {25, 1, true, 0, false}, {8, 1, false, 0, false}, {25, 1, true, 0, false},
+        {8, 1, false, 0, false}, {25, 1, true, 0, false}, {8, 1, false, 0, false}, {25, 1, true, 0, false},
+        {8, 1, false, 0, false}, {25, 1, true, 0, false}, {8, 1, false, 0, false}, {25, 1, true, 0, false},
+        {8, 1, false, 0, false}, {25, 1, true, 0, false}, {8, 1, false, 0, false}, {25, 1, true, 0, false},
+        {8, 1, false, 0, false}, {25, 1, true, 0, false}, {8, 1, false, 0, false}, {25, 1, true, 0, false},
+        {449, 1, false, 0, false}};
+    return Controls::sprint<inputs>(tick - split);
+}
 } // namespace native

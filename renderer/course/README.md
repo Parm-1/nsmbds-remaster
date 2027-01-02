@@ -1222,7 +1222,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --route shell-passage --runs 3
 
 The [Blue Shell replay](shell_passage.hpp) follows the first 3,070 updates of `tower-passage`. It releases the reserve before update 3,070 (counting from zero) and clears in 4,754 updates with two Star Coins, 29 coins and a 20,700-point time bonus. `--print-inputs` exports buttons only. Replaying those inputs interactively also needs the reserve and the R press.
 
-`--shell-reserve` supplies a practice item at a fresh course entrance. Use a new file with `--progress` to save the clear, then omit `--shell-reserve` when resuming. Older builds cannot read a save containing the new form or reserve. Ordinary item acquisition, enemy interactions and slope behavior still need work. The replay checks the native passage and unlock. Original DS timing and appearance remain unverified.
+`--shell-reserve` supplies a practice item at a fresh course entrance. Use a new file with `--progress` to save the clear, then omit `--shell-reserve` when resuming. Older builds cannot read a save containing the new form or reserve. The [World 1-A replay](#world-1-a-shark-passage) earns the form from a roulette block. Other sources of items, enemy interactions and slope behavior still need work. The replay checks the native passage and unlock. Original DS timing and appearance remain unverified.
 
 ### World 1-A shark passage
 
@@ -1233,11 +1233,18 @@ build/linux/course/g3_course --rom "$rom" --play --course 1-6
 build/linux/course/g3_course --rom "$rom" --play --route sharks --frames 5518
 build/linux/course/g3_course_tests --verify-sharks "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-sharks "$rom" --scale 4 --compact
+build/linux/course/g3_course --rom "$rom" --play --route shark-shell --frames 6443
+build/linux/course/g3_course_tests --verify-shark-shell "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-shark-shell "$rom" --scale 4 --compact
 ```
+
+The [`shark-shell` replay](shell_passage.hpp) starts small with an empty reserve. Swim under the roulette block after returning from the island. Strike it when the Blue Shell appears, let the shell catch up on the seabed and approach the third Star Coin from the right. Release Run to climb the steps after the final pipe. This route finishes in 6,443 updates with all three Star Coins, eight regular coins and no deaths. With `--progress` in interactive play, the earned form carries into World 1 Castle.
+
+The [original roulette block](../../src/ov054/roulette_block.cpp) defines two rows. Each cycles through Mushroom, Fire Flower and Star, then Blue Shell or Mini Mushroom. The native block holds each icon for ten updates while near the camera. A hit from below or a ground pound locks the prize. When the bump ends, the block becomes a used tile. The renderer reuses the item sprites and clips the rising prize to the top of the tile. Camera activation, special strikes and exact timing against DS hardware still need comparison.
 
 The `sharks` replay reaches the flag in 5,518 updates with four pipe transfers, all three Star Coins, nine ordinary coins and no deaths. A second test stays underwater, skips the island and reaches the flag in 5,216 updates with the first and third Star Coins. The main replay covers both [shark creators](../../src/ov078/hojiro_creator.cpp) and all four attacks from behind. The [native simulation](shark.cpp) uses the [decomp movement tables](../../src/ov078/hojiro.cpp). It reserves the shark list at room entry and shares a single set of swim poses across the actors. The bubble bumpers use the same collision and recoil as the moray course.
 
-The replay checks one path. Ambush timing, the underwater random sequence, tilted collision and defeat effects can differ from the DS. Flying item blocks are still missing. The Vulkan tests compare the port's full and incremental render paths. Matching DS footage has not been verified.
+Ambush timing, the underwater random sequence, tilted collision and defeat effects can differ from the DS. Flying item blocks are still missing. The Vulkan tests compare the port's full and incremental render paths. Matching DS footage has not been verified.
 
 ### World 2-A spinning pads
 

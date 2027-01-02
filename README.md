@@ -34,6 +34,8 @@ The [World 2 Tower bonus room](renderer/course/README.md#world-2-tower-rail-fram
 
 In the [World 1 Tower](renderer/course/README.md#world-1-tower-hidden-passage), jump through the upper gap in the moving-block room. The ceiling pipe returns to the upper shaft. The `tower-passage` replay takes this shortcut, beats Bowser Jr. and continues toward World 1-4. For the red flag, start with `--play --course 1-7 --shell-reserve`. Release the Blue Shell in the hidden room and break through to the right pipe to unlock the World 1 cannon. The practice option supplies the item.
 
+To earn a Blue Shell during play, start [World 1-A](renderer/course/README.md#world-1-a-shark-passage) with `--play --course 1-6`. Swim under the roulette block after the island and hit it when the shell appears. Catch it and keep it through the flag to carry the form into World 1 Castle. The `shark-shell` replay starts small with an empty reserve.
+
 [World 2-3](renderer/course/README.md#world-2-3-secret-exit) has two verified exits. Hit the ceiling switch while the sewer is flooded to reach the high passage. The red flag opens World 2-A (slot 2-7). The normal exit continues to World 2-4.
 
 Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) with `--play --course 5-8` or press Enter after 5-3. Lure the Broozers into punching through the bricks, climb the stairwell and ride the lift to the normal exit. Watch from the entrance with `--route manor --frames 4945` or replay the first 26 clears with `--route manor-run --frames 105504`. For the secret flag, use `--route manor-secret`. It follows the hidden vine from the main hall, takes the alternate lift and collects the third Star Coin before opening the route to the World 5 cannon. Use `--route manor-stars` for all three Star Coins and the secret flag. The shorter `shaft` replay begins inside the second area.
@@ -335,6 +337,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`cloud-stars`](renderer/course/README.md#world-2-2) | World 2-2 with Lakitu’s cloud, both cannons and all three Star Coins | 4,353 |
 | [`spin-river`](renderer/course/README.md#world-2-a-spinning-pads) | World 2-A through the submerged passage | 2,877 |
 | [`spin-river-secret`](renderer/course/README.md#world-2-a-spinning-pads) | World 2-A via the upper pipe with all three Star Coins | 2,943 |
+| [`shark-shell`](renderer/course/README.md#world-1-a-shark-passage) | World 1-A from Small to Blue Shell, all three Star Coins and no deaths | 6,443 |
 | [`sharks`](renderer/course/README.md#world-1-a-shark-passage) | World 1-A through the island room with all three Star Coins | 5,518 |
 | [`striders`](renderer/course/README.md#world-3-a-water-striders) | World 3-A through the upper pipe room to the flag | 3,656 |
 | [`jumping-fish`](renderer/course/README.md#world-3-c-jumping-fish) | World 3-C through the overhead pipe with three Star Coins | 3,103 |

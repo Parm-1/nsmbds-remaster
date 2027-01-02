@@ -12488,7 +12488,7 @@ static Address tideRoute(const Cartridge &cart, bool linked) {
         swimming += s.swimming;
         pipe += s.pipe() != Pipe::None;
     }
-    CHECK(hash == (linked ? 0x096c03fau : 0xfb7cd6ecu));
+    CHECK(hash == (linked ? 0x5e1132a4u : 0x641abcaau));
     CHECK(swimming == (linked ? 889u : 902u) && pipe == (linked ? 434u : 437u));
     CHECK(views == 3 && s.transfers == 2 && launches == 1 && s.atCheckpoint() && !s.canAdvance());
     CHECK(s.player.column() == 2536 && s.player.row() == 208 && s.goal.timeBonus == (linked ? 20750 : 20800));
@@ -12663,7 +12663,7 @@ static Address peteyRoute(const Cartridge &cart, bool linked) {
         }
     }
     CHECK(longestChain == 5);
-    CHECK(hash == (linked ? 0x8abf0a7eu : 0xd5fe7ba2u));
+    CHECK(hash == (linked ? 0x391900ccu : 0xde63eb1au));
     CHECK(s.room().peteyRoom() && s.atCheckpoint() && s.doors == 1 && s.starCoinMask == 1);
     CHECK(s.petey.phase == Petey::Victory && s.petey.damage == 90 && s.stomps == 13);
     CHECK(s.goal.timeBonus == 20150 && !s.remainingFixed() && !s.canAdvance());

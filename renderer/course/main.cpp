@@ -195,6 +195,7 @@ constexpr Route routes[] = {
     {"ice-shell", native::iceShell, native::iceShellTicks, "5-6", 0, native::Form::Small, native::iceShellReleaseTick},
     {"spin-river", Controls::spinRiver, Controls::spinRiverTicks, "2-7"},
     {"spin-river-secret", Controls::spinRiverSecret, Controls::spinRiverSecretTicks, "2-7"},
+    {"shark-shell", native::sharkShell, native::sharkShellTicks, "1-6"},
     {"sharks", Controls::sharks, Controls::sharkTicks, "1-6"},
     {"striders", Controls::striders, Controls::striderTicks, "3-4"},
     {"jumping-fish", Controls::jumpingFish, Controls::jumpingFishTicks, "3-6"},
@@ -366,7 +367,7 @@ struct Options {
                         "pulse-caps, "
                         "ice-fields, ice-shell, "
                         "spin-river, "
-                        "spin-river-secret, sharks, "
+                        "spin-river-secret, sharks, shark-shell, "
                         "striders, "
                         "jumping-fish, "
                         "pipe-maze, warp-1 "
@@ -573,7 +574,7 @@ struct Options {
                        "ice-fields|ice-shell|"
                        "spin-"
                        "river|spin-river-"
-                       "secret|sharks|"
+                       "secret|sharks|shark-shell|"
                        "striders|"
                        "jumping-fish|pipe-maze|warp-1|"
                        "warp-2|"

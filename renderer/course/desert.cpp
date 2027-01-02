@@ -235,10 +235,12 @@ void ToggleBlock::advance() {
     if (!velocity && !offset) {
         return;
     }
-    velocity = std::max(-2 * unit, velocity - (down ? 0x480 : 0x400));
+    bool fast = down && !roulette();
+    velocity = std::max(-2 * unit, velocity - (fast ? 0x480 : 0x400));
     offset += velocity;
-    int step = down ? 0xe0 : 0x80;
-    scale = std::clamp(scale + (velocity > 0 ? step : -step), unit, 0x1480);
+    int step = fast ? 0xe0 : 0x80;
+    bool growing = down && roulette() ? velocity < 0 : velocity > 0;
+    scale = std::clamp(scale + (growing ? step : -step), unit, 0x1480);
     if (offset <= 0) {
         offset = velocity = 0;
         scale = unit;

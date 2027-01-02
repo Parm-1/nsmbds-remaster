@@ -1650,6 +1650,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     bool hasStarCoins = false;
     unsigned palettes = 0;
     bool hasBurners = false, crouch = false, icy = false;
+    bool roulette = false, shellPrize = false;
     bool launches = false, bones = false, largeBones = false, checkpoints = false, cannons = false, doors = false,
          fight = false, maskedFight = false;
     bool rollingShots = false;
@@ -1694,6 +1695,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         linkedCourses += at != &level;
         for (auto &room : at->areas()) {
             hasStarCoins |= !room->starCoins.empty();
+            if (room->roulette) {
+                roulette = true;
+                shellPrize |= !room->roulette->mini;
+            }
             launches |= !room->launchers.empty();
             if (room->warp) {
                 warpWorld = room->warp->world;
@@ -1929,7 +1934,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                     (room->rails ? room->rails->starts.size() : 0) + 7 * room->dryBridge() + 2 * room->shiftingShaft() +
                     room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
                     (room->frameTower() ? 2 : 1) * room->netPanels.size() + 2 * room->sparks.size() +
-                    room->toggles.size() + room->cannons.size() + 2 * room->swings.size() + 7 * room->pulleys.size() +
+                    room->toggles.size() + 2 * room->roulette.has_value() + room->cannons.size() +
+                    2 * room->swings.size() + 7 * room->pulleys.size() +
                     (room->ring ? 9 : 0) + 3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) +
                     spikedParts + 2 * room->hoppers.size() + room->kabombs.size() +
                     (room->kabombs.empty() ? 0 : 10) + 3 * (room->boomerangBro.has_value() + room->brothers.size()) +
@@ -1957,6 +1963,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     auto headBank = Model::upload(gpu, headData, 0x8000, 0x2000);
     Model enemy(gpu, cart.file(FILE_ENEMY_KURIBO_NSBMD), 0, 0x10000, 0x4000);
     Cache cache;
+    // The seesaw ends at 0x17400. Use at most two 16x16 textures
+    // from the gap so long linked runs still fit below the flags.
+    if (roulette) {
+        cache.spriteBase -= shellPrize ? 512 : 256;
+    }
     // Each joint key adds about 1,020 vertices across both player sizes.
     // Reserve in units of 1,024 vertices, rounding up the larger banks
     // (88 carry keys, 28 swimming carry keys). Allow for shared props
@@ -1966,7 +1977,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     cache.vertices.reserve(1024 * vertexBlocks);
     std::vector<std::uint8_t> shellData;
     std::optional<Model> shellModel;
-    if (withShell) {
+    if (withShell || shellPrize) {
         // ShellModel::TryInitModelRenderObject uses the player's own shell
         // bank. Leave it and the extra joint keys out of ordinary loads.
         shellData = unpack(cart.file(0x6dd));
@@ -4265,6 +4276,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             out[i] = cache.quad(tex, palette, i + 1);
         }
     };
+    // RouletteBlock::DrawObject uses slot 9 table 5 entry 8 for the
+    // border. All but one icon already exist in the item atlas.
+    if (roulette) {
+        rouletteFrame = cache.quad(cache.sprite(gpu, blocks, 0x10 * 128, 16, 16, true), 1);
+        if (shellPrize) {
+            rising(shell->emerging, cache.sprite(gpu, contents, 0xe * 128), 0);
+        }
+    }
     rising(mushroom, cap, 0);
     // ContentObject kind 13 uses frame 20 in OAM table 7.
     rising(mini, cache.sprite(gpu, contents, 0x1c * 128), 1);
@@ -7262,8 +7281,19 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             if (x < -10 || x > 266 || y < -10 || y > 220) {
                 continue;
             }
-            auto &draw = visible.emplace_back(toggle[block.velocity != 0 || block.offset != 0]);
             float shiftY = (block.down ? block.offset : -block.offset) / float(Body::unit);
+            if (block.roulette()) {
+                auto reward = block.prize(stage.room().roulette->mini);
+                auto &icon = visible.emplace_back(reward == Reward::Shell    ? shell->emerging.back()
+                                                  : reward == Reward::Mini   ? mini.back()
+                                                  : reward == Reward::Star   ? star.back()
+                                                  : reward == Reward::Flower ? flower.back()
+                                                                             : mushroom.back());
+                icon.anchor = {float(x), y + shiftY, 1, 0.46f};
+                icon.paletteShift += shift;
+            }
+            auto &draw = visible.emplace_back(block.roulette() ? rouletteFrame
+                                                               : toggle[block.velocity != 0 || block.offset != 0]);
             draw.scaleY = block.scale / float(Body::unit);
             draw.anchor = {float(x), y + shiftY + 8 * (draw.scaleY - 1), draw.scaleY, 0.45f};
             draw.paletteShift += shift;
@@ -7290,6 +7320,10 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             continue;
         }
         if (item.kind == Reward::Shell && shell) {
+            if (item.rise) {
+                sprite(shell->emerging[rows - 1], item.body, 1, 0.5f);
+                continue;
+            }
             auto [sx, sy] = item.scale();
             auto draw = shell->item;
             sx *= draw.scaleY;

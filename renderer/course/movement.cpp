@@ -843,9 +843,12 @@ void Stage::place(const Course::Entrance *entry) {
         liftFlags = course->rails->initialFlags;
     }
     toggles.clear();
-    toggles.reserve(course->toggles.size());
+    toggles.reserve(course->toggles.size() + unsigned(course->roulette.has_value()));
     for (auto block : course->toggles) {
         toggles.push_back({block});
+    }
+    if (auto &at = course->roulette; at && course->terrain.cells[at->y / 16 - 1][at->x / 16] != 0x18) {
+        toggles.push_back({{at->x, at->y, 0}});
     }
     squares.clear();
     pathWiggler = {};
@@ -1040,7 +1043,7 @@ void Stage::place(const Course::Entrance *entry) {
                               !course->placedCoins.empty() || !snails.empty() || course->webs ||
                               !course->wigglers.empty() || course->hasBombs() || !ceilingSpinies.empty() ||
                               !drawbridges.empty();
-    roomRules.lavaOrSwitches = course->lava || course->ring || !course->toggles.empty();
+    roomRules.lavaOrSwitches = course->lava || course->ring || !toggles.empty();
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse() || course->dryHall());
     roomRules.chute = roomRules.sewer || course->redSwitch;
@@ -5800,7 +5803,9 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
     }
     if (controlled && !toggles.empty()) {
         for (auto &block : toggles) {
-            block.advance();
+            if (!block.roulette()) {
+                block.advance();
+            }
             auto [cx, bottom, flag] = block.origin;
             int left = (cx - 9) * unit, right = (cx + 8) * unit;
             int edge = bottom * unit + (block.down ? block.offset : -block.offset);
@@ -10778,8 +10783,9 @@ Controls Controls::swingPath(unsigned tick) {
                                      {5, 1},        {15, 1, true},     {55, 1},       {5, 0},        {35, 1, true},
                                      {15, -1},      {10, -1, true},    {10, 0, true}, {10, 0},       {5, -1},
                                      {5, -1, true}, {29, 1, false, 1}, {215, 1},      {60, 1, true}, {6, 1},
-                                     {84, 1, true}, {156, 1},          {18, -1},      {66, 1, true}, {8, 1},
-                                     {52, 1, true}, {48, 1},           {12, 1, true}, {42, 1},       {18, 1, true},
+                                     {84, 1, true}, {156, 1},          {18, -1},      {66, 1, true}, {5, 1},
+                                     {7, 1, true},  {29, 1},           {7, 1, true},  {60, 1},
+                                     {12, 1, true}, {42, 1},       {18, 1, true},
                                      {24, 1},       {12, 1, true},     {42, 1},       {12, 1, true}, {36, 1},
                                      {18, 1, true}, {18, 1},           {24, 1, true}, {30, 1},       {6, 1, true},
                                      {42, 1},       {6, 1, true},      {64, 1},       {60, 1, true}, {16, -1, true},
@@ -14811,7 +14817,8 @@ Body Bump::pose() const {
 void Stage::storePower(Reward power) {
     // StorePowerIfStoredAllows for the supported stock powers.
     if (reserveBox.power == Reward::None || (reserveBox.power == Reward::Mushroom && power == Reward::Flower) ||
-        (power == Reward::Mini && reserveBox.power != Reward::Mini)) {
+        (power == Reward::Mini && reserveBox.power != Reward::Mini) ||
+        (power == Reward::Shell && reserveBox.power != Reward::Shell)) {
         reserveBox = {power, reserveStore};
     }
 }
@@ -14883,6 +14890,32 @@ void Stage::advanceDrop(Item &item) {
             }
         }
     }
+}
+
+// RouletteBlock::AdvanceCycleIcon holds each of four icons for
+// ten updates. Freeze the selected prize throughout the bump. At
+// settlement the terrain becomes the permanent collision surface.
+void Stage::updateRoulette(Course::ViewOrigin view) {
+    auto &block = toggles.back();
+    const auto &at = *course->roulette;
+    if (!block.velocity && !block.offset) {
+        if (at.x >= int(view.x) - 32 && at.x < int(view.x) + 288 &&
+            at.y >= int(view.y) - 32 && at.y < int(view.y) + 224) {
+            if (++block.iconTick == 40) {
+                block.iconTick = 0;
+            }
+        }
+        return;
+    }
+    block.advance();
+    if (block.velocity || block.offset) {
+        return;
+    }
+    int x = at.x * unit, y = at.y * unit;
+    auto prize = block.prize(at.mini);
+    replace(x, y - tileSize, 0x18);
+    items.push_back({{x, y}, prize, tileSize});
+    toggles.pop_back();
 }
 
 void Stage::updateRewards() {
@@ -15001,7 +15034,7 @@ void Stage::updateRewards() {
                 }
                 break;
             case Reward::Flower:
-                if (form == Form::Fire) {
+                if (form == Form::Fire || form == Form::Shell) {
                     storePower(item.kind);
                 } else {
                     requested = Form::Fire;
@@ -16430,6 +16463,9 @@ void Stage::step(Controls input) {
     }
     if (!items.empty() || !bumps.empty()) {
         updateRewards();
+    }
+    if (!toggles.empty() && toggles.back().roulette()) {
+        updateRoulette(old);
     }
     if (snow.buried) {
         snow.control(input, p.grounded);

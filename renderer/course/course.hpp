@@ -1170,6 +1170,13 @@ struct Course {
         unsigned flag;
     };
     std::vector<Toggle> toggles;
+    // Sprite 228. A2DE places at most one in a view. The second
+    // row awards a Mini Mushroom in place of the Blue Shell.
+    struct Roulette {
+        int x, y;
+        bool mini;
+    };
+    std::optional<Roulette> roulette;
     std::optional<Spawn> jumpBoard, shaftLift;
     // ShiftingLift has a separate placement for a checkpoint restart.
     std::array<Spawn, 2> shiftingLifts{};
