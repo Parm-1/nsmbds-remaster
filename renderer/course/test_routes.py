@@ -98,6 +98,15 @@ for changed in (dict(star_mask='3'), dict(checkpoint='0'), dict(cleared='1')):
 
 rescue_result = dict(maze_result, player='864,416', final_area='3', doors='9', cleared='1',
                      seconds='0', time_bonus='32700', total_star_coins='3')
+stairs_result = dict(rescue_result, star_mask='5', total_star_coins='2', time_bonus='33050')
+assert check_course_result('castle-stairs', stairs_result)[-2:] == ('0', '33050')
+try:
+    check_course_result('castle-stairs', rescue_result)
+except SystemExit:
+    pass
+else:
+    raise AssertionError('Accepted a three-coin result for the staircase bypass')
+
 for name, result in [('rescue', rescue_result),
                      ('rescue-run', dict(rescue_result, coins='39', form='fire', bonus_lives='10',
                                          total_star_coins='52'))]:
@@ -1136,6 +1145,16 @@ assert turntable_house == route('turntable-house', '--course', '4-8')
 result = dict(player='1576,224', coins='15', stomps='0', deaths='0', form='small', bonus_lives='0',
               final_course='4-8', final_area='3', final_view='0', cleared='1', checkpoint='0',
               star_mask='2', pipes='2', doors='2', side_exits='0', time_bonus='15300')
+ghost_return = route('ghost-return')
+assert ghost_return == route('ghost-return', '--course', '4-8')
+assert ghost_return[:288] == turntable_house[:288] and ghost_return[1112:] == turntable_house[356:]
+check_course_result('ghost-return', dict(result, doors='4', time_bonus='15150'))
+try:
+    check_course_result('ghost-return', result)
+except SystemExit:
+    pass
+else:
+    raise AssertionError('Accepted an omitted Ghost House round trip')
 check_course_result('turntable-house', result)
 for key in result:
     try:
@@ -1494,6 +1513,9 @@ for world, slot, target in [(1, 9, 5), (2, 10, 5), (3, 10, 6), (4, 11, 7), (5, 1
         raise AssertionError(f'Accepted incorrect {key} for {name}')
 
 rescue = route('rescue')
+castle_stairs = route('castle-stairs')
+assert castle_stairs == route('castle-stairs', '--course', '8-12')
+assert castle_stairs[:5722] == rescue[:5722] and castle_stairs[6188:] == rescue[6494:]
 rescue_run = route('rescue-run')
 assert rescue[:len(maze)] == maze and rescue_run == snake_run + rescue
 yard_stars = route('graveyard-stars')
@@ -1783,6 +1805,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (dodge, 0xf0c253d4), (dodge_run, 0xe475ed70),
                        (doorway, 0x7a88fc40), (doorway_run, 0x046dfc7c),
                        (loft, 0x1e458410), (loft_run, 0xae63488c),
+                       (ghost_return, 0x2a164c81), (castle_stairs, 0x8cb79078),
                        (tower_stars, 0xef58b065),
                        (tower3, 0x7f4f363b), (tower3_run, 0x6c9941e7),
                        (reef, 0x44f9ee69), (reef_run, 0x807b112b),

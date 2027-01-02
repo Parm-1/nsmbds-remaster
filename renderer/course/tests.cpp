@@ -1,3 +1,4 @@
+#include "door_detours.hpp"
 #include "test_scene.hpp"
 #include "course_session.hpp"
 #include "mini_castle.hpp"
@@ -2931,7 +2932,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool swingCastle = mode == "--verify-swing-castle";
     bool frameTower = mode == "--verify-frame-tower";
     bool tinyHaunt = mode == "--verify-mini-haunt";
-    bool turntableHouse = tinyHaunt || mode == "--verify-turntable-house";
+    bool ghostLoop = mode == "--verify-ghost-return";
+    bool turntableHouse = ghostLoop || tinyHaunt || mode == "--verify-turntable-house";
     bool fingerSecret = mode == "--verify-finger-house-secret";
     bool dipRoom = mode == "--verify-finger-dip";
     bool fingerStarsMode = mode == "--verify-finger-stars";
@@ -2970,7 +2972,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool spareWarp = mode == "--verify-warp-6";
     bool warp = mode == "--verify-warp" || spareWarp;
     bool rescueRun = mode == "--verify-rescue-run";
-    bool rescue = rescueRun || mode == "--verify-rescue";
+    bool castleSteps = mode == "--verify-castle-stairs";
+    bool rescue = castleSteps || rescueRun || mode == "--verify-rescue";
     bool maze = rescue || mode == "--verify-maze";
     bool burner = mode == "--verify-burner";
     bool mirror = maze || burner || mode == "--verify-mirror";
@@ -3603,6 +3606,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (tinyHaunt) {
         ticks = miniHauntTicks;
         controls = miniHaunt;
+    } else if (ghostLoop) {
+        ticks = native::ghostReturnTicks;
+        controls = native::ghostReturn;
     } else if (turntableHouse) {
         ticks = Controls::turntableHouseTicks;
         controls = Controls::turntableHouse;
@@ -3696,6 +3702,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (warp) {
         ticks = spareWarp ? Controls::spareWarpTicks : Controls::warpTicks;
         controls = spareWarp ? Controls::spareWarp : Controls::warp;
+    } else if (castleSteps) {
+        ticks = native::castleStairsTicks;
+        controls = native::castleStairs;
     } else if (rescue) {
         ticks = rescueRun ? Controls::rescueRunTicks : Controls::rescueTicks;
         controls = rescueRun ? Controls::rescueRun : Controls::rescue;
@@ -3907,9 +3916,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(next && next->world == 4 && next->course == 11);
     } else if (turntableHouse) {
         CHECK(stage.cleared() && !stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
-        CHECK(stage.doors == 2 && stage.transfers == 2 && !stage.stomps && stage.room().address.area == 3);
+        CHECK(stage.doors == (ghostLoop ? 4u : 2u) && stage.transfers == 2 && !stage.stomps && stage.room().address.area == 3);
         CHECK(!stage.room().viewId && !stage.room().goal->secret && stage.starCoinMask == 2 && stage.coins == 15);
-        CHECK(stage.player.column() == 1576 && stage.player.row() == 224 && stage.goal.timeBonus == 15300);
+        CHECK(stage.player.column() == 1576 && stage.player.row() == 224 && stage.goal.timeBonus == (ghostLoop ? 15150 : 15300));
     } else if (fingerHouse) {
         CHECK(stage.cleared() && !stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
         CHECK(!stage.transfers && !stage.stomps && stage.room().address.area == 3);
@@ -4075,7 +4084,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.warp.phase == WorldCannon::Hidden && stage.camera().wipePhase() == g3::Camera::blackPhase);
     } else if (rescue) {
         CHECK(stage.room().finalArena() && stage.cleared() && !stage.deaths && stage.doors == 9);
-        CHECK(stage.starCoinMask == 7 && stage.castle.clearedTiles == 20 && stage.player.row() == 416);
+        CHECK(stage.starCoinMask == (castleSteps ? 5u : 7u) && stage.castle.clearedTiles == 20 && stage.player.row() == 416);
     } else if (maze) {
         CHECK(!stage.cleared() && !stage.deaths && stage.atCheckpoint() && stage.doors == 8);
         CHECK(stage.room().finalMaze() && stage.form == Form::Super && stage.starCoinMask == 7);
@@ -5005,6 +5014,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-frame-tower",
     "--verify-mini-haunt",
     "--verify-turntable-house",
+    "--verify-ghost-return",
     "--verify-finger-house",
     "--verify-finger-dip",
     "--verify-finger-stars",
@@ -5044,6 +5054,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-warp-6",
     "--verify-progression",
     "--verify-rescue",
+    "--verify-castle-stairs",
     "--verify-rescue-run",
     "--verify-snake",
     "--verify-snake-run",

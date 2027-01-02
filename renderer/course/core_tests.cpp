@@ -1,3 +1,4 @@
+#include "door_detours.hpp"
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
 #include "mini_detours.hpp"
@@ -7137,6 +7138,50 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.room().address.area == 1 && !s.goal.timeBonus && !s.cleared() && !s.atCheckpoint());
     for (int x = 47; x <= 60; ++x) {
         CHECK(arena.terrain.cells[28][x] != 0);
+    }
+}
+
+static void doorDetours(const Cartridge &cart) {
+    {
+        Level level(cart, {4, 8, 1});
+        Stage s(level);
+        for (unsigned t = 0; t < ghostReturnTicks; ++t) {
+            s.step(ghostReturn(t));
+            CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == ghostReturnTicks));
+            if (t >= 471 && t < 858) {
+                CHECK(s.room().address.area == 2 && s.room().viewId == 1 && s.doors == 1);
+                if (t == 678) {
+                    CHECK(s.player.column() == 1193 && s.player.row() == 1008);
+                }
+            } else if (t == 858) {
+                CHECK(s.room().address.area == 1 && !s.room().viewId && s.doors == 2);
+                CHECK(s.player.column() == 928 && s.player.row() == 752);
+            }
+            s.dirty.clear();
+        }
+        CHECK(!s.alternateExit() && s.doors == 4 && s.transfers == 2 && s.starCoinMask == 2);
+        CHECK(s.ticks == 4781 && s.goal.timeBonus == 15150);
+    }
+    {
+        Level level(cart, {8, 12, 1});
+        Stage s(level);
+        for (unsigned t = 0; t < castleStairsTicks; ++t) {
+            s.step(castleStairs(t));
+            CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == castleStairsTicks));
+            if (t >= 5900 && t < 6300) {
+                CHECK(s.room().address.area == 1 && s.room().viewId == 7 && s.doors == 7);
+                if (t == 5900) {
+                    CHECK(s.player.column() == 2104 && s.player.row() == 1264);
+                } else if (t == 6188) {
+                    CHECK(s.player.column() == 2493 && s.player.row() == 1168);
+                }
+            } else if (t == 6300) {
+                CHECK(s.room().address.area == 2 && !s.room().viewId && s.doors == 8);
+            }
+            s.dirty.clear();
+        }
+        CHECK(s.room().finalArena() && s.atCheckpoint() && s.starCoinMask == 5 && s.doors == 9);
+        CHECK(s.ticks == 8119 && s.goal.timeBonus == 33050 && s.castle.clearedTiles == 20);
     }
 }
 
@@ -16857,6 +16902,7 @@ static void courseCoverage(const Cartridge &cart) {
     relaySecretRoute(cart);
     towerPassageRoute(cart);
     wheelBonusRoute(cart);
+    doorDetours(cart);
     skywayStarRoute(cart);
     skywaySecretRoute(cart);
     manorStarsRoute(cart);

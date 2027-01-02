@@ -2002,6 +2002,13 @@ python3 -B renderer/course/benchmark.py --rom "$rom" --player build/linux/course
 
 ## World 8 final bridge and rescue
 
+For the staircase shortcut, keep going right after collecting the first Star Coin and returning to the hall. Take the right door, climb three steps in area 1, view 7 and press Up to leave. This path skips the second Star Coin. The `castle-stairs` replay picks up the third in the maze and completes the rescue in 306 fewer input updates than `rescue`. That difference comes from the route.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route castle-stairs --window-height 720
+build/linux/course/g3_course_tests --verify-castle-stairs "$rom" --scale 4 --compact
+```
+
 Press Up at the red door at the end of the maze. Run down the hall, jump onto the higher floor and approach the pot. When control returns, move left to make space. Run right, jump over Bowser Jr., then take a longer jump over Bowser and land on top of the switch. A side contact stops the player. After the bridge falls, the ledge above the switch breaks and Peach descends.
 
 ```sh
@@ -2014,6 +2021,7 @@ build/linux/course/g3_course_core_tests --benchmark-rescue "$rom"
 | Replay | Start | Ticks | Clears | Coins | Star Coins | Final form |
 |---|---|---:|---:|---:|---:|---|
 | `rescue` | Final castle | 10,827 | 1 | 6 | 3 | Super |
+| `castle-stairs` | Final castle | 10,521 | 1 | 6 | 2 | Super |
 | `rescue-run` | World 1-1 | 227,692 | 49 | 39 | 52 | Fire |
 
 The linked route carries Super form into the castle. It takes the same inputs as the standalone replay and picks up a Fire Flower in the rotating room. Both end at (864, 416) with nine doors, no deaths and a 32,700-point time bonus. Use `--verify-rescue-run` for the full linked graphics comparison. The shorter verification covers every frame from the castle entrance.
@@ -3210,6 +3218,17 @@ build/linux/course/g3_course_tests --verify-turntable-house "$rom" --scale 4 --c
 ```
 
 The replay finishes with 15 coins, the second Star Coin and no deaths. The [turntables](../../src/ov118/w_turntable.cpp) share five arm poses. Vulkan rotates each platform using the current heading. The CPU samples the [Balloon Boo](../../src/ov071/balloon_teresa.cpp) joint heights at load time so headless replays can check collisions without rendering. Star Coin 1, the optional side room and exact DS timing remain unverified.
+
+#### Lower door round trip
+
+Stay on the ground as you pass under the first group of platforms. Press Up at the door at the bottom. In the side room, walk right, turn around, and press Up at the same door. Back in the hall, jump twice to get up to the first turntable. The `ghost-return` replay follows the regular route from there. It passes through four doors and two pipes, gets the second Star Coin and clears the normal exit in 6,244 input updates.
+
+This tests the round trip through area 2, view 1. The switch and the four [hanging blocks](../../src/ov098/hanging_strip_block.cpp) in the side room still need native behavior. This replay does not reach the first Star Coin.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route ghost-return --window-height 720
+build/linux/course/g3_course_tests --verify-ghost-return "$rom" --scale 4 --compact
+```
 
 ### World 4 Ghost House secret exit
 

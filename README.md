@@ -92,7 +92,7 @@ To play the tower, use `--play --course 3-8`. Launch from the middle pipe, hold 
 
 In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The `coast` route collects four coins and takes the overhead pipe back to dry land. The `coast-stars` replay visits the underwater bonus room and uses a reserve Mushroom to reach the third Star Coin. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
 
-Starting from area 1 loads all 268 views. Native gameplay tests exercise 266 of them. Two views remain in cartridge slots 4-8 and 8-12. The tests collect 171 of 240 distinct Star Coins across attempts and clear 47 of 80 coin-bearing courses with all three in one run. Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
+Native tests now step all **268 views in 176 areas**. The last two are the [World 4 Ghost House side room](renderer/course/README.md#world-4-ghost-house) and the [final castle staircase](renderer/course/README.md#world-8-final-bridge-and-rescue). A view counts after one gameplay update. This includes direct starts and targeted tests. For example, the Ghost House replay returns through the door and leaves the hanging-block puzzle unfinished. Tests have collected 171 of 240 distinct Star Coins across attempts and kept 168 through a clear. Of 80 courses with Star Coins, 47 have a verified three-coin clear. Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
 
 ### Required ROM
 
@@ -267,6 +267,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`bomb-bridges`](renderer/course/README.md#world-4-5-bob-ombs-and-drawbridges) | World 4-5 through the cave to the flag | 3,095 |
 | [`deep-swamp`](renderer/course/README.md#world-4-6-deep-swamp) | World 4-6 through the bonus pipe with all three Star Coins | 7,014 |
 | [`turntable-house`](renderer/course/README.md#world-4-ghost-house) | World 4 Ghost House, normal exit and second Star Coin | 5,488 |
+| [`ghost-return`](renderer/course/README.md#world-4-ghost-house) | World 4 Ghost House, lower door round trip and normal exit | 6,244 |
 | [`mini-haunt`](renderer/course/README.md#world-4-ghost-house-secret-exit) | World 4 Ghost House in Mini form, Star Coins 2 and 3 and the red flag to the cannon | 5,475 |
 | [`frame-tower`](renderer/course/README.md#world-4-tower) | World 4 Tower, first Star Coin and boss clear | 3,867 |
 | [`swing-castle`](renderer/course/README.md#world-4-castle) | World 4 Castle, switch, boss and key | 5,189 |
@@ -379,6 +380,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`jumping-fish`](renderer/course/README.md#world-3-c-jumping-fish) | World 3-C through the overhead pipe with three Star Coins | 3,103 |
 | [`pipe-maze`](renderer/course/README.md#world-3-b-pipe-maze) | World 3-B from the entrance to the normal flag | 1,871 |
 | [`rescue`](renderer/course/README.md#world-8-final-bridge-and-rescue) | World 8 final castle through the bridge fight and rescue | 10,827 |
+| [`castle-stairs`](renderer/course/README.md#world-8-final-bridge-and-rescue) | World 8 final castle via the right staircase, first and third Star Coins | 10,521 |
 | [`rescue-run`](renderer/course/README.md#world-8-final-bridge-and-rescue) | World 1-1 through 49 native clears | 227,692 |
 | [`shaft`](renderer/course/README.md#world-5-ghost-house-lifts) | World 5 Ghost House alternate lift to the secret flag | 2,786 |
 | [`glide`](renderer/course/README.md#world-5-3-ice-hills) | World 5-3 through the normal flag | 2,312 |

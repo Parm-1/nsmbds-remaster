@@ -1,4 +1,5 @@
 #include "course_session.hpp"
+#include "door_detours.hpp"
 #include "progress.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
@@ -201,6 +202,7 @@ constexpr Route routes[] = {
     {"bomb-battery", Controls::bombBattery, Controls::bombBatteryTicks, "7-5"},
     {"bomb-battery-secret", Controls::bombBatterySecret, Controls::bombBatterySecretTicks, "7-5"},
     {"mini-haunt", native::miniHaunt, native::miniHauntTicks, "4-8", 0, native::Form::Mini},
+    {"ghost-return", native::ghostReturn, native::ghostReturnTicks, "4-8"},
     {"turntable-house", Controls::turntableHouse, Controls::turntableHouseTicks, "4-8"},
     {"frame-tower", Controls::frameTower, Controls::frameTowerTicks, "4-9"},
     {"swing-castle", Controls::swingCastle, Controls::swingCastleTicks, "4-10"},
@@ -245,6 +247,7 @@ constexpr Route routes[] = {
     {"mirror", Controls::mirror, Controls::mirrorTicks, "8-12"},
     {"burner", Controls::burner, Controls::burnerTicks, "8-12"},
     {"maze", Controls::maze, Controls::mazeTicks, "8-12"},
+    {"castle-stairs", native::castleStairs, native::castleStairsTicks, "8-12"},
     {"rescue", Controls::rescue, Controls::rescueTicks, "8-12"},
     {"rescue-run", Controls::rescueRun, Controls::rescueRunTicks, "1-1", 48},
     {"snake", Controls::snake, Controls::snakeTicks, "8-10"},
@@ -406,7 +409,7 @@ struct Options {
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, mini-cistern, cistern-stars, cistern-run, crusher-tower, crusher-tower-run, "
                         "sand-spin, sand-stars, swing-path, swamp-ride, swamp-secret, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, bomb-passage, bomb-stars, "
-                        "deep-swamp, bomb-battery, mini-battery, mega-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, mini-haunt, "
+                        "deep-swamp, bomb-battery, mini-battery, mega-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, ghost-return, mini-haunt, "
                         "finger-house, "
                         "finger-house-secret, finger-dip, finger-stars, sky-pipes, "
                         "wave-ride, steer, cloud-rails, "
@@ -426,7 +429,7 @@ struct Options {
                         "pipe-maze, warp-1 "
                         "through "
                         "warp-6, mirror, burner, maze, "
-                        "rescue, "
+                        "rescue, castle-stairs, "
                         "rescue-run, "
                         "snake, snake-run, "
                         "eruption, mini-eruption, "
@@ -613,7 +616,7 @@ struct Options {
                        "volcano|volcano-"
                        "run|brigade|brigade-run|eruption|mini-eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|bomb-passage|bomb-stars|deep-swamp|bomb-battery|mini-battery|mega-battery|bomb-battery-secret|stone-"
-                       "thunder-castle|tower|frame-tower|swing-castle|turntable-house|mini-haunt|finger-house|finger-house-secret|finger-dip|finger-stars|"
+                       "thunder-castle|tower|frame-tower|swing-castle|turntable-house|ghost-return|mini-haunt|finger-house|finger-house-secret|finger-dip|finger-stars|"
                        "sky-pipes|wave-"
                        "ride|steer|"
                        "cloud-rails|"
@@ -634,7 +637,7 @@ struct Options {
                        "warp-3|warp-"
                        "4|warp-5|warp-6|"
                        "mirror|burner|"
-                       "maze|rescue|rescue-run|snake|snake-"
+                       "maze|rescue|castle-stairs|rescue-run|snake|snake-"
                        "run|"
                        "ice-"
                        "gate|shaft|"
