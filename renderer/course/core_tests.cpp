@@ -6371,7 +6371,12 @@ static void wheelBonusRoute(const Cartridge &cart) {
         CHECK(!s.dying() && !s.deaths && s.cleared() == (i + 1 == wheelBonusTicks));
         CHECK(s.room().address.area == (i < 2246 ? 1u : i < 3681 ? 2u : i < 4360 ? 1u : 3u));
         CHECK(s.starCoinMask == (i < 3267 ? 0u : 2u));
-        if (i == 2246) {
+        if (i == 2009 || i == 2051) {
+            // On both jumps the repeat timer expires while falling. The
+            // first slide step uses full gravity, even at this low speed.
+            CHECK(s.player.vy == 0xd80);
+            CHECK(s.player.y == (i == 2009 ? 2169344 : 1884672));
+        } else if (i == 2246) {
             CHECK(s.door.paired && s.door.exitWait == 163 && s.player.column() == 320 && s.player.row() == 1472);
         } else if (i == 2409) {
             // Holding Up must wait through the post-door lockout. Returning

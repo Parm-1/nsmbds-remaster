@@ -16849,7 +16849,12 @@ void Stage::step(Controls input) {
     } else {
         // An established slide under a low overhang lasts until the
         // foot sensor is within one tile of the floor.
-        bool towardWall = !wallCooldown && input.direction;
+        // In the wheel room the player can reach the opposite wall
+        // before the repeat timer expires. Persistent contact feeds
+        // the next step, which decrements the timer before gravity.
+        bool heldWall = wallCooldown == 1 && p.x == before.x && !p.vx && before.vx * input.direction > 0 &&
+                        course->wheelRoom();
+        bool towardWall = (!wallCooldown || heldWall) && input.direction;
         // The one-way landings in the vertical sewer shafts break a
         // wall slide within one tile, just as the solid floor does.
         bool landingBelow = roomRules.lowLanding && (flags(p.x, p.y + tileSize) & 0x80000000u);

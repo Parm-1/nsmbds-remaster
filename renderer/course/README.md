@@ -1507,7 +1507,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3
 
 The [rail follower](../../src/ov088/w_negi.cpp) starts on contact. The native loader traces each rail once. Collision and drawing read the same fixed-point position. The two lifts share a three-quad frame and one rotating hub mesh. The eight-update pause at a reversal includes the first blocked update.
 
-A separate clean-boot melonDS run tested the approach, lower door and an idle wait in the bonus room. Counting the first Tower update as zero, the player changes rooms at 2,246 and the countdown resumes at 2,410. Both agree with the native trace. During wall jumps at updates 2,009–2,069 the vertical position differs by up to 3/16 pixel. The full climb, upper exit and boss sequence have native replay coverage only.
+A separate clean-boot melonDS run tested the approach, lower door and an idle wait in the bonus room. Counting the first Tower update as zero, the player changes rooms at 2,246 and the countdown resumes at 2,410. Both agree with the native trace. Position, velocity, countdown and pickups agree through update 2,410 after accounting for the eight coins carried into the Tower. In the wheel room, the wall contact check includes the last tick of the jump cooldown because the next movement step decrements that timer before applying slide gravity. The full climb, upper exit and boss sequence have native replay coverage only.
 
 ### World 2-5
 
