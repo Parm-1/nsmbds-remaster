@@ -4374,11 +4374,11 @@ struct Body {
     }
 };
 
-enum class Form { Small, Super, Fire, Mini = 4, Shell = 5 };
+enum class Form { Small, Super, Fire, Mega, Mini = 4, Shell = 5 };
 constexpr bool largeBody(Form form) {
-    return form == Form::Super || form == Form::Fire || form == Form::Shell;
+    return form == Form::Super || form == Form::Fire || form == Form::Shell || form == Form::Mega;
 }
-enum class Reward { None, Mushroom, Flower, Star, Life, Coin, Boo, Mini, Shell };
+enum class Reward { None, Mushroom, Flower, Star, Life, Coin, Boo, Mini, Shell, Mega };
 
 // A_jiku rotates about one pivot. The four platform centres are
 // quarter turns of a single radius vector, all in fixed12 pixels.
@@ -6187,6 +6187,7 @@ class Stage {
     void storePower(Reward power);
     void advanceReserve();
     void advanceDrop(Item &item);
+    void advanceMega(Controls input);
     void updateRewards();
     void updateRoulette(Course::ViewOrigin view);
     void collectCoins(int contactX, int contactY);
@@ -6652,8 +6653,12 @@ public:
         int x = 0, y = 0, target = 0; // screen space at release, fixed12
     } flag;
     Form form = Form::Small;
+    unsigned megaTimer = 0;
     unsigned transform = 0, protection = 0, star = 0, extraLives = 0;
     float verticalScale() const;
+    bool megaScale() const {
+        return form == Form::Mega || (transform && previous == Form::Mega);
+    }
     bool firePalette() const;
     Reward storedPower() const {
         return reserveBox.power;

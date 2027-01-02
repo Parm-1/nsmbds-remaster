@@ -297,6 +297,7 @@ class Models {
         std::array<std::vector<g3::Actor>, 3> parts;
     };
     std::unique_ptr<BombPoses> bombs;
+    std::array<std::vector<g3::Actor>, 2> megaMushroom;
     std::vector<g3::Actor> ceilingWalk;
     g3::Actor ceilingShell{}, bridgeLeaf{};
     void drawCave(const Stage &, g3::Camera);

@@ -487,7 +487,7 @@ void Stage::respawn(Form initial) {
     placedCoinMask.reset();
     afterStomp = false;
     starCoinMask = savedStars;
-    growthDelay = recovery = transform = protection = star = 0;
+    growthDelay = recovery = transform = protection = star = megaTimer = 0;
     requested = form = previous = initial;
     place(course->find(retryRoom ? course->checkpoint->entry : home->spawnId));
 }
@@ -14157,6 +14157,13 @@ void Stage::strike(int x, int y, unsigned info) {
             }
             reward = Reward::Boo;
             break;
+        case CONTENT_GIANT:
+            // This bonus room has no enemies or moving platforms.
+            if (!course->bombBattery() || course->address.area != 3) {
+                return;
+            }
+            reward = Reward::Mega;
+            break;
         case CONTENT_TINY:
             reward = Reward::Mini;
             break;
@@ -14794,10 +14801,28 @@ void Stage::changeForm(Form target) {
     jumping = false;
     jumpChain = 0;
     transform = SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES;
+    if (form == Form::Mega) {
+        transform = megaGrow;
+        megaTimer = megaDuration;
+        player.vx = player.vy = 0;
+        crouched = false;
+        star = protection = 0;
+    } else if (previous == Form::Mega) {
+        transform = megaShrink;
+        protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE;
+    }
     fireMotion = {};
 }
 
 float Stage::verticalScale() const {
+    constexpr float giant = float(gPowerRecordRow3.mScale) / gPowerRecordRows1256.mScale;
+    if (form == Form::Mega) {
+        float start = float(powerRecord(previous).mScale) / gPowerRecordRows1256.mScale;
+        return giant + (start - giant) * transform / megaGrow;
+    }
+    if (previous == Form::Mega && transform) {
+        return 1.f + (giant - 1.f) * transform / megaShrink;
+    }
     if (!transform) {
         return form == Form::Mini ? 10.f / 18 : 1.f;
     }
@@ -14843,7 +14868,7 @@ void Stage::storePower(Reward power) {
 }
 
 bool Stage::useReserve() {
-    if (reserveBox.power == Reward::None || reserveBox.timer || dying() || transform || recovery || growthDelay ||
+    if (form == Form::Mega || reserveBox.power == Reward::None || reserveBox.timer || dying() || transform || recovery || growthDelay ||
         requested != form || goal.phase != Finish::Playing || pipe() != Pipe::None || transit.wait || door.entering ||
         door.exitWait || cannon.phase != Cannon::Free) {
         return false;
@@ -14946,6 +14971,32 @@ void Stage::updateRewards() {
             return false;
         }
         ++item.age;
+        if (item.kind == Reward::Mega) {
+            // ContentObject adds the collider late in the growth clip,
+            // holds the standing pose, then hops away from the player.
+            if (item.age < megaContact) {
+                return false;
+            }
+            constexpr unsigned holdEnd = 80 + CONTENT_ANIMATION_HOLD_FRAMES;
+            if (item.age > holdEnd) {
+                if (item.age == holdEnd + 1) {
+                    b.vx = b.x < p.x ? -unit : unit;
+                }
+                b.vy = std::min(4 * unit, b.vy + 0x300);
+                move<Probes::BothFeet>(b);
+                if (b.grounded) {
+                    b.vy = -2 * unit;
+                    b.vx = b.x < p.x ? -unit : unit;
+                }
+            }
+            auto bounds = playerRect(form);
+            if (requested == form && std::abs(p.x - b.x) < bounds.halfWidth + 14 * unit &&
+                std::abs(p.y - bounds.y - (b.y - tileSize)) < bounds.halfHeight + tileSize) {
+                requested = Form::Mega;
+                return true;
+            }
+            return false;
+        }
         if (item.kind == Reward::Coin) {
             b.vy += 0x300;
             b.y += b.vy;
@@ -15111,6 +15162,8 @@ void Stage::updateRewards() {
             auto &item = items.emplace_back(
                 Item{{b.x, bump.homeY - riseSpeed, 0, -riseSpeed}, Reward::Mushroom, tileSize - riseSpeed, 1});
             item.motion = Item::Motion::Active;
+        } else if (bump.reward == Reward::Mega) {
+            items.push_back({{b.x, bump.homeY - tileSize}, bump.reward, 0});
         } else if (bump.reward != Reward::None && bump.reward != Reward::Coin) {
             items.push_back({{b.x, bump.homeY}, bump.reward, tileSize});
         }
@@ -15212,7 +15265,7 @@ void Stage::updateStarCoins() {
     using Phase = StarCoin::Phase;
     // RefreshColliderFromPowerTable uses the object contact rectangle.
     // The taller head probe is for solid tiles. Hip attacks lower the box.
-    auto body = playerRect(form);
+    auto body = form == Form::Mega ? gPowerBoundsRectRow3 : playerRect(form);
     if (pound.phase != GroundPound::Phase::None) {
         body.y = body.halfHeight = form == Form::Small ? 0x5800 : body.halfHeight / 2;
     }
@@ -15618,7 +15671,7 @@ void Stage::die() {
     requested = form;
     transit = {};
     pound = {};
-    growthDelay = recovery = transform = protection = star = 0;
+    growthDelay = recovery = transform = protection = star = megaTimer = 0;
     ++deaths;
     deathTicks = 1;
     player.y -= 2 * unit;
@@ -16173,6 +16226,92 @@ bool Stage::advanceEncounter(Controls input) {
     return false;
 }
 
+// The giant has a separate acceleration record and a 105-pixel body.
+// Sweep only the leading edges after the first update. The room has no
+// moving obstacles, so the interior remains empty until the next step.
+void Stage::advanceMega(Controls input) {
+    constexpr auto bounds = gPowerBoundsRectRow3;
+    constexpr int half = bounds.halfWidth, tall = 2 * bounds.halfHeight;
+    auto &p = player;
+    int oldX = p.x;
+    auto obstacle = [&](int x, int y) {
+        // Also enforce the side walls above the highest visible tiles.
+        if (x < course->left * unit || x >= (course->left + course->width) * unit) {
+            return true;
+        }
+        unsigned info = flags(x, y);
+        if ((info & 0xffff0000) == Course::coinFlags) {
+            addCoin();
+            replace(x, y, 0);
+            return false;
+        }
+        // The chamber walls and transport pipes use the upper pipe
+        // variants. Keep those solid, including their outside end caps.
+        bool pipe = (info & 0xffff0000) == 0x1010000 &&
+                    (!(info & 32) || ((info & 63) == 63 && x >= (course->left + 32) * unit &&
+                                      x < (course->left + course->width - 48) * unit));
+        if (pipe || (info & (brick | block)) || ((info & solid) && course->terrain.cells[y >> 16][x >> 16] == 0x18)) {
+            replace(x, y, 0);
+            return false;
+        }
+        return bool(info & solid);
+    };
+    if (megaTimer == megaDuration) {
+        for (int x = (p.x - half) & -tileSize; x < p.x + half; x += tileSize) {
+            for (int y = (p.y - tall) & -tileSize; y < p.y; y += tileSize) {
+                obstacle(x, y);
+            }
+        }
+    }
+    int target = input.direction * (input.run ? gPowerRecordRow3.mRunSpeed : gPowerRecordRow3.mNoRunSpeed);
+    int acceleration = flatAcceleration(p.vx, input, p.grounded);
+    p.vx += std::clamp(target - p.vx, -acceleration, acceleration);
+    if (input.direction) {
+        facing = input.direction;
+    }
+    if (p.vx) {
+        int edge = p.x + p.vx + (p.vx > 0 ? half - 1 : -half);
+        bool hit = false;
+        for (int y = (p.y - tall) & -tileSize; y < p.y; y += tileSize) {
+            hit |= obstacle(edge, y);
+        }
+        if (hit) {
+            p.x = (edge & -tileSize) + (p.vx > 0 ? -half : tileSize + half);
+            p.vx = 0;
+        } else {
+            p.x += p.vx;
+        }
+    }
+    if (p.x != oldX) {
+        followHall(p.x, oldX, p.vx);
+    }
+    if (p.grounded && input.jump && !held) {
+        p.vy = -gPowerRecordRow3.mJumpSpeed;
+    }
+    // A stationary, grounded player can reuse the last floor contact.
+    if (!p.grounded || p.vx || p.vy || megaTimer == megaDuration) {
+        p.vy = gravity(form, p.vy, input.jump);
+        int edge = p.y + p.vy - (p.vy < 0 ? tall : 1);
+        bool hit = false;
+        for (int x = (p.x - half) & -tileSize; x < p.x + half; x += tileSize) {
+            hit |= obstacle(x, edge);
+        }
+        p.grounded = hit && p.vy >= 0;
+        if (hit) {
+            p.y = (edge & -tileSize) + (p.grounded ? 0 : tileSize + tall);
+            p.vy = 0;
+        } else {
+            p.y += p.vy;
+        }
+    }
+    stride += std::abs(p.vx);
+    held = input.jump;
+    runHeld = input.run;
+    if (!--megaTimer) {
+        changeForm(Form::Super);
+    }
+}
+
 void Stage::step(Controls input) {
     // Music continues through model changes and pipe reveals.
     if (roomRules.opening) {
@@ -16435,8 +16574,12 @@ void Stage::step(Controls input) {
     // Uncollected coins share one turn value. Latch it here so pauses
     // freeze their poses even when ticks advances for another handler.
     spinningTurn = ticks & 63;
-    if (movingCoins || (starCoinBands & pickupBand(player.column()))) {
+    if (movingCoins || (starCoinBands & pickupBand(player.column())) || form == Form::Mega) {
         updateStarCoins();
+    }
+    if (form == Form::Mega) {
+        advanceMega(input);
+        return;
     }
     if (roomRules.passages && cannon.phase == Cannon::Free && pound.phase == GroundPound::Phase::None &&
         enterPassage(input)) {

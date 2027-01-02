@@ -505,7 +505,13 @@ for name in ['SLOT_PLAYER_NO_GRAVITY_FRAMES', 'SLOT_PLAYER_JUMP_CHAIN_FRAMES', '
              'SLOT_PLAYER_PIPE_DISTANCE_PER_CALL', 'SLOT_PLAYER_HORIZONTAL_KEY_FRAMES_LIMIT',
              'SLOT_PLAYER_PIPE_ENTER_HALF_WIDTH', 'SLOT_PLAYER_EXIT_INVULNERABLE_TIMER', 'SLOT_PLAYER_POWER_LOSS_INVULNERABLE']:
     parts.append(select(player_header, rf'^#define {name} \w+$'))
+parts.append('constexpr unsigned megaDuration = ' + select(player, r'SetColorTimer\(mOwnerSlot, (0x\w+)\);') + ';')
+parts.append('constexpr unsigned megaGrow = ' + select(player, r'mPowerScaleTarget - mPowerScale\) / (\d+);') + ';')
+parts.append('constexpr unsigned megaShrink = ' + select(player, r'mPowerScalePerCall = scaleDistance / (\d+);') + ';')
 content = (root / 'src/ov010/content_object.cpp').read_text()
+parts.append(select(content, r'^#define CONTENT_ANIMATION_HOLD_FRAMES \w+$'))
+mega_contact = select(content, r'mFramePosition \+ 0x1000\) & -0x1000\) == (0x\w+)\) \{\s+mCollider.AddToColliderList')
+parts.append(f'constexpr unsigned megaContact = {mega_contact} >> 12;')
 coin_ticks = select(content, r'BOOL ContentObject::AdvanceRiseAndAddCoin\(\) \{.*?mStepTimer = (\d+);')
 parts.append(f'constexpr unsigned coinRiseTimer = {coin_ticks};')
 countdown = (root / 'src/ov010/countdown_timer.cpp').read_text()
@@ -528,7 +534,7 @@ for state in ['GrowToNormal', 'ResetScale', 'Fall']:
 intro = select(content, r'^#define CONTENT_DROP_IN_INTRO_FRAMES (\w+)')
 parts.append(f'constexpr unsigned reserveStore = {store}, reserveRelease = {release}, dropIntro = {intro};')
 items = (root / 'include/ov010/content_object.h').read_text()
-for name in ['CONTENT_TINY', 'CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_COIN_PER_HIT',
+for name in ['CONTENT_GIANT', 'CONTENT_TINY', 'CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_COIN_PER_HIT',
              'CONTENT_EMITTER_TIMER', 'CONTENT_NONE', 'CONTENT_INVINCIBLE',
              'CONTENT_GROW_TILE_TRAIL', 'CONTENT_TRIPLE_EMITTERS', 'CONTENT_TRIPLE_EMITTERS_WITH_SOUND']:
     parts.append(select(items, rf'^#define {name} \w+$'))
@@ -559,7 +565,7 @@ for source, names in [(reactive,
                        ['gHanabiMoveVelocityXByFacing', 'gHanabiIgnitedVelocityXByFacing']),
                       ((root / 'src/ov054/w_yougan.cpp').read_text().replace(' __attribute__((aligned(4)))', ''),
                        ['gSlotKinds', 'gSlotVelocityY', 'gSlotVelocityX', 'gSlotVelocityIndices', 'gSlotOffsetX']),
-                      (stats, ['gPowerRecordRow4', 'gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
+                      (stats, ['gPowerRecordRow3', 'gPowerRecordRow4', 'gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
                       (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables', 'gPowerChangeScaleRows']),
                       ((root / 'src/ov087/water_current.cpp').read_text(),
                        ['gPushByDistance', 'gParticleSwayOffsets', 'gParticleStartSpeedsVertical', 'gParticleStartOffsets']),
@@ -567,7 +573,7 @@ for source, names in [(reactive,
                       (goal, ['gGoalFlagScores']),
                       (star, ['gStarCoinBitByIndex']),
                       ((root / 'src/ov010/slot_player_value_tables.cpp').read_text(),
-                       ['gPowerBoundsRectRow4', 'gPowerBoundsRectRow0', 'gPowerBoundsRectRows1256',
+                       ['gPowerBoundsRectRow3', 'gPowerBoundsRectRow4', 'gPowerBoundsRectRow0', 'gPowerBoundsRectRows1256',
                         'gUphillInputSpeedPerCallTable', 'gUphillNoInputSpeedPerCallTable',
                         'gNotUphillInputSpeedPerCallTable', 'gNotUphillNoInputSpeedPerCallTable']),
                       (contact, ['gTopSlopeProfiles', 'gUndersideProfiles', 'gSlopeClassByShape', 'gSlopeClassScales',

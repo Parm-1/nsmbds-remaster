@@ -1023,11 +1023,24 @@ for key in result:
 bomb_battery = route('bomb-battery')
 battery_secret = route('bomb-battery-secret')
 mini_battery = route('mini-battery')
+mega_battery = route('mega-battery')
+assert mega_battery[:1800] == mini_battery[:1800] and len(mega_battery) == 4930
+assert mega_battery == route('mega-battery', '--course', '7-5')
+assert mega_battery[3439:] == bomb_battery[1060:1780] + bomb_battery[1740:]
 assert mini_battery[:938] == bomb_battery[:938] and len(mini_battery) == 3688
 assert mini_battery == route('mini-battery', '--course', '7-5')
 mini_exit = dict(maze_exit, player='5128,496', coins='18', stomps='6', final_course='7-5',
                  checkpoint='0', star_mask='5', total_star_coins='2', time_bonus='16850')
 assert check_course_result('mini-battery', mini_exit)[-2:] == ('0', '16850')
+mega_exit = dict(mini_exit, coins='21', stomps='9', form='small', star_mask='7', total_star_coins='3',
+                 goal_points='200', time_bonus='15450')
+assert check_course_result('mega-battery', mega_exit)[-2:] == ('0', '15450')
+for field in mega_exit:
+    try:
+        check_course_result('mega-battery', dict(mega_exit, **{field: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {field} for mega-battery')
 for field in mini_exit:
     try:
         check_course_result('mini-battery', dict(mini_exit, **{field: 'wrong'}))

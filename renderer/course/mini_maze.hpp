@@ -46,4 +46,26 @@ inline Controls miniBattery(unsigned tick) {
     };
     return Controls::sprint<inputs>(tick - fork);
 }
+
+constexpr unsigned megaBatteryTicks = 4930;
+inline Controls megaBattery(unsigned tick) {
+    constexpr unsigned fork = 1800, rejoin = 3439;
+    if (tick < fork) {
+        return miniBattery(tick);
+    }
+    static constexpr Controls::Run inputs[] = {
+        // Brake above the gap, walk under the question block and catch the mushroom.
+        {21, 1}, {30, -1}, {110, 0}, {30, 1}, {45, 0}, {22, 0, true}, {112, 0}, {25, 1}, {81, 0},
+        // Break the divider, clear the ledge and drop into the alcove.
+        {100, -1}, {8, -1, true}, {74, -1}, {24, 1}, {12, 1, true},
+        // Run back to the exit. Jump onto the lip after shrinking.
+        {682, 1}, {16, 1, true}, {247, 1},
+    };
+    if (tick < rejoin) {
+        return Controls::sprint<inputs>(tick - fork);
+    }
+    // Repeat the approach to the last coin through the damage pause.
+    unsigned t = tick - rejoin;
+    return Controls::bombBattery(t + (t < 720 ? 1060 : 1020));
+}
 } // namespace native

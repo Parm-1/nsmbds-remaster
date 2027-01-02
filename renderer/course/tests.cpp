@@ -2917,7 +2917,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloudClimb = mode == "--verify-cloud-climb";
     bool eelCrossing = mode == "--verify-eel-crossing";
     bool batterySecret = mode == "--verify-bomb-battery-secret";
-    bool miniBatteryMode = mode == "--verify-mini-battery";
+    bool megaBatteryMode = mode == "--verify-mega-battery";
+    bool miniBatteryMode = megaBatteryMode || mode == "--verify-mini-battery";
     bool bombBattery = batterySecret || miniBatteryMode || mode == "--verify-bomb-battery";
     bool thunderCastle = mode == "--verify-thunder-castle";
     bool swingCastle = mode == "--verify-swing-castle";
@@ -3541,8 +3542,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = Controls::eelCrossingTicks;
         controls = Controls::eelCrossing;
     } else if (miniBatteryMode) {
-        ticks = miniBatteryTicks;
-        controls = miniBattery;
+        ticks = megaBatteryMode ? megaBatteryTicks : miniBatteryTicks;
+        controls = megaBatteryMode ? megaBattery : miniBattery;
     } else if (bombBattery) {
         ticks = batterySecret ? Controls::bombBatterySecretTicks : Controls::bombBatteryTicks;
         controls = batterySecret ? Controls::bombBatterySecret : Controls::bombBattery;
@@ -3809,6 +3810,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 4 && !stage.sideExits);
         CHECK(stage.starCoinMask == 7 && stage.coins == 26 && stage.stomps == 1);
         CHECK(stage.player.column() == 680 && stage.player.row() == 240);
+    } else if (megaBatteryMode) {
+        CHECK(stage.room().bombBattery() && stage.cleared() && !stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.transfers == 2 && stage.starCoinMask == 7 && stage.coins == 21 && stage.stomps == 9);
+        CHECK(stage.form == Form::Small && stage.storedPower() == Reward::None && stage.goal.timeBonus == 15450);
     } else if (miniBatteryMode) {
         CHECK(stage.room().bombBattery() && stage.cleared() && !stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.transfers == 2 && stage.starCoinMask == 5 && stage.coins == 18 && stage.stomps == 6);
@@ -4885,6 +4890,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-eel-crossing",
     "--verify-bomb-battery",
     "--verify-mini-battery",
+    "--verify-mega-battery",
     "--verify-bomb-battery-secret",
     "--verify-thunder-castle",
     "--verify-swing-castle",

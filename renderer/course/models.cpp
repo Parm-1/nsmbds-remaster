@@ -1669,7 +1669,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     bool hasChomp = false, hasBarrels = false, hasGrowingBlocks = false;
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasTornadoes = false,
          hasPosts = false, hasBlueSwitch = false;
-    bool hasBombs = false, hasCeilingSpinies = false, hasDrawbridge = false;
+    bool hasMega = false, hasBombs = false, hasCeilingSpinies = false, hasDrawbridge = false;
     bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false, hasWiggler = false, hasRide = false;
     int swimmerScale = 0;
     bool hasSpinyFish = false;
@@ -1746,6 +1746,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             hasMoray |= bool(room->morays);
             hasWeb |= bool(room->webs);
             hasBombs |= room->hasBombs();
+            hasMega |= room->bombBattery() && room->address.area == 3;
             hasCeilingSpinies |= !room->ceilingSpinies.empty();
             hasDrawbridge |= !room->drawbridges.empty();
             hasRide |= !room->wavePath.empty();
@@ -2420,6 +2421,22 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         shell.shape(p, 0, 0, 0, 0xf0000);
         ceilingShell = cache.append(p, 1.f);
         ceilingShell.yaw = true;
+    }
+    if (hasMega) {
+        // ContentObject shares one texture between the reveal and idle clips.
+        auto data = unpack(cart.file(0x5a2).subspan(4));
+        auto motion = unpack(cart.file(0x5a1).subspan(4));
+        Model model(gpu, data, 0, 0x4c000, 0x15600);
+        constexpr unsigned parents[]{0, 0, 1, 2, 3, 4};
+        for (unsigned i = 0; i < megaMushroom.size(); ++i) {
+            auto clip = Resource{motion}.at(20).item(i);
+            auto &frames = megaMushroom[i];
+            frames.resize(clip.u16(4));
+            bakeClip(frames, clip, Pose::View::Front, parents, true, [&](Pose &p) {
+                model.shape(p, 3, 0, 0, 0xf0000);
+                return cache.append(p, 0x700 / 4096.f);
+            });
+        }
     }
     if (hasBombs) {
         // LoadBombheiFiles uses compressed models. All three clips share a
@@ -6667,7 +6684,11 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                     add(attachment, p, sign, depth);
                 }
             }
-            add(pose, p, stage.form == Form::Mini ? sign * (10.f / 18) : sign, depth);
+            float width = stage.form == Form::Mini ? 10.f / 18 : 1.f;
+            if (stage.megaScale()) {
+                width = pose.scaleY;
+            }
+            add(pose, p, sign * width, depth);
         }
     }
     if (auto &goal = stage.room().goal; goal && goal->x - int(view.x) < 288) {
@@ -7347,6 +7368,13 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         }
         if (item.kind == Reward::Coin) {
             sprite(coin[(item.age / 3) % 4], item.body, 1, 0.38f);
+            continue;
+        }
+        if (item.kind == Reward::Mega) {
+            auto &intro = megaMushroom[0];
+            auto &idle = megaMushroom[1];
+            auto t = item.age;
+            add(t < intro.size() ? intro[t] : idle[(t - intro.size()) % idle.size()], item.body, 1, 0.38f, 40);
             continue;
         }
         int rows = (16 * Body::unit - item.rise) >> 12;

@@ -897,6 +897,54 @@ void miniWigglerPassage(const Cartridge &cart) {
     std::cout << "mini_wiggler=4-4 returned=1 ticks=3852\n";
 }
 
+void megaBatteryCourse(const Cartridge &cart) {
+    Level level(cart, {7, 5, 1});
+    Stage s(level);
+    CourseProgress saved{.reserve = Reward::Mini};
+    saved.restore(s);
+    const Course *bonus = nullptr;
+    for (unsigned t = 0; t < megaBatteryTicks; ++t) {
+        if (t == miniBatteryRelease) {
+            CHECK(s.useReserve());
+        }
+        s.step(megaBattery(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && !s.atCheckpoint() && s.cleared() == (t + 1 == megaBatteryTicks));
+        CHECK(s.starCoinMask == (t < 701 ? 0 : t < 2457 ? 1 : t < 4180 ? 3 : 7));
+        CHECK(s.transfers == unsigned(t >= 1403) + unsigned(t >= 3335));
+        CHECK(s.form == (t < 1138 ? Form::Small : t < 2207 ? Form::Mini : t < 3115 ? Form::Mega
+                                                               : t < 4129 ? Form::Super : Form::Small));
+        if (t == 2052) {
+            bonus = &s.room();
+            CHECK(bonus->address.area == 3 && s.bumps.size() == 1 && s.bumps[0].reward == Reward::Mega);
+        } else if (t == 2137) {
+            CHECK(s.items.size() == 1 && s.items[0].age == 70 && s.items[0].kind == Reward::Mega);
+            CHECK(bonus->terrain.cells[11][23] == 0x18 && bonus->terrain.cells[14][18]);
+        } else if (t == 2207) {
+            CHECK(s.items.empty() && s.transform == 68 && s.megaTimer == 840 && s.verticalScale() < 1);
+        } else if (t == 2275) {
+            CHECK(!s.transform && s.megaTimer == 840 && s.verticalScale() == 3.5f);
+        } else if (t == 2457) {
+            CHECK(!bonus->terrain.cells[14][18] && !bonus->terrain.cells[11][9]);
+            CHECK(s.player.column() - int(s.camera().x) >= 24 && s.player.column() - int(s.camera().x) <= 232);
+            CHECK(bonus->terrain.cells[10][29] && bonus->terrain.cells[14][1]);
+        } else if (t == 3115) {
+            CHECK(!s.megaTimer && s.transform == 60 && s.verticalScale() == 3.5f);
+        } else if (t == 3175) {
+            CHECK(!s.transform && s.verticalScale() == 1 && s.protection);
+        }
+    }
+    CHECK(s.coins == 21 && s.stomps == 9 && s.goal.points == 200 && s.goal.timeBonus == 15450);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.next.world == 7 && resume.next.course == 6 && resume.form == Form::Small);
+    CHECK(resume.earned() == 3 && resume.coins == 21 && resume.reserve == Reward::None);
+    s.restart();
+    CHECK(!s.megaTimer && s.form == Form::Small && s.storedPower() == Reward::Mini);
+    CHECK(bonus->terrain.cells[11][23] == 0x4d && bonus->terrain.cells[14][18] && bonus->terrain.cells[11][9]);
+    std::cout << "mega_battery=7-5 earned=3 next=7-6 ticks=" << megaBatteryTicks << '\n';
+}
+
 void miniBatteryCourse(const Cartridge &cart) {
     Level level(cart, {7, 5, 1});
     Stage s(level);
@@ -998,6 +1046,7 @@ void miniPipeCourse(const Cartridge &cart) {
     miniEruptionPassage(cart);
     miniScuttleCourse(cart);
     miniBatteryCourse(cart);
+    megaBatteryCourse(cart);
     miniDesertPassage(cart);
     miniWigglerPassage(cart);
     shellPassageCourse(cart);

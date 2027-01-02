@@ -214,7 +214,7 @@ The [desert simulation](desert.cpp) reads the enemies and platform paths from th
 
 **Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
-Some shell contacts, Piranha Plant variants, other enemies and objects, Mega Mario, the other reserve powers, special and path-based pipes, fireworks, map animation, later progression, the full score and inventory displays, audio, DS save compatibility and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
+Some shell contacts, Piranha Plant variants, other enemies and objects, Mega Mario outside the 7-5 bonus room, the other reserve powers, special and path-based pipes, fireworks, map animation, later progression, the full score and inventory displays, audio, DS save compatibility and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
 
 ### Mini Mario castle exits
 
@@ -2412,7 +2412,11 @@ The [block simulation](snow.cpp) shares the vertical wave and contact code with 
 
 Start with `--play --course 7-5`. Stomp a Bob-omb and hold Run to carry it. Release Run at the wall by the first Star Coin, then jump clear of the blast. Beyond the checkpoint, the two low cannons fire away from each other even when the player changes sides. The rotating columns guard the third Star Coin.
 
-For the Mini detour, start with `--play --course 7-5 --mini-reserve`. Stomp the Bob-omb by the covered pipe before the checkpoint. Leave it there and press **R** on the ledge to the right. Collect the Mini Mushroom, wait for the blast and hold Down on the exposed pipe. Jump across the bricks and over the divider. Hold Right at the far pipe to return beyond the checkpoint. The block in the side room calls for a Mega Mushroom. The native player still lacks that power and cannot open the way to the middle Star Coin.
+For the Mini detour, start with `--play --course 7-5 --mini-reserve`. Stomp the Bob-omb by the covered pipe before the checkpoint. Leave it there and press **R** on the ledge to the right. Collect the Mini Mushroom, wait for the blast and hold Down on the exposed pipe. Jump across the bricks and over the divider. Hold Right at the far pipe to return beyond the checkpoint.
+
+To collect **all three Star Coins**, drop into the gap just beyond the tall pipe divider. Hit the question block from below. Wait for the Mega Mushroom to emerge, then follow it right as it hops down. Run left through the divider as Mega Mario, jump over the short wall and drop into the alcove. Return to the right wall and wait for the power to expire. As Super Mario, jump onto the low ledge and walk right into the exit pipe. The `mega-battery` replay follows this route.
+
+Mega Mario currently works in this bonus room only. The port uses the decomp’s movement record, collision bounds and power timers. The mushroom’s hop, growth in tight spaces and the way pipe tiles break are approximate. The destruction meter, bonus lives from destruction, debris, sounds and giant enemy interactions are still missing.
 
 For the normal exit, jump across the pile of bricks and pass the giant cannon. For the secret exit, use three more Bob-ombs to clear a path down to the pipe. The first blast knocks the nearby Bob-omb away. Jump back to catch its replacement, then use the last two blasts to remove the lower layers. Press Down to enter, cross the coin room and jump into the right ceiling pipe while holding Up.
 
@@ -2420,13 +2424,14 @@ For the normal exit, jump across the pile of bricks and pass the giant cannon. F
 build/linux/course/g3_course --rom "$rom" --play --route bomb-battery --frames 2511
 build/linux/course/g3_course --rom "$rom" --play --route bomb-battery-secret --frames 4145
 build/linux/course/g3_course --rom "$rom" --play --route mini-battery --frames 3688
-for route in bomb-battery bomb-battery-secret mini-battery; do
+build/linux/course/g3_course --rom "$rom" --play --route mega-battery --frames 4930
+for route in bomb-battery bomb-battery-secret mini-battery mega-battery; do
     build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale 1 --compact
     build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale 4 --compact
 done
 ```
 
-All three replays collect the first and third Star Coins. The normal route finishes with 23 regular coins, the secret route with 38 and the Mini detour with 18. The Mini replay releases a practice reserve at update 1,000 and clears the normal exit without touching the checkpoint. Exact DS spawn and fuse timing remain unverified.
+All four replays collect the first and third Star Coins. Only `mega-battery` collects the middle coin. The normal route finishes with 23 regular coins, the secret route with 38, the Mini detour with 18 and the Mega detour with 21. Both detours release a practice reserve at update 1,000 and clear the normal exit without touching the checkpoint. For live play, press **R** to release the reserve. The exported button masks only cover movement and jumps. Exact DS spawn and fuse timing remain unverified.
 
 ### World 7-6 vine and clouds
 
