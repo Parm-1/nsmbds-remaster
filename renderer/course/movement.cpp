@@ -5725,9 +5725,8 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
     int edge = x + probe;
     int lowerY = y - (flung ? 2 : 4) * unit, upperY = y - (flung ? 13 * unit : upper);
     auto lowerFlags = flags(edge, lowerY);
-    // Matching cell coordinates have no differing bits above the subcell offset.
-    int sideMask = lowerFlags & halfTile ? -(tileSize / 2) : -tileSize;
-    auto upperFlags = ((upperY ^ lowerY) & sideMask) == 0 ? lowerFlags : flags(edge, upperY);
+    int sideShift = (lowerFlags & halfTile) ? 15 : 16;
+    auto upperFlags = (upperY >> sideShift) == (lowerY >> sideShift) ? lowerFlags : flags(edge, upperY);
     bool lowerWall = lowerFlags & solid;
     bool upperWall = upperFlags & solid;
     // Keep the raw result. A later corner correction can suppress
@@ -6112,9 +6111,9 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
         // Reuse a clear pair only when the final sensors still touch
         // the same two cells after movement and floor corrections.
         // Each eight-pixel half of a step can have a different mask.
-        int wallMask = (lowerFlags | upperFlags) & halfTile ? -(tileSize / 2) : -tileSize;
-        int changed = (edge ^ sensor) | (lowerY ^ (y - 4 * unit)) | (upperY ^ (y - upper));
-        bool sameWall = clearSide && (changed & wallMask) == 0;
+        int shift = ((lowerFlags | upperFlags) & halfTile) ? 15 : 16;
+        bool sameWall = clearSide && (edge >> shift) == (sensor >> shift) && (lowerY >> shift) == ((y - 4 * unit) >> shift) &&
+                        (upperY >> shift) == ((y - upper) >> shift);
         if (b.vx && !sameWall && ((flags(sensor, y - 4 * unit) | flags(sensor, y - upper)) & solid)) {
             // The wider sensor can touch a wall one update before the
             // correction probe. A shell keeps its speed until that probe
