@@ -17039,9 +17039,11 @@ void Stage::step(Controls input) {
             slideBoost = true;
             pound = {};
         } else if (p.grounded) {
-            // RefreshGroundPoundFallFlag re-arms powered dives while
-            // Down stays held. Each new row gets its own impact pause.
-            if (!pound.cover && !pound.entrance && input.vertical > 0) {
+            // Holding Down can break the next layer of a stack. The
+            // impact pause plus gravity reaches a 16-pixel row in 12
+            // ticks. A platform across an air gap is a fresh landing.
+            constexpr unsigned adjacentRowTicks = 12;
+            if (!pound.cover && !pound.entrance && input.vertical > 0 && pound.frame <= adjacentRowTicks) {
                 landPound();
             } else {
                 pound = {GroundPound::Phase::Land, 0, 0, pound.entrance};
