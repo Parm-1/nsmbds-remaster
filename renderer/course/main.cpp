@@ -31,6 +31,7 @@
 #include "world_three_stars.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
+#include "swing_stars.hpp"
 #include "frame_clock.hpp"
 #include "g3/vulkan.hpp"
 #include "sdl_window.hpp"
@@ -191,6 +192,7 @@ constexpr Route routes[] = {
     {"sand-spin", Controls::sandSpin, Controls::sandSpinTicks, "6-7"},
     {"sand-stars", native::sandStars, native::sandStarsTicks, "6-7"},
     {"swing-path", Controls::swingPath, Controls::swingPathTicks, "6-8"},
+    {"swing-stars", native::swingStars, native::swingStarsTicks, "6-8"},
     {"swamp-secret", native::swampSecret, native::swampSecretTicks, "4-1"},
     {"swamp-ride", Controls::swampRide, Controls::swampRideTicks, "4-1"},
     {"cloud-climb", Controls::cloudClimb, Controls::cloudClimbTicks, "4-2"},
@@ -417,7 +419,7 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, mini-cistern, cistern-stars, cistern-run, crusher-tower, crusher-stars, crusher-tower-run, "
-                        "sand-spin, sand-stars, swing-path, swamp-ride, swamp-secret, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, bomb-passage, bomb-stars, "
+                        "sand-spin, sand-stars, swing-path, swing-stars, swamp-ride, swamp-secret, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, bomb-passage, bomb-stars, "
                         "deep-swamp, bomb-battery, mini-battery, mega-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, ghost-return, mini-haunt, "
                         "finger-house, "
                         "finger-house-secret, finger-dip, finger-stars, sky-pipes, "
@@ -623,7 +625,7 @@ struct Options {
                        "graveyard-stars|graveyard-stars-run|cistern|mini-cistern|cistern-stars|cistern-run|crusher-tower|crusher-stars|crusher-tower-run|moray|"
                        "moray-stars|moray-run|scuttle|mini-scuttle|scuttle-run|dry-castle|dry-stars|dry-castle-run|balance|balance-toss|balance-run|"
                        "volcano|volcano-"
-                       "run|brigade|brigade-run|eruption|mini-eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"
+                       "run|brigade|brigade-run|eruption|mini-eruption|eruption-run|sand-spin|sand-stars|swing-path|swing-stars|swamp-ride|swamp-secret|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|bomb-passage|bomb-stars|deep-swamp|bomb-battery|mini-battery|mega-battery|bomb-battery-secret|stone-"
                        "thunder-castle|tower|frame-tower|swing-castle|turntable-house|ghost-return|mini-haunt|finger-house|finger-house-secret|finger-dip|finger-stars|"
                        "sky-pipes|wave-"

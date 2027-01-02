@@ -967,6 +967,22 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for swing-path')
 
+swing_stars = route('swing-stars')
+assert swing_stars == route('swing-stars', '--course', '6-8')
+assert swing_stars[:901] == swing_path[:901]
+assert swing_stars[1176:1692] == swing_path[1001:1517]
+assert swing_stars[2151:3290] == swing_path[1517:2656]
+assert swing_stars[3920:] == swing_path[3060:]
+result = dict(player='7368,752', coins='59', stomps='5', deaths='0', form='small', bonus_lives='0',
+              final_course='6-8', final_area='1', final_view='0', cleared='1', checkpoint='1', star_mask='7', pipes='0', side_exits='0')
+check_course_result('swing-stars', result)
+for key in result:
+    try:
+        check_course_result('swing-stars', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for swing-stars')
+
 swamp_ride = route('swamp-ride')
 assert swamp_ride == route('swamp-ride', '--course', '4-1')
 result = dict(player='4584,736', coins='7', stomps='7', deaths='0', form='small', bonus_lives='0',
@@ -1871,6 +1887,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (brick_run, 0xeb1b2762),
                        (sand_spin, 0xa1d9f3cc),
                        (sand_stars, 0xe4cb6ccb),
+                       (swing_stars, 0x9d76b599),
                        (swing_path, 0xd966bacc),
                        (swamp_ride, 0xaf47acc1), (swamp_secret, 0x75ded93f),
                        (cloud_climb, 0xf5477cc6),

@@ -33,6 +33,7 @@
 #include "world_three_stars.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
+#include "swing_stars.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
 #include "../tests/check.hpp"
@@ -2928,7 +2929,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool manor = manorStarsMode || manorSecretMode || mode == "--verify-manor" || mode == "--verify-manor-run";
     bool sandStarsMode = mode == "--verify-sand-stars";
     bool sandSpin = mode == "--verify-sand-spin" || sandStarsMode;
-    bool swingPath = mode == "--verify-swing-path";
+    bool swingStarsMode = mode == "--verify-swing-stars";
+    bool swingPath = mode == "--verify-swing-path" || swingStarsMode;
     bool swampSecretMode = mode == "--verify-swamp-secret";
     bool swampRide = swampSecretMode || mode == "--verify-swamp-ride";
     bool cloudClimb = mode == "--verify-cloud-climb";
@@ -3595,8 +3597,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = castleStarsClearTicks;
         controls = castleStarsClear;
     } else if (swingPath) {
-        ticks = Controls::swingPathTicks;
-        controls = Controls::swingPath;
+        ticks = swingStarsMode ? native::swingStarsTicks : Controls::swingPathTicks;
+        controls = swingStarsMode ? native::swingStars : Controls::swingPath;
     } else if (cloudClimb) {
         ticks = Controls::cloudClimbTicks;
         controls = Controls::cloudClimb;
@@ -3886,7 +3888,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (swingPath) {
         CHECK(stage.cleared() && stage.room().viewId == 0 && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && !stage.room().goal->secret && !stage.transfers && !stage.sideExits);
-        CHECK(stage.starCoinMask == 0 && stage.coins == 59 && stage.stomps == 4);
+        CHECK(stage.starCoinMask == (swingStarsMode ? 7 : 0) && stage.coins == 59 && stage.stomps == (swingStarsMode ? 5 : 4));
         CHECK(stage.player.column() == 7368 && stage.player.row() == 752);
     } else if (cloudClimb) {
         CHECK(stage.cleared() && stage.room().seesawCourse() && stage.atCheckpoint() && !stage.deaths);
@@ -5035,6 +5037,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-sand-spin",
     "--verify-sand-stars",
     "--verify-swing-path",
+    "--verify-swing-stars",
     "--verify-swamp-secret",
     "--verify-swamp-ride",
     "--verify-cloud-climb",

@@ -2788,11 +2788,16 @@ Start with `--play --course 6-8`. Press Down on the vertical pipe to launch up t
 build/linux/course/g3_course --rom "$rom" --play --route swing-path --frames 3771
 build/linux/course/g3_course_tests --verify-swing-path "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-swing-path "$rom" --scale 4 --compact
+build/linux/course/g3_course --rom "$rom" --play --route swing-stars --frames 4631
+build/linux/course/g3_course_tests --verify-swing-stars "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-swing-stars "$rom" --scale 4 --compact
 ```
 
 Two hopping Paratroopas after the checkpoint initially face right even when approached from the left. The `swing-path` replay reaches the normal flag with 59 coins, four stomps and no deaths. It uses five [rods](../../src/ov097/pendulum_platform.cpp) and five [tilting mushrooms](../../src/ov090/seesaw_mushroom.cpp). The [movement code](movement.cpp) converts the tile rails into half-pixel steps at load time and uses fixed-point [line contact](../../src/main/line_rider.cpp) during play. Rods with the same length share geometry. The caps and stalks use the existing [Vulkan vertex shader](../shaders/actor.vert).
 
-[Course tests](core_tests.cpp) check the rail joins, grip and release, checkpoint and restart. This route skips the Star Coins. Event-gated collectibles, flying blocks, enemy variants and the sloping edges of the caps still need work. Rail timing, climbing, contact and appearance need comparison with DS gameplay. The two rendering checks compare incremental and full redraws within the native build.
+The [`swing-stars` replay](swing_stars.hpp) slides down a rod and swings left for the first Star Coin. Bounce off a Paratroopa for the second and take the launch pipe again. Build momentum on the last rod and jump into the high opening for the third. Back out to the left to reach the path below. The replay clears as Small Mario with 59 coins, five stomps and no deaths.
+
+[Course tests](core_tests.cpp) check the rail joins, grip and release, checkpoint, restart and all three pickup times. Event-gated collectibles, flying blocks, enemy variants and the sloping edges of the caps still need work. Rail timing, climbing, contact and appearance need comparison with DS gameplay. The rendering checks compare incremental and full redraws within the native build.
 
 ### World 6-1 cliff ledges
 

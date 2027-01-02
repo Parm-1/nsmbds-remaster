@@ -23,6 +23,7 @@
 #include "world_three_stars.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
+#include "swing_stars.hpp"
 #include "final_castle.hpp"
 #include "course_session.hpp"
 #include "g3/actor_history.hpp"
@@ -14453,6 +14454,24 @@ static Address swingRoute(const Cartridge &cart) {
     for (auto &platform : s.swings) {
         CHECK(!platform.direction && !platform.occupied && !platform.angle);
     }
+    for (unsigned t = 1; t <= swingStarsTicks; ++t) {
+        s.step(swingStars(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == swingStarsTicks));
+        CHECK(s.atCheckpoint() == (t >= 2228));
+        CHECK(s.starCoinMask == (t < 1040 ? 0 : t < 1802 ? 1 : t < 3617 ? 3 : 7));
+        if (t == 1040) {
+            CHECK(s.pendulum.grip && s.player.row() == 474);
+        } else if (t == 1802) {
+            CHECK(s.stomps == 3 && s.player.vy < 0 && s.player.row() == 107);
+        } else if (t == 1932 || t == 2151) {
+            CHECK(s.player.row() == (t == 1932 ? 560 : 86));
+        } else if (t == 3617) {
+            CHECK(s.player.grounded && s.player.column() == 6101 && s.player.row() == 560);
+        }
+        s.dirty.clear();
+    }
+    CHECK(!s.transfers && !s.sideExits && s.coins == 59 && s.stomps == 5);
+    CHECK(s.player.column() == 7368 && s.player.row() == 752);
     return room.address;
 }
 
