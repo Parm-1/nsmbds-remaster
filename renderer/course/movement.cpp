@@ -17039,7 +17039,9 @@ void Stage::step(Controls input) {
             slideBoost = true;
             pound = {};
         } else if (p.grounded) {
-            if (!pound.cover && !pound.entrance) {
+            // RefreshGroundPoundFallFlag re-arms powered dives while
+            // Down stays held. Each new row gets its own impact pause.
+            if (!pound.cover && !pound.entrance && input.vertical > 0) {
                 landPound();
             } else {
                 pound = {GroundPound::Phase::Land, 0, 0, pound.entrance};

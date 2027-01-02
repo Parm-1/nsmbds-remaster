@@ -10410,6 +10410,12 @@ static Address volcanoRoute(const Cartridge &cart, bool linked) {
     for (unsigned t = 0; t < Controls::volcanoTicks; ++t) {
         s.step(linked ? Controls::volcanoRun(Controls::balanceRunTicks + t) : Controls::volcano(t));
         CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == Controls::volcanoTicks));
+        // The powered dive clears all three layers without landing in
+        // between. Each impact is twelve updates after the previous one.
+        if (t == 1794 || t == 1806 || t == 1818) {
+            CHECK(s.pound.phase == GroundPound::Phase::Break && !s.player.grounded);
+            CHECK(s.player.row() == 1312 + int((t - 1794) / 12) * 16);
+        }
         if (room != &s.room()) {
             room = &s.room();
             FrameChanges::enter(changes, room->terrain);
@@ -10440,7 +10446,7 @@ static Address volcanoRoute(const Cartridge &cart, bool linked) {
     CHECK(s.goal.points == 800 && s.goal.timeBonus == 16350 && !s.goal.oneUp);
     CHECK(s.coins == (linked ? 70u : 5u) && s.extraLives == (linked ? 9u : 0u));
     // Count the edge of the pad before its center enters the camera.
-    CHECK(skipped == 106 && hash == 0x58c52c38u);
+    CHECK(skipped == 106 && hash == 0xde2a778au);
     return s.room().address;
 }
 static void volcanoRetry(const Cartridge &cart) {
