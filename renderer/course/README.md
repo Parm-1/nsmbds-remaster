@@ -2945,6 +2945,8 @@ The [native collision code](moray.cpp) mirrors the player position into the same
 
 ### World 4-4 Wigglers
 
+For the optional pipe room, use `--play --course 4-4 --mini-reserve`. Press **R** just before collecting the third Star Coin. Bounce on the Wiggler and stop above the tiny pipe. After shrinking, hold Down. Descend the maze on the left, run along the bottom and jump between the pipes. At the far right, jump while holding Up under the ceiling pipe. The controller test returns with 32 regular coins and all three Star Coins.
+
 Use `--play --course 4-4` for manual play. Drop into the passage below the first Star Coin and bounce off the Wiggler to collect it. At the checkpoint, hit the vine brick from below. Climb into the upper passage and hit the hidden block just left of the brick to grow the second vine. Wall jump out of the pit at the third Star Coin, then hold Right at the horizontal pipe.
 
 ```sh

@@ -861,6 +861,42 @@ void miniDesertPassage(const Cartridge &cart) {
     std::cout << "mini_desert=2-1 returned=1 ticks=2827\n";
 }
 
+void miniWigglerPassage(const Cartridge &cart) {
+    Level level(cart, {4, 4, 1});
+    Stage s(level);
+    CourseProgress{.reserve = Reward::Mini}.restore(s);
+    // Release the reserve before coin three. Bounce on the Wiggler
+    // and brake above the small pipe as the mushroom comes down.
+    constexpr unsigned fork = 2046;
+    static constexpr Controls::Run passage[] = {
+        {42, -1}, {2, 0}, {10, -1}, {280, 0, false, 1},
+        // Descend the narrow steps on the left, then hop between pipes.
+        {56, -1}, {64, 1}, {60, -1}, {55, 1}, {62, -1}, {104, 1},
+        {12, 1, true}, {126, 1}, {20, 1, true}, {74, 1}, {26, 1, true}, {119, 1},
+        {22, 1, true}, {88, 1}, {24, 1, true}, {152, 1}, {36, 1, true}, {118, 1},
+        {10, -1}, {34, 0, true, -1}, {210, 0},
+    };
+    for (unsigned t = 0; t < 3852; ++t) {
+        if (t == 1955) {
+            CHECK(s.starCoinMask == 3 && s.useReserve());
+        }
+        s.step(t < fork ? Controls::wigglerTrail(t) : Controls::sprint<passage>(t - fork));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths);
+        CHECK(s.room().address.area == (t >= 2260 && t < 3729 ? 2u : 1u));
+        if (t >= 2106) {
+            CHECK(s.form == Form::Mini && s.starCoinMask == 7 && s.atCheckpoint());
+        }
+        if (t == 2676 || t == 3157 || t == 3597) {
+            CHECK(s.room().miniMaze && s.player.grounded && s.player.row() == (t == 2676 ? 488 : 480));
+            CHECK(s.coins == (t == 2676 ? 22u : t == 3157 ? 28u : 32u));
+        }
+    }
+    CHECK(s.transfers == 2 && s.pipe() == Pipe::None && s.stomps == 13);
+    CHECK(s.player.column() == 3440 && s.player.row() == 688 && s.coins == 32);
+    std::cout << "mini_wiggler=4-4 returned=1 ticks=3852\n";
+}
+
 void miniBatteryCourse(const Cartridge &cart) {
     Level level(cart, {7, 5, 1});
     Stage s(level);
@@ -963,6 +999,7 @@ void miniPipeCourse(const Cartridge &cart) {
     miniScuttleCourse(cart);
     miniBatteryCourse(cart);
     miniDesertPassage(cart);
+    miniWigglerPassage(cart);
     shellPassageCourse(cart);
     iceShellCourse(cart);
     sharkShellCourse(cart);
