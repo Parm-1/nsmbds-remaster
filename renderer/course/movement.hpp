@@ -6085,6 +6085,7 @@ class Stage {
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
     bool boost = false, springRise = false, alwaysRise = false, enteringWater = false;
     bool swimRebound = false;
+    std::uint8_t miniSurfaceTicks = 0;
     CarryMotion carry;
     bool carryingShell = false;
     std::uint16_t shellPause = 0;

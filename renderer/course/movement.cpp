@@ -777,6 +777,7 @@ void Stage::place(const Course::Entrance *entry) {
     waterTimer = currentPause = 0;
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
     swimming = swimRebound = false;
+    miniSurfaceTicks = 0;
     waterRise = 0;
     growingBlocks.assign(course->growingBlocks.size(), {});
     barrels.clear();
@@ -14590,6 +14591,7 @@ void Stage::changeForm(Form target) {
     }
     previous = form;
     requested = form = target;
+    miniSurfaceTicks = 0;
     jumping = false;
     jumpChain = 0;
     transform = SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES;
@@ -16681,6 +16683,29 @@ void Stage::step(Controls input) {
         diving = pound.phase == GroundPound::Phase::Dive;
     }
     if (course->water) {
+        if (form == Form::Mini) {
+            // FlagTinyOutsideWater is armed on a run, jump or fall above
+            // the surface. AdvanceGroundStopped lets it expire at rest.
+            const int surface = course->water->level * unit - waterRise;
+            if (submerged || pounding || crouched || controlled || (before.vy < 0 && !p.vy && p.y >= surface)) {
+                miniSurfaceTicks = 0;
+            } else if (before.vy < 0 || (before.grounded ? before.vx != 0 : before.y <= surface)) {
+                miniSurfaceTicks = SLOT_PLAYER_FLAG_CLEAR_FRAMES;
+            } else if (before.grounded && miniSurfaceTicks) {
+                --miniSurfaceTicks;
+            }
+            // A submerged slope can snap the feet down and zero vy in
+            // move(). Use the approach speed for RefreshSurfaceFlags and
+            // the same fixed12 height as swimming, before the tide moves.
+            if (miniSurfaceTicks && before.vy > 0 && p.y >= surface) {
+                p.y = surface;
+                p.vy = 2 * unit;
+                p.grounded = true;
+                floorShape = flat;
+                groundTimer = 0;
+                startFall = false;
+            }
+        }
         advanceWater(before);
     } else if (course->waterSwitch && course->underwater) {
         advanceCurrentSwitch(before);

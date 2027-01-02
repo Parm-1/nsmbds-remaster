@@ -230,7 +230,15 @@ build/linux/course/g3_course_tests --verify-mini-castle "$rom" --scale 1 --compa
 build/linux/course/g3_course_tests --verify-mini-castle "$rom" --scale 4 --compact
 ```
 
-The build reads Mini movement and collision tables from the decompilation. [ComputeNextWorldIndex](../../src/ov008/world_map_scene.cpp) supplies both castle destinations. The port uses its existing clear flags and 124-byte progress record. Older builds cannot load a record while Mini is active or stored. Mini pipes, water running and some enemy interactions remain incomplete.
+The build reads Mini movement and collision tables from the decompilation. [ComputeNextWorldIndex](../../src/ov008/world_map_scene.cpp) supplies both castle destinations. The port uses its existing clear flags and 124-byte progress record. Older builds cannot load a record while Mini is active or stored. Mini pipes and some enemy interactions remain incomplete.
+
+### Running on water as Mini Mario
+
+Keep moving to cross the water. You can walk, run or jump off the surface. Once you stop, the eighth stationary update releases your footing and you start to sink. Ground pound from the air to dive through the surface.
+
+The [player logic](movement.cpp) uses the same unrounded water height as swimming. It checks the feet before the tide moves. The build reads the stop timer from [SLOT_PLAYER_FLAG_CLEAR_FRAMES](../../include/ov010/slot_player.h). The contact and release rules follow [FlagTinyOutsideWater, RefreshSurfaceFlags and AdvanceGroundStopped](../../src/ov010/slot_player.cpp).
+
+Run `build/linux/course/g3_course_selector_tests` for the isolated movement checks. Pass `"$rom"` to also enter **3-1** and **6-2** with Mini form restored from native progress. These checks cover the beach and the moving tide. Static water tiles without a course water level and exact DS timing still need separate checks.
 
 ### Reserve items
 

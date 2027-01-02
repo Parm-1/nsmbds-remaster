@@ -3,6 +3,7 @@
 #include "mini_castle.hpp"
 #include "../tests/check.hpp"
 #include <iostream>
+#include <memory>
 
 using namespace native;
 namespace {
@@ -330,6 +331,156 @@ void miniBranches() {
     }
 }
 
+void miniWaterSurface() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 1024;
+    room->height = 384;
+    room->spawnX = 64;
+    room->spawnY = 32;
+    room->water = Course::Water{128, 0, 0, 0, 21};
+    Stage s(*room);
+    auto &p = s.player;
+    auto drop = [&](Form form) {
+        CourseProgress init;
+        init.form = form;
+        init.restore(s);
+        p = {64 * u, 127 * u, 0, 2 * u};
+    };
+    // Falling in from above and standing still keeps the water contact
+    // through seven stopped steps. The eighth releases the player.
+    drop(Form::Mini);
+    s.step({});
+    CHECK(p.grounded && p.y == 128 * u && !s.swimming);
+    for (int t = 1; t < 8; ++t) {
+        s.step({});
+        CHECK(p.grounded && p.y == 128 * u && !s.swimming);
+    }
+    s.step({});
+    CHECK(!p.grounded && p.y > 128 * u);
+    // Steering after release must not catch the surface from below.
+    for (int t = 0; t < 6; ++t) {
+        s.step({1, true});
+    }
+    CHECK(s.swimming && p.y > 132 * u);
+
+    // Begin moving on the last supported update. Even a walk keeps
+    // contact and starts a fresh countdown the next time we stop.
+    drop(Form::Mini);
+    for (int t = 0; t < 8; ++t) {
+        s.step({});
+    }
+    s.step({1});
+    CHECK(p.grounded && p.vx > 0 && p.y == 128 * u);
+    p.vx = 0;
+    for (int t = 1; t < 8; ++t) {
+        s.step({});
+        CHECK(p.grounded);
+    }
+    s.step({});
+    CHECK(!p.grounded);
+
+    // Jump from rest and land back on the surface.
+    drop(Form::Mini);
+    s.step({});
+    s.step({0, false, true});
+    CHECK(!p.grounded && p.y < 128 * u && p.vy < 0);
+    for (int t = 0; !p.grounded && t < 120; ++t) {
+        s.step({});
+        CHECK(!s.swimming && p.y <= 128 * u);
+    }
+    CHECK(p.grounded && p.y == 128 * u);
+
+    // The collision sample is fixed12, even when the wave mesh is
+    // drawn at a whole-pixel origin. Test rising and falling surfaces.
+    drop(Form::Mini);
+    for (int t = 0; t < 64; ++t) {
+        s.waterRise = (t < 32 ? t : 64 - t) * 0x240;
+        s.step({1, true});
+        CHECK(p.grounded && p.y == 128 * u - s.waterRise && !s.swimming);
+    }
+    CHECK(p.x > 128 * u);
+
+    drop(Form::Mini);
+    p.y = 32 * u;
+    bool dove = false;
+    for (int t = 0; !s.swimming && t < 90; ++t) {
+        s.step({0, false, false, 1});
+        dove |= s.pound.phase == GroundPound::Phase::Dive;
+        CHECK(!p.grounded);
+    }
+    CHECK(dove && s.swimming);
+
+    for (auto form : {Form::Small, Form::Super, Form::Fire, Form::Mini}) {
+        drop(form);
+        if (form == Form::Mini) {
+            p.y = 144 * u; // An underwater entrance cannot land from below.
+        }
+        for (int t = 0; t < 12; ++t) {
+            s.step({1, true});
+            CHECK(!p.grounded);
+        }
+        CHECK(s.swimming);
+    }
+}
+
+void miniWaterCourses(const Cartridge &cart) {
+    // Both entrances use the regular save path. Only controller inputs
+    // change the player's position after loading.
+    constexpr int u = Body::unit;
+    CourseProgress state;
+    state.form = Form::Mini;
+    state.next = {6, 2, 1};
+    Level tide(cart, state.next);
+    Stage s(tide);
+    CourseProgress::decode(state.encode()).restore(s);
+    auto &p = s.player;
+    bool rising = false, falling = false;
+    for (unsigned t = 0; t < 120; ++t) {
+        int rise = s.waterRise;
+        s.step({1, true});
+        s.dirty.clear();
+        if (t >= 65 && t < 113) {
+            // At the far bank the slope is still under the surface.
+            // Ground contact must not pull Mini down to the riverbed.
+            CHECK(p.grounded && p.y == tide.start().water->level * u - rise && !s.swimming);
+            rising |= s.waterRise > rise;
+            falling |= s.waterRise < rise;
+        } else if (t >= 113) {
+            CHECK(p.grounded && p.y < tide.start().water->level * u - rise && !s.swimming);
+        }
+    }
+    CHECK(rising && falling && p.column() >= 370 && !s.dying());
+
+    state.next = {3, 1, 1};
+    Level beach(cart, state.next);
+    Stage entry(beach);
+    for (bool jump : {false, true}) {
+        CourseProgress::decode(state.encode()).restore(entry);
+        const auto &feet = entry.player;
+        for (unsigned t = 0; t < 151; ++t) {
+            bool run = jump || t < 65;
+            entry.step({run ? 1 : 0, run, jump && t >= 63 && t < 74});
+            entry.dirty.clear();
+            CHECK(entry.form == Form::Mini && !entry.dying());
+            if (t == 62) {
+                CHECK(feet.grounded && feet.y == 208 * u && !entry.swimming);
+            }
+            if (t == 80) {
+                if (!jump) {
+                    CHECK(entry.swimming && feet.y > 208 * u);
+                    break;
+                }
+                CHECK(!feet.grounded && feet.vy < 0 && feet.y < 160 * u);
+            }
+        }
+        if (jump) {
+            CHECK(feet.grounded && feet.y == 208 * u && feet.column() > 1000 && !entry.swimming);
+        }
+    }
+    std::cout << "mini_water=3-1,6-2 tide_contacts=48 jump=1 sink=1\n";
+}
+
 void miniClears(const Cartridge &cart) {
     for (bool stock : {false, true}) {
         Address start = stock ? Address{5, 10, 1} : Address{2, 9, 1};
@@ -411,10 +562,12 @@ int main(int argc, char **argv) try {
     singleExits();
     allRoutes();
     miniBranches();
+    miniWaterSurface();
     if (argc == 2) {
         Cartridge cart(argv[1]);
         cartridge(cart);
         miniClears(cart);
+        miniWaterCourses(cart);
         buyAfterRidge(cart);
     }
     return 0;
