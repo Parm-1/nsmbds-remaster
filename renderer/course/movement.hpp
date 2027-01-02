@@ -4374,6 +4374,19 @@ struct Body {
     }
 };
 
+// One cycle lasts 128 updates. Samples are spaced one eighth of a
+// cycle apart, so the second half is the negation of the first.
+struct WaveFloor {
+    std::uint8_t phase = 0;
+    void advance() {
+        phase = (phase + 1) & 127;
+    }
+    std::array<std::int16_t, 4> samples() const;
+    int height(unsigned point) const;
+    int heightAt(int offset) const;
+    bool land(Course::Spawn origin, const Body &before, Body &body) const;
+};
+
 enum class Form { Small, Super, Fire, Mega, Mini = 4, Shell = 5 };
 constexpr bool largeBody(Form form) {
     return form == Form::Super || form == Form::Fire || form == Form::Shell || form == Form::Mega;
@@ -6705,6 +6718,7 @@ public:
     };
     // Only the active room owns segment storage. Positive Y points down.
     std::vector<DipSegment> dipFloor;
+    WaveFloor waveFloor;
     struct Dip {
         int first = 0, depth = 0, target = 0;
     } dip;

@@ -962,6 +962,29 @@ struct Cache {
         return result;
     }
 
+    // WaveSurface::DrawObject emits a single quad strip. Bake the
+    // mirrored edge weights and sample selectors into its top row.
+    g3::Actor waveFloor() {
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {}};
+        a.translucent = a.curved = true;
+        a.effect = g3::Actor::Effect::Rope;
+        for (int i = 0; i <= 32; ++i) {
+            if (i) {
+                for (int offset : {-2, -1, 0, 0, -1, 1}) {
+                    indices.push_back(g3::Index(2 * i + offset));
+                }
+            }
+            float x = float(i * 8);
+            float weight = float(std::clamp(std::min(i, 32 - i) - 1, 0, 4));
+            int sample = (i + 7) & 7;
+            vertices.push_back({{x, 48, 0, float(sample & 3)}, 48 - 4 * weight, (sample < 4 ? weight : -weight) / 1024,
+                                WaveTexture::rgba5(0x3ff, 16), 0, 1});
+            vertices.push_back({{x, 0, 0, 0}, 0, 0, WaveTexture::rgba5(0x210, 16), 0, 1});
+        }
+        return finish(a, base);
+    }
+
     // DrawVertexStrip uses duplicate control points at every boundary.
     // Bake the two half curves once. The vertex shader needs only the
     // two depths meeting here, including the fixed zero at either wall.
@@ -1706,6 +1729,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
          groundPlants = false;
     unsigned warpWorld = 0;
     unsigned dunes = 0, dipDepth = 0;
+    bool hasWaveFloor = false;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool railFrames = false;
     bool hasFlyingCoin = false, hasFingers = false, hasTurntables = false, hasBalloons = false;
@@ -1773,6 +1797,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             hasWeb |= bool(room->webs);
             hasBombs |= room->hasBombs();
             hasMega |= room->bombBattery() && room->address.area == 3;
+            hasWaveFloor |= room->waveFloor.has_value();
             if (room->dippingSurface) {
                 dipDepth = room->dippingSurface->depth;
             }
@@ -1974,7 +1999,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                     room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
                     room->groundPlants.size() + (room->hasPlantShots() ? Stage::maxPlantShots : 0) +
                     3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
-                    room->turntables.size() + room->balloons.size() + room->fingers.size() + bool(room->flyingSwitch || room->flyingCoin) +
+                    room->turntables.size() + room->balloons.size() + room->fingers.size() + bool(room->fingerTarget || room->flyingCoin) +
                     std::min<std::size_t>(room->flyingRow.size(), 23) +
                     3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     (room->dippingSurface ? room->dippingSurface->count + 1 : 0) +
@@ -1995,6 +2020,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     auto headBank = Model::upload(gpu, headData, 0x8000, 0x2000);
     Model enemy(gpu, cart.file(FILE_ENEMY_KURIBO_NSBMD), 0, 0x10000, 0x4000);
     Cache cache;
+    if (hasWaveFloor) {
+        waveFloor = cache.waveFloor();
+    }
     if (dipDepth) {
         dipArt = std::make_unique<DipArt>(DipArt{
             cache.dipStrip(dipDepth, 0, 1, true), cache.dipStrip(dipDepth, 0, 4),
@@ -7816,6 +7844,14 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw.anchor = {x, y, scale, 0.12f};
             draw.scaleY = scale;
         }
+    }
+    if (auto &floor = stage.room().waveFloor) {
+        const auto samples = stage.waveFloor.samples();
+        auto &draw = visible.emplace_back(waveFloor);
+        draw.anchor = {floor->x - float(view.x), floor->y - float(view.y), 1, 0.08f};
+        draw.turn = {samples[0], samples[1]};
+        draw.scaleY = float(samples[2]);
+        draw.paletteShift = unsigned(samples[3] + Body::unit);
     }
     // Adjacent untouched spans share one flat quad. Only the moving
     // shoulders need the curved mesh and fixed-point instance values.

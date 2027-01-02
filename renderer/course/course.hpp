@@ -512,8 +512,12 @@ struct Course {
         unsigned count, depth;
     };
     std::optional<DippingSurface> dippingSurface;
+    std::optional<Spawn> waveFloor;
     std::vector<Spawn> fingers;
-    std::optional<Spawn> flyingSwitch;
+    struct FingerTarget : Spawn {
+        bool power;
+    };
+    std::optional<FingerTarget> fingerTarget;
     struct FlyingCoin : Spawn {
         bool stationary;
     };

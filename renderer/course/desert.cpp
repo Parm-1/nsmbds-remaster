@@ -380,7 +380,7 @@ void Stage::advanceWheels(int viewX, int viewY, int oldY) {
 
 void Stage::advanceLifts(int viewX, int oldY) {
     if ((course->burnerHall() && !sandButtons.front().spent) ||
-        (course->flyingSwitch && !sandButtons.front().remaining)) {
+        (course->fingerTarget && !course->fingerTarget->power && !sandButtons.front().remaining)) {
         return;
     }
     // Keep only the live window on a forward path. Player contact,

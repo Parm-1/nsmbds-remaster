@@ -2557,7 +2557,7 @@ build/linux/course/g3_course_tests --verify-finger-house "$rom" --scale 1 --comp
 build/linux/course/g3_course_tests --verify-finger-house-secret "$rom" --scale 4 --compact
 ```
 
-The loader resolves the five entrances from their actor records. The first switch stays pressed on return to the hall. The P Switch changes only the affected cells when it turns on or off. All three routes clear without a death. The wave platform room, first Star Coin, animation blending and exact DS timing still need work.
+The loader resolves the five entrances from their actor records. The first switch stays pressed on return to the hall. The P Switch changes only the affected cells when it turns on or off. All four routes clear without a death. Animation blending and exact DS timing still need work.
 
 #### Upper door and dipping floor
 
@@ -2566,6 +2566,18 @@ Take the upper middle door after pressing the switch in the hall. The yellow flo
 The [dipping floor](../../src/ov118/dipping_surface.cpp) has fourteen 16-pixel sections in this room. A ground pound depresses two adjacent sections by up to 32 pixels. Their slow rebound lasts 96 updates before accelerating. Collision uses fixed-point heights and keeps the player above solid tiles. The port approximates horizontal contact with the player's foot position.
 
 The [Vulkan vertex shader](../shaders/actor.vert) reconstructs the [curved strip](../../src/ov118/w_turntable.cpp) from pairs of heights. The mesh stores the quadratic weights, bottom edge and two vertex colors. Contiguous untouched portions use a single quad. This keeps the vertices resident and updates only the instances for moving sections.
+
+#### All five doors and the wave floor
+
+The `finger-stars` replay starts Small with no reserve. Take the upper middle door for the second Star Coin as above. On returning to the hall, take the upper left door. Jump past the pumpkins on the moving floor to reach the first Star Coin. The upper right room has eight hands that point to a hidden flying block. Hit it from below for a Mushroom when Small or Mini, or a Fire Flower when Super, Fire or Shell. The replay skips this optional reward. In the lower left room, collect the eight coins and press the switch to open the return door. Take the lower right door and follow the normal route to the third Star Coin and flag.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route finger-stars --frames 7333 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-finger-stars "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom "$rom" --route finger-stars --scale 1 --compare-redraw --runs 3
+```
+
+The [wave floor](../../src/ov091/wave_surface.cpp) repeats every 128 updates. The CPU interpolates between the nearest two of 33 fixed-point heights for the player and pumpkins. This approximates the footprint with a single contact point. Vulkan reconstructs the same profile from four sine samples and the edge weights in one resident strip of 64 triangles. Moving the surface requires no vertex or texture uploads.
 
 ### World 7-A pipe maze
 

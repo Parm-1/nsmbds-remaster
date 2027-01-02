@@ -1203,14 +1203,19 @@ finger_secret = route('finger-house-secret')
 assert finger_house[:1493] == finger_secret[:1493]
 finger_dip = route('finger-dip')
 assert finger_dip[:226] == finger_house[:226] and finger_dip[2011:] == finger_house[419:]
-for name, replay, secret in [('finger-house', finger_house, False), ('finger-house-secret', finger_secret, True),
-                             ('finger-dip', finger_dip, False)]:
-    dip = name == 'finger-dip'
+finger_stars = route('finger-stars')
+assert finger_stars[:1751] == finger_dip[:1751] and finger_stars[4413:] == finger_house[419:]
+for name, replay, coins, mask, doors, bonus in [
+        ('finger-house', finger_house, 8, 4, 3, 17550),
+        ('finger-house-secret', finger_secret, 1, 0, 3, 18050),
+        ('finger-dip', finger_dip, 14, 6, 5, 16150),
+        ('finger-stars', finger_stars, 22, 7, 11, 14700)]:
+    secret = name == 'finger-house-secret'
     assert replay == route(name, '--course', '7-9')
-    result = dict(player='1992,224' if secret else '728,224', coins='1' if secret else '14' if dip else '8', stomps='0', deaths='0',
+    result = dict(player='1992,224' if secret else '728,224', coins=str(coins), stomps='0', deaths='0',
                   form='small', bonus_lives='0', final_course='7-9', final_area='3', final_view='1' if secret else '0',
-                  cleared='1', checkpoint='0', star_mask='0' if secret else '6' if dip else '4', pipes='0',
-                  doors='5' if dip else '3', side_exits='0', time_bonus='18050' if secret else '16150' if dip else '17550')
+                  cleared='1', checkpoint='0', star_mask=str(mask), pipes='0', doors=str(doors), side_exits='0',
+                  time_bonus=str(bonus))
     check_course_result(name, result)
     for key in result:
         try:
@@ -1794,7 +1799,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (frame_tower, 0x16faf84d),
                        (swing_castle, 0xa0c664a9),
                        (thunder_castle, 0xa4da2fb5),
-                       (finger_house, 0xf9d981b4), (finger_dip, 0xb4fe64e3),
+                       (finger_house, 0xf9d981b4), (finger_dip, 0xb4fe64e3), (finger_stars, 0xe6abbdc2),
                        (finger_secret, 0xbccfeffc),
                        (sky_pipes, 0x25dfb564),
                        (wave_ride, 0x25809b0c),

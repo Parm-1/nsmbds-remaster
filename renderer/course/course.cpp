@@ -926,7 +926,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.doorBackgrounds.clear();
     c.fingers.clear();
     c.dippingSurface.reset();
-    c.flyingSwitch.reset();
+    c.waveFloor.reset();
+    c.fingerTarget.reset();
     c.flyingCoin.reset();
     c.flyingRow.clear();
     unsigned doorEvent = 0;
@@ -1095,12 +1096,19 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             } else if (kind == 0x42 && !event && param == 0x100) {
                 c.sandSwitches.push_back({{x, y, 0}, false, false, false, true});
             } else if (kind == 0x122 && event == 1 && param == 0x10110004) {
-                c.flyingSwitch = {x + 8, y + 16};
+                c.fingerTarget = {{x + 8, y + 16}, false};
                 c.sandSwitches.push_back({{x, y - 16, event}, false, true});
+            } else if (kind == 0x122 && param == 0x10120001 && !event) {
+                // The second group of hands tracks a hidden power-up.
+                c.fingerTarget = {{x + 8, y + 16}, true};
+            } else if (kind == 0xce && !event && !param) {
+                // gProcessKindsByKindIndex maps 0xce to SineWaveSurface.
+                // gKindIndexRows offsets the bottom of its strip by one tile.
+                c.waveFloor = {x, y + 16};
             } else if (kind == 0x116 && !event && param < 256) {
                 // DippingSurface::TryInitOnCreate packs dimensions minus one.
                 c.dippingSurface = {x, y, (param & 15) + 1, ((param >> 4) + 1) * 16};
-            } else if (kind == 0x109 && param == 1 && !event) {
+            } else if (kind == 0x109 && (param == 1 || param == 2) && !event) {
                 c.fingers.push_back({x + 16, y + 16});
             } else if (kind == 0x44 && event == 1 && param == 0x10000602) {
                 c.lifts.push_back({Course::Lift::Vertical, x, y, 48, 96, -1, 0x1000});
@@ -2680,7 +2688,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // Switch blocks are actor records. Their brick is absent from the
     // tile layer until the actor is instantiated.
     for (auto &button : c.sandSwitches) {
-        if (button.hidden && !c.flyingSwitch) {
+        if (button.hidden && !c.fingerTarget) {
             auto row = (button.y + 16) / 16, col = button.x / 16;
             require(unsigned(row) < std::size(t.cells) && unsigned(col) < std::size(t.cells[0]),
                     "Switch block outside tile map");

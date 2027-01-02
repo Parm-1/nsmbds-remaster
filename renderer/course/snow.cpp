@@ -206,12 +206,12 @@ void Stage::advanceBlocks(const Body &before, int view, bool diving) {
         }
         return false;
     };
-    if (course->flyingSwitch) {
+    if (course->fingerTarget) {
         auto &f = snow.flying;
         auto &b = f.body;
         using Flying = Snowfield::FlyingCoin;
         if (f.phase == Flying::Waiting) {
-            auto at = *course->flyingSwitch;
+            auto at = *course->fingerTarget;
             b = {at.x * unit, at.y * unit, -0xa00, 0};
             f.phase = Flying::Flight;
             f.hold = 0xc0;
@@ -229,9 +229,16 @@ void Stage::advanceBlocks(const Body &before, int view, bool diving) {
                 p.y = b.y + height();
                 p.vy = 0;
                 f.strike(true);
-                auto &button = sandButtons.front();
-                button.revealed = true;
-                button.shift = b.x - course->flyingSwitch->x * unit;
+                if (course->fingerTarget->power) {
+                    // FlyingBlock kind 1 maps to CONTENT_MUSHROOM. The
+                    // player's current power selects the actual reward.
+                    bool flower = form == Form::Super || form == Form::Shell || form == Form::Fire;
+                    items.push_back({{b.x, b.y}, flower ? Reward::Flower : Reward::Mushroom, 16 * unit});
+                } else {
+                    auto &button = sandButtons.front();
+                    button.revealed = true;
+                    button.shift = b.x - course->fingerTarget->x * unit;
+                }
             }
         } else {
             contact(b.x, b.x, b.y - 16 * unit, b.y - 16 * unit, b.y, b.y, f.rider, true);

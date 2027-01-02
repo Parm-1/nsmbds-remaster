@@ -131,6 +131,7 @@ enum PlatformMask : std::uint32_t {
     hasPathWiggler = 1u << 19,
     hasShiftingLift = 1u << 18,
     hasFlyingCoin = 1u << 21,
+    hasWaveFloor = 1u << 22,
 };
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
@@ -554,7 +555,7 @@ void Stage::place(const Course::Entrance *entry) {
         snow.reset(*course->snow, retryRoom != nullptr);
     } else if (!snow.drifts.empty()) {
         snow = {};
-    } else if (course->flyingSwitch || snow.flying.phase != Snowfield::FlyingCoin::Waiting) {
+    } else if (course->fingerTarget || snow.flying.phase != Snowfield::FlyingCoin::Waiting) {
         // Clear the previous room's flight, rider and spent state.
         snow.flying = {};
     }
@@ -757,6 +758,7 @@ void Stage::place(const Course::Entrance *entry) {
     ledge = {};
     jumpStage = jumpChain = turnTicks = turned = 0;
     dunes.assign(course->dunes.size(), Dune{roomRules.battery});
+    waveFloor = {};
     dipFloor.assign(course->dippingSurface ? course->dippingSurface->count : 0, {});
     dip = {};
     sandButtons.assign(course->sandSwitches.size(), {});
@@ -1026,6 +1028,7 @@ void Stage::place(const Course::Entrance *entry) {
     // These groups are fixed at placement. Include all lift spawns,
     // even those still waiting to enter an autoscrolling view.
     roomRules.movingPlatforms =
+        (course->waveFloor ? hasWaveFloor : noPlatforms) |
         (!drawbridges.empty() ? hasDrawbridge : noPlatforms) | (!course->snake.cells.empty() ? hasSnake : noPlatforms) |
         (!course->wavePath.empty() ? hasPathWiggler : noPlatforms) | (course->shaftLift ? hasShaftLift : noPlatforms) |
         (course->shiftingShaft() ? hasShiftingLift : noPlatforms) |
@@ -1053,7 +1056,7 @@ void Stage::place(const Course::Entrance *entry) {
                               !course->wigglers.empty() || course->hasBombs() || !ceilingSpinies.empty() ||
                               !drawbridges.empty();
     roomRules.lavaOrSwitches = course->lava || course->ring || !toggles.empty();
-    roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty() || !dipFloor.empty();
+    roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty() || !dipFloor.empty() || !fingerAngles.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse() || course->dryHall());
     roomRules.chute = roomRules.sewer || course->redSwitch;
     roomRules.sewerActors = !barrels.empty() || roomRules.chute || !course->beetles.empty() || !swoopers.empty() ||
@@ -4183,6 +4186,18 @@ void Stage::spawnPumpkins(Course::ViewOrigin view, int reach) {
         bool left = player.x < at.x * unit;
         p = {};
         p.body = {at.x * unit, at.y * unit, left ? -0x800 : 0x800};
+        // Re-entering the camera can wake a pumpkin under a crest. Start
+        // it on the current line so the next sweep can carry it.
+        if (auto &floor = course->waveFloor) {
+            int x = p.body.x - floor->x * unit;
+            if (unsigned(x) <= 256 * unit) {
+                int y = floor->y * unit - waveFloor.heightAt(x);
+                if (p.body.y >= y) {
+                    p.body.y = y;
+                    p.body.grounded = true;
+                }
+            }
+        }
         p.yaw = gKabochanAngleYTable[left];
         p.state = Pumpkin::Walking;
     }
@@ -4234,8 +4249,61 @@ bool Stage::takeEnemyHit() {
     return true;
 }
 
+// ov091 WaveSurface::ComputeWaveValues. Reuse the matching fixed12
+// turn table for both collision and drawing. No per-frame point array.
+std::array<std::int16_t, 4> WaveFloor::samples() const {
+    auto a = turnAt(phase << 9);
+    auto b = turnAt((phase << 9) + 0x2000);
+    return {a[1], b[1], a[0], b[0]};
+}
+
+int WaveFloor::height(unsigned point) const {
+    unsigned edge = std::min(point, 32 - point);
+    if (edge <= 1) {
+        return 48 * unit;
+    }
+    int sample = turnAt((phase << 9) + (point - 1) * 0x2000)[1];
+    // The difference is divisible by 16, so the quarter weights are exact.
+    return 48 * unit + (sample - unit) * int(std::min(edge - 1, 4u)) * 4;
+}
+
+int WaveFloor::heightAt(int offset) const {
+    constexpr int span = 8 * unit;
+    unsigned i = unsigned(offset) / span;
+    int a = height(i);
+    int fraction = offset & (span - 1);
+    if (!fraction) {
+        return a;
+    }
+    return a + int((std::int64_t(height(i + 1) - a) * fraction) >> 15);
+}
+
+bool WaveFloor::land(Course::Spawn origin, const Body &before, Body &body) const {
+    int x = body.x - origin.x * unit;
+    if (unsigned(x) > 256 * unit || before.vy < 0) {
+        return false;
+    }
+    int y = origin.y * unit - heightAt(x);
+    int oldX = std::clamp(before.x - origin.x * unit, 0, 256 * unit);
+    WaveFloor previous{std::uint8_t((phase + 127) & 127)};
+    int oldY = origin.y * unit - previous.heightAt(oldX);
+    // Sweep against the previous and current lines. Once attached,
+    // follow the descending side even when it outruns the foot sensor.
+    if (before.y > oldY || (body.y < y && !(before.grounded && before.y == oldY))) {
+        return false;
+    }
+    body.y = y;
+    body.vy = 2 * unit;
+    body.grounded = true;
+    return true;
+}
+
 void Stage::advancePumpkins(Course::ViewOrigin view, bool contact, bool diving) {
     constexpr auto box = gKabochanColliderParams;
+    // During a door transition the patrols still tick without a player step.
+    if (!contact && course->waveFloor) {
+        waveFloor.advance();
+    }
     for (auto &p : pumpkins) {
         if (!p.active()) {
             continue;
@@ -4258,7 +4326,11 @@ void Stage::advancePumpkins(Course::ViewOrigin view, bool contact, bool diving) 
                 b.vx = scaled(speed, slopeSteps[shape].cosine);
             }
         }
+        const auto before = b;
         move<Probes::CenterFoot>(b);
+        if (course->waveFloor) {
+            waveFloor.land(*course->waveFloor, before, b);
+        }
         b.vx = speed;
         if (!turning && (flags(b.x + direction * box.halfWidth - (direction < 0 ? unit : 0), b.y - box.y) & solid)) {
             p.turn();
@@ -17222,7 +17294,7 @@ void Stage::step(Controls input) {
     if (!turntables.empty()) {
         landOnTurntable(before);
     }
-    if (!growingBlocks.empty() || course->flyingSwitch) {
+    if (!growingBlocks.empty() || course->fingerTarget) {
         advanceBlocks(before, old.x, diving);
     }
     if (lowering && before.grounded && !p.grounded && p.vy > 0 && !groundTimer) {
@@ -17362,6 +17434,14 @@ void Stage::step(Controls input) {
     if (auto platforms = roomRules.movingPlatforms) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = ridingSeesaw = false;
+        if (platforms & hasWaveFloor) {
+            waveFloor.advance();
+            if (waveFloor.land(*course->waveFloor, before, p)) {
+                riding = true;
+                floorShape = flat;
+                groundTimer = SLOT_PLAYER_GROUND_CONTACT_FRAMES;
+            }
+        }
         if (platforms & hasSnake) {
             auto &path = course->snake;
             advanceSnake(before, path, snake);

@@ -201,6 +201,7 @@ constexpr Route routes[] = {
     {"swing-castle", Controls::swingCastle, Controls::swingCastleTicks, "4-10"},
     {"thunder-castle", Controls::thunderCastle, Controls::thunderCastleTicks, "7-11"},
     {"finger-house", Controls::fingerHouse, Controls::fingerHouseTicks, "7-9"},
+    {"finger-stars", native::fingerStars, native::fingerStarsTicks, "7-9"},
     {"finger-dip", native::fingerDip, native::fingerDipTicks, "7-9"},
     {"finger-house-secret", Controls::fingerSecret, Controls::fingerSecretTicks, "7-9"},
     {"sky-pipes", Controls::skyPipes, Controls::skyPipesTicks, "7-8"},
@@ -399,7 +400,7 @@ struct Options {
                         "sand-spin, sand-stars, swing-path, swamp-ride, swamp-secret, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, bomb-passage, bomb-stars, "
                         "deep-swamp, bomb-battery, mini-battery, mega-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, mini-haunt, "
                         "finger-house, "
-                        "finger-house-secret, finger-dip, sky-pipes, "
+                        "finger-house-secret, finger-dip, finger-stars, sky-pipes, "
                         "wave-ride, steer, cloud-rails, "
                         "cloud-rails-bonus, "
                         "sky-rails, "
@@ -604,7 +605,7 @@ struct Options {
                        "volcano|volcano-"
                        "run|brigade|brigade-run|eruption|mini-eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|bomb-passage|bomb-stars|deep-swamp|bomb-battery|mini-battery|mega-battery|bomb-battery-secret|stone-"
-                       "thunder-castle|tower|frame-tower|swing-castle|turntable-house|mini-haunt|finger-house|finger-house-secret|finger-dip|"
+                       "thunder-castle|tower|frame-tower|swing-castle|turntable-house|mini-haunt|finger-house|finger-house-secret|finger-dip|finger-stars|"
                        "sky-pipes|wave-"
                        "ride|steer|"
                        "cloud-rails|"

@@ -121,10 +121,15 @@ void main() {
             // Accumulate three independently rounded terms, then truncate
             // the height to 1/64 pixel as the DS vertex command does.
             if (params.x == 0u) {
-                // DippingSurface has an untextured gradient. Each half
-                // uses one depth twice and its neighbour once. Preserve
-                // the DS rounding of the three negative Y terms.
-                if (position.y == 0.0) {
+                if (params.y == 1u) {
+                    // WaveSurface packs a half-cycle of sine samples in
+                    // one instance. The resident weights pin both edges.
+                    vec4 wave = vec4(vec2(turn), scaleY, float(appearance & 0x1fffu) - 4096.0);
+                    local.y = floor((coord.x + coord.y * wave[int(position.w)]) * 64.0) / 64.0;
+                } else if (position.y == 0.0) {
+                    // Each half of DippingSurface uses one depth twice
+                    // and its neighbour once. Preserve the DS rounding
+                    // of the three negative Y terms.
                     float right = float(appearance & 0x01ffffffu);
                     vec3 h = vec3(scaleY, position.x < 0.0 ? scaleY : right, right);
                     vec3 terms = floor(vec3(0.5) - h * vec3(coord, position.w));

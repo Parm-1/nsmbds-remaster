@@ -66,6 +66,7 @@ class Models {
         g3::Actor flat, left, middle, right;
     };
     std::unique_ptr<DipArt> dipArt;
+    g3::Actor waveFloor{};
     std::array<std::vector<g3::Actor>, std::size(Stage::NetKoopa::frames)> netKoopa;
     std::array<g3::Actor, 2> electricity{};
     g3::Actor pump{}, cork{}, rightSign{};

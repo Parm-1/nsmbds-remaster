@@ -1267,6 +1267,24 @@ void miniEruptionPassage(const Cartridge &cart) {
     std::cout << "mini_eruption=8-8 returned=1 ticks=2516\n";
 }
 
+void fingerPowerBlock(const Cartridge &cart) {
+    Level level(cart, {7, 9, 1});
+    auto room = level.destination(1, 4, true);
+    CHECK(room && room->viewId == 3 && room->fingerTarget && room->fingerTarget->power);
+    for (auto form : {Form::Small, Form::Mini, Form::Super, Form::Fire, Form::Shell}) {
+        Stage s(*room);
+        CourseProgress{.form = form}.restore(s);
+        s.player = {332 * Body::unit, 960 * Body::unit, 0, 2 * Body::unit, true};
+        s.step({});
+        for (unsigned i = 0; i < 32 && s.items.empty(); ++i) {
+            s.step({0, true, true});
+        }
+        CHECK(s.hiddenBlock().phase == Snowfield::FlyingCoin::Used && s.items.size() == 1);
+        CHECK(s.items.front().kind == (largeBody(form) ? Reward::Flower : Reward::Mushroom));
+        CHECK(s.sandButtons.empty() && s.fingerAngles.size() == 8);
+    }
+}
+
 void miniPipeCourse(const Cartridge &cart) {
     miniDetours(cart);
     cisternStarClear(cart);
@@ -1434,6 +1452,7 @@ int main(int argc, char **argv) try {
         cartridge(cart);
         miniPipeContacts(cart);
         miniKabombContact(cart);
+        fingerPowerBlock(cart);
         miniPipeCourse(cart);
         miniClears(cart);
         miniWaterCourses(cart);

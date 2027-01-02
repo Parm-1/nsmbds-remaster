@@ -2,6 +2,7 @@
 #include "mini_pipe.hpp"
 #include "mini_detours.hpp"
 #include "finger_dip.hpp"
+#include <bitset>
 #include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "cloud_stars.hpp"
@@ -14744,6 +14745,39 @@ static Address turntableHouseRoute(const Cartridge &cart) {
     return hall.address;
 }
 
+// Compare the four-sample instance and the swept collision surface with
+// ov091's full 33-point, edge-tapered array over a complete wave period.
+static void waveFloorChecks() {
+    constexpr int unit = Body::unit;
+    WaveFloor wave;
+    for (unsigned t = 0; t < 128; ++t) {
+        CHECK(wave.phase == t);
+        std::array<int, 33> line{};
+        for (unsigned i = 1; i <= 32; ++i) {
+            line[i] = 32 * unit + 16 * fixedTurn(t * 0x200 + (i - 1) * 0x2000)[1];
+        }
+        line[0] = line[32] = 48 * unit;
+        for (int i = 0; i < 4; ++i) {
+            for (int j : {1 + i, 31 - i}) {
+                line[j] = 48 * unit + ((line[j] - 48 * unit) * i / 4);
+            }
+        }
+        auto samples = wave.samples();
+        for (int i = 0; i <= 32; ++i) {
+            CHECK(wave.height(i) == line[i]);
+            CHECK(wave.heightAt(i * 8 * unit) == line[i]);
+            int k = (i + 7) & 7, weight = std::clamp(std::min(i, 32 - i) - 1, 0, 4);
+            int value = samples[k & 3] * (k < 4 ? 1 : -1);
+            CHECK((48 - 4 * weight) * unit + 4 * weight * value == line[i]);
+            if (i) {
+                CHECK(wave.heightAt((8 * i - 4) * unit) == (line[i - 1] + line[i]) / 2);
+            }
+        }
+        wave.advance();
+    }
+    CHECK(wave.phase == 0);
+}
+
 static Address fingerHouseRoute(const Cartridge &cart) {
     Level level(cart, {7, 9, 1});
     auto &hub = level.start();
@@ -14848,6 +14882,51 @@ static Address fingerHouseRoute(const Cartridge &cart) {
         s.step({});
     }
     CHECK(s.player.row() == 896 && !s.dying());
+
+    // Visit all five hall doors from the normal course entry. Check both
+    // the simulated contacts and the four samples sent to the vertex shader.
+    s.restart();
+    std::bitset<128> phases;
+    bool rodeWave = false;
+    for (unsigned t = 0; t < fingerStarsTicks; ++t) {
+        s.step(fingerStars(t));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == fingerStarsTicks));
+        CHECK(s.starCoinMask == (t < 800 ? 0u : t < 2140 ? 2u : t < 6084 ? 3u : 7u));
+        auto actors = models.draw(s, s.camera());
+        for (const auto &actor : actors) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        if (auto floor = s.room().waveFloor) {
+            CHECK(floor->x == 2144 && floor->y == 256 && s.pumpkins.size() == 3);
+            phases.set(s.waveFloor.phase);
+            for (const auto &p : s.pumpkins) {
+                CHECK(!p.active() || p.body.row() <= 240);
+            }
+            int offset = s.player.x - floor->x * Body::unit;
+            if (s.player.grounded && offset > 16 * Body::unit && offset < 240 * Body::unit) {
+                CHECK(s.player.y == floor->y * Body::unit - s.waveFloor.heightAt(offset));
+                rodeWave = true;
+            }
+            if (s.camera().wipePhase() == g3::Camera::blackPhase) {
+                CHECK(actors.empty());
+            } else {
+                CHECK(!actors.empty());
+                auto &draw = actors.back();
+                auto samples = s.waveFloor.samples();
+                CHECK(draw.count == 192 && draw.curved && draw.translucent);
+                CHECK(draw.turn[0] == samples[0] && draw.turn[1] == samples[1]);
+                CHECK(draw.scaleY == samples[2] && draw.paletteShift == unsigned(samples[3] + Body::unit));
+            }
+        } else if (t == 2820) {
+            CHECK(s.room().viewId == 3 && s.fingerAngles.size() == 8 && s.sandButtons.empty());
+            CHECK(s.room().fingerTarget && s.room().fingerTarget->power);
+        } else if (t == 3900) {
+            CHECK(s.room().viewId == 4 && s.timedDoors && s.coins == 14);
+        }
+        s.dirty.clear();
+    }
+    CHECK(phases.all() && rodeWave && !s.alternateExit());
+    CHECK(s.doors == 11 && s.coins == 22 && s.goal.timeBonus == 14700);
 
     // Take the lower return door instead of starting the lifts.
     s.restart();
@@ -18503,6 +18582,7 @@ int main(int argc, char **argv) {
     coinContacts();
     coinProbeOrder();
     fireThrows();
+    waveFloorChecks();
     reserveItems();
     castlePlatforms();
     chainChompMotion();
