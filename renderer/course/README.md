@@ -1497,7 +1497,7 @@ The springboard cannot be carried. Some enemy and block interactions, alternate 
 
 In the first shaft, stay on the last wheel past the bars. Jump left toward the narrow shaft, wall-jump to the upper door and press Up. In the bonus room, jump inside the moving frame. Alternate wall jumps as it climbs. Drop onto the ledge on the right, climb the steps and jump left onto the returning frame. Use it to reach the second Star Coin. Climb inside the upper frame and leave through the door on the right. The lower door returns to the wheel room.
 
-The upper door skips the checkpoint. Land on the switch below the exit, jump and ground-pound it. Use the rotating platforms to reach the ceiling pipe, then finish the normal boss fight. The `wheel-bonus` replay clears in 5,466 updates with 17 regular coins, the second Star Coin, two stomps and a 10,550-point time bonus.
+The upper door skips the checkpoint. Drop to the right of the switch, then jump into it from below. Bounce off Dry Bones to reach a rotating platform and hold Up as you jump into the ceiling pipe. The `wheel-bonus` replay clears in 5,466 updates with 20 regular coins, the second Star Coin, three stomps and a 10,650-point time bonus.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route wheel-bonus --window-height 720 --scale 4
@@ -1505,13 +1505,21 @@ build/linux/course/g3_course_tests --verify-wheel-bonus "$rom" --scale 1 --compa
 python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route wheel-bonus --runs 3 --scale 1
 ```
 
-The [rail follower](../../src/ov088/w_negi.cpp) starts on contact. Each rail is traced once when the level loads. The two lifts share a three-quad frame and a rotating hub mesh. The eight-update pause at a reversal includes the first blocked update.
+The [rail follower](../../src/ov088/w_negi.cpp) starts on contact. At the gap, the lower frame falls for 32 updates and rejoins the horizontal rail below. The loader calculates the flight using [TileFollower::AdvanceFall](../../src/ov010/tile_follower.cpp) and stores the return index on the same path. The frame reverses without a pause on landing. It waits eight updates at the other end. Both frames share a three-quad mesh and a rotating hub.
 
-The player tests the previous frame bounds, as in `WNegi::AdvanceNormalState`. A side hit moves the player by the horizontal rail step before the renderer draws the new position. The side probe comes from the current power-up's collision table. For Small Mario the left and right limits differ by one pixel. The wall-jump timer can outlast contact without slowing the fall.
+Side contact uses the previous frame bounds and the current power-up’s collision table. A player can keep sliding briefly after releasing the direction button. The wall-jump timer also works when no slide is active. On a rotating platform, the player moves with the edge and takes off along its angle at contact.
 
-**DS comparison.** The original input recording from [f430485](https://github.com/Parm-1/nsmbds-remaster/tree/f430485/renderer/course) used to diverge by two pixels on first contact. With those same inputs, position, velocity, countdown and pickups now agree for the first 3,029 Tower updates in a USA A2DE melonDS run. At update 2,462 both players reach X = 377. At 2,700 both jump away after five ticks of steering right. The first difference is a ground turn at 3,029. The timer and pickups agree for all 5,466 updates. Both players miss the second Star Coin on that recording. Counts exclude the eight coins already held when entering the Tower from the map.
+**DS comparison.** In the USA A2DE replay, the first 4,358 Tower updates match melonDS for player position, velocity, countdown and both coin counts. The comparison subtracts the eight regular coins carried into the Tower on DS. Update indices start at zero.
 
-The revised `wheel-bonus` replay changes the climb while keeping the same length, upper door transition and boss finish. With these inputs, vertical speed first differs at update 2,701. The players line up again by 2,946. At 3,087 the native player hits the returning frame. On DS the frame drops through the gap onto the lower rail and passes below the player. The same inputs miss the Star Coin and leave the DS player in the bonus room. This replay currently tests a native clear only.
+| Event | Native | DS |
+|---|---:|---:|
+| Collect Star Coin 2 | 3,136 | 3,136 |
+| Arrive in the switch room | 3,639 | 3,639 |
+| Stomp Dry Bones | 3,936 | 3,936 |
+| Reach the pipe destination | 4,047 | 4,047 |
+| Enter the boss room | 4,360 | 4,358 |
+
+Both runs finish with the same pickups and final player position. The boss entrance, intro and countdown still differ. The comparison covers these recorded inputs and player fields. Pixel accuracy, enemy positions and alternate inputs need separate checks.
 
 ### World 2-5
 

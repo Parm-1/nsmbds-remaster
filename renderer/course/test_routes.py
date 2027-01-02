@@ -1402,7 +1402,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (flood, 0xf807cf66), (flood_run, 0x9ed04601),
                        (drain, 0x221f8463), (drain_secret, 0x401b57a3), (drain_run, 0xb4875442),
                        (oasis, 0xdd1c386d), (oasis_run, 0xc66b9606),
-                       (wheel_bonus, 0x90c4ea78),
+                       (wheel_bonus, 0x1652a07c),
                        (wheels, 0x7dfa1d8e), (wheels_run, 0x16256707),
                        (blocks, 0x54002e02), (blocks_run, 0x6484ec4c),
                        (drift, 0x9ed2b4ae), (drift_run, 0x9bfc8aab),

@@ -413,7 +413,7 @@ class CourseBenchmark(unittest.TestCase):
                         'drift-run': ('1768,496', 61, 'small', 0, 0, 2, 6200),
                         'blocks': ('1256,480', 17, 'small', 0, 0, 1, 18200),
                         'blocks-run': ('1256,480', 48, 'small', 0, 0, 1, 18200),
-                        'wheel-bonus': ('353,448', 17, 'small', 2, 2, 1, 10550),
+                        'wheel-bonus': ('353,448', 20, 'small', 3, 2, 1, 10650),
                         'wheels': ('353,448', 23, 'small', 2, 0, 2, 11200),
                         'wheels-run': ('353,448', 31, 'small', 2, 0, 2, 11200),
                         'oasis': ('4696,480', 2, 'small', 5, 0, 0, 16750),
@@ -448,7 +448,7 @@ class CourseBenchmark(unittest.TestCase):
                     checkpoint = (tower and route not in ('wheel-bonus', 'tower', 'chute', 'chute-run', 'drift', 'drift-run', 'shore', 'shore-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run')) != (fault == 'checkpoint')
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 5 if route == 'relay-secret' else 4, 1, 0))
                     if fault == 'stomps':
-                        stomps = doors
+                        stomps = doors if doors != stomps else stomps + 1
                     if fault == 'doors':
                         doors = int(not doors)
                     sewer = 2 if route.startswith('flood') else int(route.startswith('sewer'))

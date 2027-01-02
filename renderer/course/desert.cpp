@@ -62,7 +62,12 @@ int MovingLift::advance() {
                 offset += size;
             }
         } else if (offset < 0 || offset >= size) {
-            if (!track->reverseAtEnd) {
+            if (offset >= size && track->returnIndex >= 0) {
+                // The landing sample is already on the lower rail. Keep
+                // moving from there without replaying the fall backwards.
+                returning = true;
+                offset = track->returnIndex - step;
+            } else if (!track->reverseAtEnd) {
                 offset = std::clamp(offset, 0, size - 1);
             } else {
                 returning = !returning;

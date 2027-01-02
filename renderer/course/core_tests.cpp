@@ -6362,15 +6362,17 @@ static void wheelBonusRoute(const Cartridge &cart) {
     auto *upper = level.destination(1, 8, true);
     CHECK(level.size() == 5 && room && room->wheelBonus() && upper && upper->squareRoom());
     CHECK(room->lifts.size() == 2 && room->liftTracks.size() == 2);
-    CHECK(room->liftTracks[0].path.size() == 1153 && room->liftTracks[1].path.size() == 577);
+    const auto &lower = room->liftTracks[0];
+    CHECK(lower.path.size() == 1217 && lower.returnIndex == 768);
+    CHECK(room->liftTracks[1].path.size() == 577 && room->liftTracks[1].returnIndex == -1);
     CHECK(room->starCoins.size() == 1 && room->starCoins.front().index == 1);
     Stage s(level);
     for (unsigned i = 0; i < wheelBonusTicks; ++i) {
         s.step(wheelBonus(i));
         s.dirty.clear();
         CHECK(!s.dying() && !s.deaths && s.cleared() == (i + 1 == wheelBonusTicks));
-        CHECK(s.room().address.area == (i < 2246 ? 1u : i < 3681 ? 2u : i < 4360 ? 1u : 3u));
-        CHECK(s.starCoinMask == (i < 3267 ? 0u : 2u));
+        CHECK(s.room().address.area == (i < 2246 ? 1u : i < 3639 ? 2u : i < 4360 ? 1u : 3u));
+        CHECK(s.starCoinMask == (i < 3136 ? 0u : 2u));
         if (i == 2009 || i == 2051) {
             // On both jumps the repeat timer expires while falling. The
             // first slide step uses full gravity, even at this low speed.
@@ -6419,17 +6421,51 @@ static void wheelBonusRoute(const Cartridge &cart) {
             away.step({-1, true, true});
             CHECK(away.player.x == 1862048 && away.player.y == 4914176);
             CHECK(away.player.vx == 9216 && away.player.vy == -14080);
-        } else if (i == 3105) {
-            CHECK(s.lifts[0].returning && s.lifts[0].top() == 1066 * Body::unit);
+        } else if (i == 2701) {
+            CHECK(s.player.vy == 0x2800 && s.player.y == 4950144);
+        } else if (i == 3016 || i == 3038) {
+            // The open end launches downward at one pixel per tick.
+            const int n = int(i) - 3015;
+            CHECK(s.lifts[0].left() == 552 * Body::unit);
+            CHECK(s.lifts[0].top() == (1096 + n) * Body::unit + n * (n + 1) * 0x80);
+        } else if (i == 3047 || i == 3048 || i == 3105) {
+            CHECK(s.lifts[0].top() == 1160 * Body::unit);
+            CHECK(s.lifts[0].left() == (552 - int(i - 3047)) * Body::unit);
         } else if (i == 3338) {
-            CHECK(s.lifts[1].started && s.player.column() == 419 && s.player.row() == 1012);
-        } else if (i == 3681) {
+            CHECK(s.lifts[1].started && s.player.column() == 432 && s.player.row() == 865);
+        } else if (i == 3431 || i == 3439 || i == 3440) {
+            // The lower stopper still holds for eight updates.
+            CHECK(s.lifts[0].left() == (i == 3440 ? 329 : 328) * Body::unit);
+            CHECK(s.lifts[0].top() == 1320 * Body::unit);
+        } else if (i == 3639) {
             CHECK(&s.room() == upper && !s.door.paired && s.doors == 2 && s.lifts.empty());
             CHECK(s.player.column() == 2280 && s.player.row() == 336);
+            CHECK(s.door.exitWait == 76 && s.player.vy == 1);
+        } else if (i == 3715) {
+            CHECK(!s.door.exitWait && s.ticks == 3134);
+            CHECK(s.player.x == 9338592 && s.player.y == 1377664);
+            CHECK(s.player.vx == -288 && s.player.vy == 1408);
+        } else if (i == 3746) {
+            // Steering left for twelve more updates hits the right
+            // edge of the switch instead of slipping underneath.
+            auto side = s;
+            for (int t = 0; t < 12; ++t) {
+                side.step({-1, true});
+            }
+            CHECK(side.player.x == 2233 * Body::unit && !side.player.vx);
+        } else if (i == 3936) {
+            CHECK(s.stomps == 1 && s.player.vy == -16128);
+        } else if (i == 3972) {
+            // The moving edge carries the player, but the jump uses
+            // the contact angle sampled before the platform rotated.
+            CHECK(s.player.x == 8442168 && s.player.y == 1914138);
+            CHECK(s.player.vx == -9390 && s.player.vy == -15744);
+        } else if (i == 4047) {
+            CHECK(s.room().viewId == 2 && s.player.column() == 2656 && s.player.row() == 738);
         }
     }
-    CHECK(!s.atCheckpoint() && s.transfers == 1 && s.doors == 3 && s.coins == 17 && s.totalStars() == 1);
-    CHECK(s.stomps == 2 && s.boss.phase == TowerBoss::Gone && s.goal.timeBonus == 10550);
+    CHECK(!s.atCheckpoint() && s.transfers == 1 && s.doors == 3 && s.coins == 20 && s.totalStars() == 1);
+    CHECK(s.stomps == 3 && s.boss.phase == TowerBoss::Gone && s.goal.timeBonus == 10650);
     auto next = s.nextAddress();
     CHECK(next && next->world == 2 && next->course == 5);
 }

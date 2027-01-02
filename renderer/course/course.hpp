@@ -645,6 +645,8 @@ struct Course {
     std::vector<TileTrack> wheelTracks;
     struct LiftTrack : TileTrack {
         bool waitForRider, reverseAtEnd;
+        // A falling frame can rejoin the same rail at an earlier sample.
+        int returnIndex = -1;
     };
     std::vector<LiftTrack> liftTracks;
     void prepareTileTracks();

@@ -291,7 +291,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 `wheels-run` times 40,899 gameplay ticks across 12 clears, excluding 4,200 boot frames and 12,158 map and transition frames. The linked native replay carries coins, Star Coins and extra lives through the tower. See [route coverage](../course/README.md#world-2-tower) for the mechanics and remaining differences.
 
-Use `--native-route wheel-bonus` for the [two moving frames and second Star Coin](../course/README.md#world-2-tower-rail-frames). This route starts at DS frame 52,682. Its 5,466 inputs stay in the Tower through the normal route's earlier map transition. The native clear takes three doors and one pipe. The same inputs in melonDS miss the Star Coin and stay in the bonus room. Use a different route for paired performance comparisons until the rail and wall jumps agree.
+Use `--native-route wheel-bonus` for the [two moving frames and second Star Coin](../course/README.md#world-2-tower-rail-frames). The 5,466 inputs start at DS frame 52,682. The native clear takes three doors and one pipe. The same inputs in melonDS collect the Star Coin, reach the boss and finish with 28 ordinary coins including the eight carried in. The native practice start finishes with 20. The DS boss room loads two updates earlier. Account for the transition and countdown differences when comparing results.
 
 #### World 2-5
 

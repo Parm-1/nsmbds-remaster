@@ -1498,6 +1498,10 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
             // Same paired-door reveal as a house. The clean A2DE boot
             // spends 110 steps after closing before the room changes.
             door.transferAt += 16;
+        } else if (course->wheelBonus() && destination->squareRoom()) {
+            // The upper exit reloads the switch room. On A2DE it
+            // takes 118 updates from the end of the fade to arrival.
+            door.transferAt = door.closeAt + 118;
         } else if (course->ghostSideRoom()) {
             ++door.transferAt;
         } else if (destination->ghostExit()) {
@@ -2419,7 +2423,8 @@ void Stage::advanceDoor() {
         advanceStones(viewOrigin(), player);
     }
     if (++door.age == door.transferAt) {
-        bool passage = door.passage;
+        const bool upperExit = course->wheelBonus() && transit.destination->squareRoom();
+        bool passage = door.passage || upperExit;
         bool house = door.house;
         bool paired = transit.exit->door();
         bool behind = net.behind;
@@ -2428,11 +2433,16 @@ void Stage::advanceDoor() {
         door.passage = passage;
         door.house = house;
         door.paired = paired;
-        door.drop =
-            passage && (course->mummyRoom() || course->skipperRoom() || course->peteyRoom() || course->tankRoom());
+        door.drop = upperExit || (passage && (course->mummyRoom() || course->skipperRoom() ||
+                                               course->peteyRoom() || course->tankRoom()));
         door.bridge = course->bridge.has_value();
         door.arena = door.bridge || course->towerBoss.has_value();
-        door.exitWait = door.arena ? 77 : door.passage ? 74 : Door::reveal;
+        door.exitWait = door.arena ? 77 : upperExit ? 76 : door.passage ? 74 : Door::reveal;
+        if (upperExit) {
+            // The first controllable drop step belongs to the end of
+            // the reveal, not the first update after transfer.
+            entranceStep = false;
+        }
         cameraX = player.column() - 128;
         if (door.drop) {
             player.vy = 1;
@@ -5792,10 +5802,15 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
                     block.velocity = 2 * unit;
                 }
             } else if (y - 4 * unit >= edge - tileSize && y - upper < edge) {
-                if (b.vx < 0 && (x < right + 4 * unit || b.x == right + 9 * unit) && b.x >= right) {
+                // Tower switches catch the full side probe on the first
+                // crossing. Rail switches keep their narrower entry test.
+                const bool tower = course->squareRoom();
+                const int rightReach = (tower ? 9 : 4) * unit;
+                const int leftReach = (tower ? 8 : 4) * unit;
+                if (b.vx < 0 && (x < right + rightReach || b.x == right + 9 * unit) && b.x >= right) {
                     x = right + 9 * unit;
                     b.vx = 0;
-                } else if (b.vx > 0 && (x > left - 4 * unit || b.x == left - 8 * unit) && b.x <= left) {
+                } else if (b.vx > 0 && (x > left - leftReach || b.x == left - 8 * unit) && b.x <= left) {
                     x = left - 8 * unit;
                     b.vx = 0;
                 }
@@ -11979,9 +11994,40 @@ void Course::prepareTileTracks() {
             reverse(at);
         }
     }
-    // TileFollower::AdvanceFall carries the tangent velocity across a
-    // break. Bake the flight once for each diagonal launch, at the lift's
-    // own speed. Intermediate samples preserve the ordinary step stride.
+    // TileFollower::AdvanceFall keeps the launch velocity and accelerates
+    // downward each update. Store intermediate samples at the rail stride.
+    auto fallStep = [](TileTrack &at, int stride, int vx, int &vy) {
+        const auto p = at.path.back();
+        vy = std::min(vy + 0x100, 4 * unit);
+        for (int i = 1; i <= stride; ++i) {
+            at.path.push_back({p.x + i * vx / stride, p.y + i * vy / stride});
+        }
+    };
+    // WNegi can leave a vertical rail and land on the horizontal
+    // section it previously crossed. Find that section once at load.
+    auto dropFrame = [&](LiftTrack &at, int speed) {
+        auto &path = at.path;
+        const auto end = path.back(), prev = path[path.size() - 2];
+        const int stride = speed >> 11;
+        if (end.x != prev.x || end.y <= prev.y || stride <= 0) {
+            return;
+        }
+        int below = (top + height + 32) * unit;
+        for (int i = stride; i + 1 < int(path.size()); i += stride) {
+            const auto p = path[i];
+            if (p.x == end.x && p.y > end.y && p.y < below && path[i - 1].y == p.y && path[i + 1].y == p.y) {
+                at.returnIndex = i;
+                below = p.y;
+            }
+        }
+        if (at.returnIndex >= 0) {
+            int vy = speed;
+            while (path.back().y < below) {
+                fallStep(at, stride, 0, vy);
+            }
+            path.back() = path[at.returnIndex];
+        }
+    };
     auto bridgeGap = [&](LiftTrack &at, int speed, bool returning) -> size_t {
         auto &path = at.path;
         auto end = path.back();
@@ -12002,13 +12048,9 @@ void Course::prepareTileTracks() {
             int stride = speed >> 11;
             size_t before = path.size();
             while (end.y < (top + height + 32) * unit) {
-                vy = std::min(vy + 0x100, 4 * unit);
                 auto prev = end;
-                end.x += vx;
-                end.y += vy;
-                for (int i = 1; i <= stride; ++i) {
-                    path.push_back({prev.x + i * vx / stride, prev.y + i * vy / stride});
-                }
+                fallStep(at, stride, vx, vy);
+                end = path.back();
                 if (vy <= 0) {
                     continue;
                 }
@@ -12075,6 +12117,9 @@ void Course::prepareTileTracks() {
         auto a = at.path[i], b = at.path[i + 1];
         if (b.x < a.x || (a.x == b.x && b.y > a.y)) {
             reverse(at);
+        }
+        if (lift.axis == Lift::Frame && lift.direction > 0 && !at.loop) {
+            dropFrame(at, lift.speed);
         }
         if (!railClouds() || at.loop) {
             continue;
@@ -13844,6 +13889,9 @@ void Stage::advanceSquares(int viewX, int viewY) {
                 distance = snapSloped(edge(side), p);
             }
         }
+        // The rider follows the updated edge, but takes off along the
+        // angle sampled at contact, before Lift::AdvanceStepForward.
+        const int contactAngle = std::int16_t(lift.angle + side * 0x4000);
         if (lift.pause > 0) {
             --lift.pause;
         } else {
@@ -13860,7 +13908,7 @@ void Stage::advanceSquares(int viewX, int viewY) {
             auto [c, s] = fixedTurn(line.angle);
             p.x = line.left + scaled(distance, c);
             p.y = line.top - scaled(distance, s);
-            boardAngle = line.angle;
+            boardAngle = contactAngle;
             floorShape = boardShape(boardAngle);
             riding = p.grounded = true;
             p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
@@ -16407,8 +16455,8 @@ void Stage::step(Controls input) {
     if (wallCooldown) {
         --wallCooldown;
     }
-    // The jump timer survives a gap in contact. It must not apply
-    // wall-slide gravity once the frame has moved away.
+    // The jump timer survives a gap in contact. Only an active
+    // slide can change gravity during that interval.
     if (frameGrace && (--frameGrace == 0 || p.grounded || spinning || guided || pounding)) {
         frameSide = frameGrace = 0;
     }
@@ -17031,7 +17079,7 @@ void Stage::step(Controls input) {
                     frameGrace = SLOT_PLAYER_WALL_JUMP_FRAMES;
                     if (wallCooldown <= 1) {
                         slideSide = side;
-                        wallGrace = 1;
+                        wallGrace = SLOT_PLAYER_WALL_JUMP_FRAMES - 1;
                     }
                 }
                 if (deathTicks) {

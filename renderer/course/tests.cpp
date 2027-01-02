@@ -4323,8 +4323,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (wheelBonusMode) {
         CHECK(stage.cleared() && !stage.atCheckpoint() && stage.transfers == 1 && stage.doors == 3);
         CHECK(stage.room().secondTower() && stage.room().address.area == 3 && stage.boss.phase == TowerBoss::Gone);
-        CHECK(stage.goal.timeBonus == 10550 && !stage.seconds() && stage.ticks == 4589);
-        CHECK(stage.starCoinMask == 2 && stage.coins == 17 && !stage.extraLives && stage.stomps == 2);
+        CHECK(stage.goal.timeBonus == 10650 && !stage.seconds() && stage.ticks == 4502);
+        CHECK(stage.starCoinMask == 2 && stage.coins == 20 && !stage.extraLives && stage.stomps == 3);
     } else if (wheels || wheelsRun) {
         CHECK(stage.cleared() && stage.atCheckpoint() && stage.transfers == 2 && stage.doors == 1);
         CHECK(stage.room().secondTower() && stage.room().address.area == 3 && stage.boss.phase == TowerBoss::Gone);
