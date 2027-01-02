@@ -1002,11 +1002,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             // The sand pit at the bottom of 6-A leads to a normal spawn
             // above the bonus room, unlike the overhead vine and pipe exits.
             bool drop = c.tornadoCourse() && target == 2 && y + 16 == c.top + c.height;
+            // Only 6-2 currently models the launch hold. The wrapping
+            // shaft in 8-6 still uses its existing side-exit timing.
             if (drop || (address.area == 1 && target == 2 && bottom <= c.top) ||
                 (address.area == 2 && target == 1 && y >= c.top + c.height)) {
                 c.entranceZones.push_back({x, y, right, bottom, target, param & 15, bool(param & 0xf000000),
                                            ((param >> 16) & 3) == 1, drop || target == 1,
-                                           ((param >> 16) & 3) == 3});
+                                           c.tideCourse() && ((param >> 16) & 3) == 3});
             }
             continue;
         }
