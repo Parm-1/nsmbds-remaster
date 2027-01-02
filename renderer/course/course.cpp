@@ -449,11 +449,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.entrances.push_back(
             {word(e, 0), word(e, 2), e[8], e[18], e[14], e[15], dest, e[12], {word(e, 4), word(e, 6)}});
     }
-    // The hall uses standing arrivals for its two backtracking
-    // doors. The floor tile still accepts Up as a door action.
-    if (c.fingerHouse() && address.area == 2) {
+    // Some ghost house doors use standing entries. The floor tile
+    // still accepts Up, including behind the World 5 breakable wall.
+    bool backtrack = c.fingerHouse() && address.area == 2;
+    bool manor = c.winterHouse() && address.area == 1;
+    if (backtrack || manor) {
         for (auto &e : c.entrances) {
-            if (!e.type && e.targetArea && (e.id == 4 || e.id == 5)) {
+            bool door = backtrack ? e.id == 4 || e.id == 5 : e.targetArea == 2 && e.targetId == 1;
+            if (door && !e.type && e.targetArea) {
                 e.type = 2;
             }
         }
@@ -2917,6 +2920,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             // The side rooms share an area but use separate views. Match
             // the return link before making a cross-area door traversable.
             bool stairwell =
+                (room.winterHouse() && room.address.area == 1 && e.door() && e.targetArea == 2 && e.targetId == 1) ||
                 (room.turntableHouse() && room.address.area == 1 && e.door() && e.targetArea == 2 && e.targetId == 4) ||
                 (room.ghostHouse() && e.timed && e.targetArea == 2 && e.targetId == 0) ||
                 (room.fingerHouse() && ((room.address.area == 1 && e.targetArea == 2 && e.targetId == 0) ||
@@ -2931,8 +2935,9 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             bool house = e.door() && !e.timed &&
                          ((room.turntableHouse() && !stairwell && !outside && e.targetArea != room.address.area) ||
                           (room.ghostHouse() && e.targetArea == 2) || (room.ghostSideRoom() && e.targetArea == 1) ||
-                          (room.winterHouse() && ((room.address.area == 1 && e.targetArea == 2) ||
-                                                  (room.address.area == 2 && e.targetArea == 1))));
+                          (room.winterHouse() && !stairwell &&
+                           ((room.address.area == 1 && e.targetArea == 2) ||
+                            (room.address.area == 2 && e.targetArea == 1))));
             bool door =
                 e.door() && (arena || passage || house || stairwell || outside || e.targetArea == room.address.area);
             if ((e.door() && !door) || destination(e.targetArea, e.targetId, door)) {
@@ -2954,7 +2959,8 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                 (exit->acceptsPassage(door) || (!door && plainPipeExit(*target, *exit))) &&
                 (!arena || target->towerBoss || target->bridge) &&
                 (!stairwell ||
-                 ((target->ghostStairwell() || target->fingerHouse() || target->turntableHouse()) && !exit->type)) &&
+                 ((target->ghostStairwell() || target->fingerHouse() || target->turntableHouse() ||
+                   (target->winterHouse() && target->shaftLift)) && !exit->type)) &&
                 (!outside || (target->ghostExit() && exit->door() && target->viewId == e.targetId && target->goal &&
                               target->goal->secret == (e.targetId == 1))) &&
                 (!house || (exit->door() && exit->targetArea == room.address.area && exit->targetId == e.id &&

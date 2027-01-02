@@ -3,6 +3,7 @@
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
+#include "manor_secret.hpp"
 #include "sand_stars.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
@@ -2890,7 +2891,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool caps = mode == "--verify-caps" || mode == "--verify-caps-run";
-    bool manor = mode == "--verify-manor" || mode == "--verify-manor-run";
+    bool manorSecretMode = mode == "--verify-manor-secret";
+    bool manor = manorSecretMode || mode == "--verify-manor" || mode == "--verify-manor-run";
     bool sandStarsMode = mode == "--verify-sand-stars";
     bool sandSpin = mode == "--verify-sand-spin" || sandStarsMode;
     bool swingPath = mode == "--verify-swing-path";
@@ -3271,6 +3273,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : cliff      ? (fenceRun ? Controls::cliffRunTicks : Controls::cliffTicks)
                  : petey      ? (fenceRun ? Controls::peteyRunTicks : Controls::peteyTicks)
                  : caps       ? (fenceRun ? Controls::capsRunTicks : Controls::capsTicks)
+                 : manorSecretMode ? native::manorSecretTicks
                  : manor      ? (fenceRun ? Controls::manorRunTicks : Controls::manorTicks)
                  : iceGate    ? Controls::iceGateTicks
                  : shaft      ? Controls::shaftTicks
@@ -3374,6 +3377,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : cliff      ? (fenceRun ? Controls::cliffRun : Controls::cliff)
                     : petey      ? (fenceRun ? Controls::peteyRun : Controls::petey)
                     : caps       ? (fenceRun ? Controls::capsRun : Controls::caps)
+                    : manorSecretMode ? native::manorSecret
                     : manor      ? (fenceRun ? Controls::manorRun : Controls::manor)
                     : iceGate    ? Controls::iceGate
                     : shaft      ? Controls::shaft
@@ -4024,6 +4028,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.cleared() && !stage.deaths && stage.goal.timeBonus == 10600 && stage.goal.points == 200);
         CHECK(stage.coins == (fenceRun ? 36u : 12u) && stage.completedStars == (fenceRun ? 20u : 0u));
         CHECK(stage.player.column() == 4120 && stage.player.row() == 480);
+    } else if (manorSecretMode) {
+        CHECK(stage.room().ghostExit() && stage.room().viewId == 1 && stage.alternateExit());
+        CHECK(stage.cleared() && stage.doors == 2 && stage.coins == 22 && stage.starCoinMask == 4);
+        CHECK(stage.stomps == 2 && !stage.deaths && stage.goal.points == 400 && stage.goal.timeBonus == 14650);
+        CHECK(stage.player.column() == 712 && stage.player.row() == 240);
     } else if (manor) {
         CHECK(stage.room().winterHouse() && stage.room().ghostExit() && !stage.room().goal->secret);
         CHECK(stage.cleared() && stage.doors == 1 && !stage.deaths && stage.goal.timeBonus == 15350);
@@ -4617,6 +4626,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-stairwell",
     "--verify-stairwell-run",
     "--verify-manor",
+    "--verify-manor-secret",
     "--verify-manor-run",
     "--verify-caps",
     "--verify-caps-run",

@@ -578,6 +578,19 @@ tower5_run = route('tower5-run')
 glide = route('glide')
 glide_run = route('glide-run')
 manor = route('manor')
+manor_secret = route('manor-secret')
+assert len(manor_secret) == 5727 and route('manor-secret', '--course', '5-8') == manor_secret
+assert manor_secret[:1111] == manor[:1111] and manor_secret[2117:3797] == shaft[:1680]
+result = dict(player='712,240', coins='22', stomps='2', deaths='0', form='small', bonus_lives='0',
+              final_course='5-8', final_area='3', final_view='1', cleared='1', doors='2', star_mask='4',
+              goal_points='400', time_bonus='14650')
+check_course_result('manor-secret', result)
+for key in result:
+    try:
+        check_course_result('manor-secret', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for manor-secret')
 manor_run = route('manor-run')
 caps = route('caps')
 caps_run = route('caps-run')
@@ -1359,7 +1372,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (gallery, 0xddc4a033), (gallery_run, 0x32db8a4c),
                        (stairwell, 0xcde098ad), (stairwell_run, 0x53f4cc72),
                        (snow, 0x368a26ed), (snow_run, 0xe4084a72),
-                       (shaft, 0x9a00ba38),
+                       (shaft, 0x9a00ba38), (manor_secret, 0x635c7128),
                        (tower5, 0xe5aecece), (tower5_run, 0x630beb76),
                        (glide, 0x89283c7d), (glide_run, 0xf1504b92),
                        (manor, 0x7d31d55f), (manor_run, 0x26db8e4c),

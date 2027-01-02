@@ -1,6 +1,7 @@
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
+#include "manor_secret.hpp"
 #include "sand_stars.hpp"
 #include "final_castle.hpp"
 #include "course_session.hpp"
@@ -13147,9 +13148,11 @@ static Address manorRoute(const Cartridge &cart, bool linked) {
 static void winterHouseRooms(const Cartridge &cart) {
     Level main(cart, {5, 8, 1});
     Stage s(main);
-    CHECK(main.size() == 3 && s.room().winterHouse() && s.room().shaftLift);
+    CHECK(main.size() == 5 && s.room().winterHouse() && s.room().shaftLift);
     CHECK(s.room().shaftLift->x == 304 && s.room().shaftLift->y == 1760 && s.room().boos.size() == 2);
-    CHECK(!main.destination(2, 1, true));
+    auto shaft = main.destination(2, 1, true);
+    CHECK(shaft && shaft->viewId == 1 && shaft->shaftLift && shaft->hasVine());
+    CHECK(!main.destination(2, 1) && shaft != main.destination(2, 4, true));
     auto enter = [&](int x, int y) {
         s.player = {x * Body::unit, y * Body::unit, 0, 2 * Body::unit, true};
         for (int t = 0; t < 320; ++t) {
@@ -13187,6 +13190,46 @@ static void winterHouseRooms(const Cartridge &cart) {
     CHECK(a.room().ghostExit() && a.room().viewId == 1 && a.room().goal && a.room().goal->secret);
     CHECK(a.doors == 1 && !a.transfers && a.coins == 15 && !a.starCoinMask && !a.canAdvance());
     CHECK(a.goal.timeBonus == 17750 && a.goal.points == 400 && !a.shaftLift.tick);
+}
+
+// Both routes start at the front door. Only the detour leaves
+// the rising lift early to collect the third Star Coin.
+static void manorSecretRoute(const Cartridge &cart) {
+    Level level(cart, {5, 8, 1});
+    Stage s(level);
+    for (bool detour : {false, true}) {
+        if (detour) {
+            s.restart();
+        }
+        unsigned count = detour ? manorSecretTicks : manorShaftStart + Controls::shaftTicks;
+        for (unsigned t = 1; t <= count; ++t) {
+            auto input = detour ? manorSecret(t - 1)
+                         : t <= manorShaftStart ? manorToShaft(t - 1)
+                                                : Controls::shaft(t - 1 - manorShaftStart);
+            s.step(input);
+            s.dirty.clear();
+            CHECK(!s.dying() && !s.deaths && s.cleared() == (t == count));
+            CHECK(s.net.active == ((t >= 1402 && t < 1829) || (detour && t >= 4244 && t < 4592)));
+            CHECK(s.starCoinMask == (detour && t >= 4005 ? 4 : 0));
+            if (t == 1736) {
+                // Broozer has cleared a two-tile gap underneath the remaining bricks.
+                for (int x = 4; x < 10; ++x) {
+                    const auto &cells = s.room().terrain.cells;
+                    CHECK(cells[124][x] && !cells[125][x] && !cells[126][x]);
+                }
+            }
+            if (detour) {
+                unsigned doors = (t >= 2082) + (t >= 4952);
+                CHECK(s.doors == doors && s.room().address.area == doors + 1);
+                CHECK(s.room().viewId == unsigned(doors != 0));
+            }
+        }
+        CHECK(s.doors == 2 && !s.transfers && s.alternateExit() && s.goal.points == 400);
+        CHECK(s.coins == (detour ? 22u : 18u) && s.stomps == (detour ? 2u : 0u));
+        CHECK(s.goal.timeBonus == (detour ? 14650 : 15550));
+        auto next = s.nextAddress();
+        CHECK(next && next->world == 5 && next->course == 11 && next->area == 1);
+    }
 }
 
 static void capsRetry(const Cartridge &cart) {
@@ -15821,6 +15864,7 @@ static void courseCoverage(const Cartridge &cart) {
     frostRoute(cart, false);
     clears.push_back(frostRoute(cart, true));
     winterHouseRooms(cart);
+    manorSecretRoute(cart);
     tower5Retry(cart);
     tower5Route(cart, false);
     clears.push_back(tower5Route(cart, true));

@@ -158,7 +158,8 @@ struct Course {
         return address.world == 4 && address.course == 2 && address.area == 2;
     }
     bool hasVine() const {
-        return (fingerHouse() && address.area == 2) || pulseCourse() || seesawCourse() || wigglerCourse() ||
+        return (winterHouse() && (address.area == 1 || (address.area == 2 && viewId == 1))) ||
+               (fingerHouse() && address.area == 2) || pulseCourse() || seesawCourse() || wigglerCourse() ||
                vineRoom() || (skyVine() && address.area == 1 && viewId == 0);
     }
     bool vineRoom() const {

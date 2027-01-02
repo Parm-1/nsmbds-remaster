@@ -2517,6 +2517,8 @@ Start at the original entrance in cartridge slot 5-8. Run right and jump over th
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 5-8 --window-height 720 --scale 4
 build/linux/course/g3_course --rom "$rom" --play --route manor --frames 4945
+build/linux/course/g3_course --rom "$rom" --play --route manor-secret --frames 5727
+build/linux/course/g3_course_tests --verify-manor-secret "$rom" --scale 4 --compact
 build/linux/course/g3_course --rom "$rom" --play --headless --route manor-run --frames 105504 --skip-unchanged
 build/linux/course/g3_course_tests --verify-manor "$rom" --scale 4 --compact
 python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom "$rom" \
@@ -2527,12 +2529,19 @@ python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom
 | --- | --- | ---: | ---: | ---: | ---: |
 | `manor` | Small at 5-8 | 4,945 | 4,945 | 40 | 0 |
 | `manor-run` | World 1-1, Super on arrival | 4,944 | 105,504 | 22 | 1 |
+| `manor-secret` | Small at 5-8 | 5,727 | 5,727 | 22 | 2 |
 
-Both replays break 18 bricks, use one door and finish without a death. Each awards 100 flag points and a 15,350 time bonus. The linked player arrives with 84 coins and earns an extra life during the climb. The first 100,560 inputs match `glide-run`.
+The two normal routes break 18 bricks, use one door and finish without a death. Each awards 100 flag points and a 15,350 time bonus. The linked player arrives with 84 coins and earns an extra life during the climb. The first 100,560 inputs match `glide-run`.
 
 The [loader](course.cpp) reads eight Broozer spawns in the hall and six in the side room. The [simulation](movement.cpp) uses fixed-point steps and imports velocity and collider data from [Crasher](../../src/ov108/crasher.cpp). The attacking side samples three heights, edits each affected row once and pauses after a successful hit. The same tile edits drive collision, Vulkan terrain updates and restart recovery. The [renderer](models.cpp) prepares four clips from the cartridge when the level is loaded. Visible instances share the cached poses and supply their own position and facing.
 
-This verifies the normal path. The secret entrance from the main hall, optional Star Coin routes and original effect timing still need separate checks. Use the alternate room start below to test the secret flag.
+**Secret exit from the main entrance**
+
+The [secret route](manor_secret.hpp) follows `manor` for 1,111 ticks. Jump left from the stairs to the three blocks beside the wall. Reveal the hidden foothold, jump around its left edge and hit the higher hidden block. Climb the vine above the Broozer. Wait for it to clear two rows of bricks, then descend to the opening and walk right. Press Up at the door.
+
+The alternate lift takes you past a passage on the right. Step off on the fast ascent, cross the pumpkin room and collect Star Coin 3. On the way back, hit the brick under the narrow shaft. Climb the second vine, jump up the ledges to the left and take the door to the secret flag. This clear awards 400 flag points and a 14,650 time bonus. The next destination is the World 5 cannon in slot 5-11.
+
+The [course test](core_tests.cpp) also stays aboard the lift and clears without the detour in 4,903 ticks. It restarts at the front entrance before testing both vines. The first two Star Coins remain outside these routes. These are native gameplay checks. DS timing for this route remains unverified.
 
 ### World 5 Ghost House lifts
 
