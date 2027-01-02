@@ -5,6 +5,7 @@
 #include "mini_pipe.hpp"
 #include "oasis_stars.hpp"
 #include "mini_haunt.hpp"
+#include "steer_stars.hpp"
 #include "mini_maze.hpp"
 #include "mini_striders.hpp"
 #include "cliff_routes.hpp"
@@ -688,6 +689,69 @@ void miniSkyCourse(const Cartridge &cart, CourseProgress saved) {
     s.step({});
     CHECK(s.totalStars() == 5 && s.form == Form::Mini && !s.dying());
     std::cout << "mini_sky=7-4 secret=1 next=7-11 ticks=" << miniSkyTicks << '\n';
+}
+
+void cloudRailsProgress(const Cartridge &cart) {
+    Level clouds(cart, {7, 1, 1});
+    Stage s(clouds);
+    CourseProgress saved;
+    for (bool bonus : {false, true}) {
+        saved.restore(s);
+        auto input = bonus ? Controls::cloudRailsBonus : Controls::cloudRails;
+        unsigned ticks = bonus ? Controls::cloudRailsBonusTicks : Controls::cloudRailsTicks;
+        for (unsigned t = 0; t < ticks; ++t) {
+            s.step(input(t));
+            s.dirty.clear();
+            CHECK(!s.deaths && !s.dying());
+            if (bonus && t == 1561) {
+                // Picking up coin 1 again must not credit it twice.
+                CHECK(s.starCoinMask == 1 && s.totalStars() == 2);
+            }
+        }
+        CHECK(s.cleared() && s.starCoinMask == (bonus ? 3 : 5));
+        saved.clear(s);
+        saved = CourseProgress::decode(saved.encode());
+        CHECK(saved.earned() == (bonus ? 3 : 2));
+    }
+    CHECK(saved.courses[6 * 12] == (CourseProgress::normal | 7));
+    std::cout << "cloud_rails_progress=7-1 clears=2 stars=3\n";
+}
+
+void steerStarsCourse(const Cartridge &cart) {
+    Level shaft(cart, {7, 2, 1});
+    Stage s(shaft);
+    CourseProgress saved{.reserve = Reward::Shell};
+    saved.restore(s);
+    const auto capacity = s.koopas.capacity();
+    for (unsigned t = 0; t < steerStarsTicks; ++t) {
+        if (t == steerStarsRelease) {
+            CHECK(s.form == Form::Small && s.useReserve());
+        }
+        s.step(steerStars(t));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == steerStarsTicks));
+        CHECK(s.atCheckpoint() == (t >= 5349));
+        CHECK(s.starCoinMask == (t < 2777 ? 0 : t < 7860 ? 1 : t < 8801 ? 3 : 7));
+        if (t == 7628) {
+            CHECK(s.dirty.size() == 2 && s.form == Form::Shell);
+        } else if (t == 7670 || t == 7748) {
+            // Both strikes reach the opposite edge of the wrapping shaft.
+            CHECK(s.blueShell.active && s.dirty.size() == 1);
+            CHECK(s.room().terrain.cells[82][t == 7670 ? 15 : 14] == 0);
+        } else if (t == 7860) {
+            CHECK(s.blueShell.active && s.player.column() == 224);
+        } else if (t == 8107) {
+            CHECK(s.player.grounded && s.shiftingLift.started && !s.blueShell.active);
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.koopas.capacity() == capacity && s.transfers == 2 && s.coins == 15 && s.stomps == 7);
+    CHECK(s.goal.points == 200 && s.goal.timeBonus == 9400 && !s.alternateExit());
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.earned() == 3 && resume.form == Form::Shell && resume.reserve == Reward::None);
+    CHECK(resume.courses[6 * 12 + 1] == (CourseProgress::normal | 7));
+    std::cout << "steer_stars=7-2 ticks=" << steerStarsTicks << " next=" << resume.next.world << '-'
+              << resume.next.course << '\n';
 }
 
 void ghostStarsCourse(const Cartridge &cart) {
@@ -1566,6 +1630,8 @@ void miniPipeCourse(const Cartridge &cart) {
 
     miniHauntCourse(cart, resumed);
     ghostStarsCourse(cart);
+    cloudRailsProgress(cart);
+    steerStarsCourse(cart);
     miniSkyCourse(cart, resumed);
 
     // Select 2-4 with the Mini Mushroom earned in 1-4, as when

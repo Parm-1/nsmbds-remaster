@@ -10,6 +10,7 @@
 #include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "mini_haunt.hpp"
+#include "steer_stars.hpp"
 #include "mini_maze.hpp"
 #include "mini_striders.hpp"
 #include "cliff_routes.hpp"
@@ -224,6 +225,8 @@ constexpr Route routes[] = {
     {"sky-pipes", Controls::skyPipes, Controls::skyPipesTicks, "7-8"},
     {"wave-ride", Controls::waveRide, Controls::waveRideTicks, "7-3"},
     {"steer", Controls::steer, Controls::steerTicks, "7-2"},
+    {"steer-stars", native::steerStars, native::steerStarsTicks, "7-2", 0, native::Form::Small,
+     native::steerStarsRelease, native::Reward::Shell},
     {"cloud-rails", Controls::cloudRails, Controls::cloudRailsTicks, "7-1"},
     {"cloud-rails-bonus", Controls::cloudRailsBonus, Controls::cloudRailsBonusTicks, "7-1"},
     {"sky-rails", Controls::skyRails, Controls::skyRailsTicks, "7-7"},
@@ -426,7 +429,7 @@ struct Options {
                         "deep-swamp, bomb-battery, mini-battery, mega-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, ghost-return, ghost-switch, mini-haunt, ghost-stars, "
                         "finger-house, "
                         "finger-house-secret, finger-dip, finger-stars, sky-pipes, "
-                        "wave-ride, steer, cloud-rails, "
+                        "wave-ride, steer, steer-stars, cloud-rails, "
                         "cloud-rails-bonus, "
                         "sky-rails, "
                         "thunder-castle, stone-tower, sky-spin, sky-bonus, mini-sky, "
@@ -632,7 +635,7 @@ struct Options {
                        "eel-crossing|wiggler-trail|bomb-bridges|bomb-passage|bomb-stars|deep-swamp|bomb-battery|mini-battery|mega-battery|bomb-battery-secret|stone-"
                        "thunder-castle|tower|frame-tower|swing-castle|turntable-house|ghost-return|ghost-switch|mini-haunt|ghost-stars|finger-house|finger-house-secret|finger-dip|finger-stars|"
                        "sky-pipes|wave-"
-                       "ride|steer|"
+                       "ride|steer|steer-stars|"
                        "cloud-rails|"
                        "cloud-rails-bonus|"
                        "sky-rails|sky-spin|sky-bonus|mini-sky|"

@@ -2709,6 +2709,16 @@ python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3
 
 The replay takes both pipes, crosses the checkpoint and reaches the flag with nine coins, five stomps and no deaths. It collects the third Star Coin and leaves the first two behind bricks. The [core tests](core_tests.cpp) also walk off the platform after the checkpoint and board the replacement lift on the retry.
 
+The [`steer-stars` replay](steer_stars.hpp) takes all three Star Coins. For manual practice start with `--play --course 7-2 --shell-reserve` and press R on the first climb. Catch the Blue Shell, jump through the bottom of the first brick enclosure and break out through the roof. After the checkpoint, ground-pound the pair of bricks on the left. Hold Down while moving left to roll through the screen edge. Break the bricks on the right, collect the second Star Coin and return to the lift using the narrow ledge. Jump left for the third coin.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route steer-stars --window-height 720
+build/linux/course/g3_course_tests --verify-steer-stars "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-steer-stars "$rom" --scale 4 --compact
+```
+
+The replay releases the reserve before update 1,901. A raw `--print-inputs` export contains only the button masks. The three pickups occur on updates 2,778, 7,861 and 8,802. Mario reaches the flag in Shell form with 15 regular coins, seven stomps and no deaths. The course player reserves space for the largest Koopa group across loaded rooms before the first pipe transfer.
+
 The [lift simulation](movement.cpp) uses fixed-point motion from the [decomp](../../src/ov088/shifting_lift.cpp). The [renderer](models.cpp) builds seven deck poses once per level and reuses their geometry. A second copy appears only when the deck crosses a screen edge.
 
 ### World 7-1 cloud rails
@@ -2720,7 +2730,7 @@ Start with `--play --course 7-1`. Ride the second lift past the high turn. Stay 
 | `cloud-rails` | Upper pipe, checkpoint and upper rail | 1 and 3 | 8 | 6,037 |
 | `cloud-rails-bonus` | Lower pipe, swinging rods and a return beyond the checkpoint | 1 and 2 | 10 | 5,676 |
 
-Both replays reach the same flag with one stomp and no deaths. The [core tests](core_tests.cpp) also miss a jump after collecting the third Star Coin. The retry starts at the checkpoint pipe with the first Star Coin.
+Both replays reach the same flag with one stomp and no deaths. The [progress test](selector_tests.cpp) saves the upper run, reloads it and takes the lower route. The save keeps all three coins across two clears. Picking up the first coin again leaves the total unchanged. The [core tests](core_tests.cpp) also miss a jump after collecting the third Star Coin. The retry starts at the checkpoint pipe with the first Star Coin.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route cloud-rails --frames 6037 --window-height 720 --scale 4

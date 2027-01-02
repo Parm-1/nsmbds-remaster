@@ -10,6 +10,7 @@
 #include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "mini_haunt.hpp"
+#include "steer_stars.hpp"
 #include "mini_maze.hpp"
 #include "mini_striders.hpp"
 #include "cliff_routes.hpp"
@@ -2953,7 +2954,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool fingerHouse = fingerStarsMode || dipRoom || fingerSecret || mode == "--verify-finger-house";
     bool skyPipes = mode == "--verify-sky-pipes";
     bool waveRide = mode == "--verify-wave-ride";
-    bool steer = mode == "--verify-steer";
+    bool steerAll = mode == "--verify-steer-stars";
+    bool steer = steerAll || mode == "--verify-steer";
     bool cloudBonus = mode == "--verify-cloud-rails-bonus";
     bool cloudRails = cloudBonus || mode == "--verify-cloud-rails";
     bool skyRails = mode == "--verify-sky-rails";
@@ -3304,7 +3306,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                               : 1);
     }
     Stage stage(level);
-    const bool withShell = iceShellMode || shellPassageMode;
+    const bool withShell = iceShellMode || shellPassageMode || steerAll;
     if (withShell) {
         CourseProgress{.reserve = Reward::Shell}.restore(stage);
     }
@@ -3653,8 +3655,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = Controls::waveRideTicks;
         controls = Controls::waveRide;
     } else if (steer) {
-        ticks = Controls::steerTicks;
-        controls = Controls::steer;
+        ticks = steerAll ? steerStarsTicks : Controls::steerTicks;
+        controls = steerAll ? steerStars : Controls::steer;
     } else if (cloudRails) {
         ticks = cloudBonus ? Controls::cloudRailsBonusTicks : Controls::cloudRailsTicks;
         controls = cloudBonus ? Controls::cloudRailsBonus : Controls::cloudRails;
@@ -3770,6 +3772,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     }
     for (unsigned i = 0; i < ticks; ++i) {
         if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick) ||
+            (steerAll && i == steerStarsRelease) ||
             (iceShellMode && i == iceShellReleaseTick) || (miniScuttleMode && i == miniScuttleRelease) ||
             (towerAll && i == towerStarsRelease) || (morayAll && i == morayStarsRelease) ||
             (coastAll && i == coastStarsRelease) || (cisternStarsMode && i == cisternStarsRelease) ||
@@ -3969,10 +3972,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.player.column() == 1256 && stage.player.row() == 240 && stage.goal.timeBonus == 8600);
     } else if (steer) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths);
-        CHECK(stage.room().viewId == 1 && stage.transfers == 2 && stage.starCoinMask == 4);
-        CHECK(stage.coins == 9 && stage.stomps == 5 && !stage.extraLives);
+        CHECK(stage.room().viewId == 1 && stage.transfers == 2 && stage.starCoinMask == (steerAll ? 7 : 4));
+        CHECK(stage.form == (steerAll ? Form::Shell : Form::Small));
+        CHECK(stage.coins == (steerAll ? 15 : 9) && stage.stomps == (steerAll ? 7 : 5) && !stage.extraLives);
         CHECK(stage.player.column() == 1256 && stage.player.row() == 496);
-        CHECK(stage.goal.points == 200 && stage.goal.timeBonus == 9600);
+        CHECK(stage.goal.points == 200 && stage.goal.timeBonus == (steerAll ? 9400 : 9600));
     } else if (cloudRails) {
         CHECK(stage.cleared() && !stage.deaths && stage.room().railClouds() && stage.room().viewId == 2);
         CHECK(stage.atCheckpoint() == !cloudBonus && stage.transfers == (cloudBonus ? 3u : 2u));
@@ -5064,6 +5068,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-sky-pipes",
     "--verify-wave-ride",
     "--verify-steer",
+    "--verify-steer-stars",
     "--verify-cloud-rails",
     "--verify-cloud-rails-bonus",
     "--verify-sky-rails",

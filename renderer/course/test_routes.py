@@ -1345,6 +1345,18 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for steer')
 
+steer_stars = route('steer-stars')
+assert steer_stars == route('steer-stars', '--course', '7-2')
+assert steer_stars[:2700] == steer[:2700] and steer_stars[9758:] == steer[9567:]
+lift_exit = dict(result, coins='15', stomps='7', form='shell', star_mask='7', time_bonus='9400')
+check_course_result('steer-stars', lift_exit)
+for key in lift_exit:
+    try:
+        check_course_result('steer-stars', dict(lift_exit, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for steer-stars')
+
 cloud_rails = route('cloud-rails')
 cloud_bonus = route('cloud-rails-bonus')
 for name, inputs, coins, checkpoint, mask, pipes, bonus in (
@@ -1936,7 +1948,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (finger_secret, 0xbccfeffc),
                        (sky_pipes, 0x25dfb564),
                        (wave_ride, 0x25809b0c),
-                       (steer, 0xe815f9cc),
+                       (steer, 0xe815f9cc), (steer_stars, 0x3c9cf082),
                        (cloud_rails, 0x1ec389b6),
                        (cloud_bonus, 0xb6c70b0c),
                        (sky_rails, 0x11a60e70),

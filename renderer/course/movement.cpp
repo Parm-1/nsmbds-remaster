@@ -366,16 +366,19 @@ void Stage::reserveRoomStorage() {
     // A door replaces the active actors, but undo entries survive transfers.
     // Leave room for ordinary edits alongside a P Switch activation and expiry.
     size_t coins = home->starCoins.size();
+    size_t patrols = home->koopas.size();
     size_t blocks = home->stripBlocks.size();
     size_t tiles = home->blueTiles.size();
     if (level) {
         for (const auto &room : level->areas().subspan(1)) {
             coins = std::max(coins, room->starCoins.size());
+            patrols = std::max(patrols, room->koopas.size());
             blocks = std::max(blocks, room->stripBlocks.size());
             tiles = std::max(tiles, room->blueTiles.size());
         }
     }
     starCoins.reserve(coins);
+    koopas.reserve(patrols);
     strips.reserve(blocks);
     changes.reserve(64 + 2 * tiles);
     dirty.reserve(8 + tiles);
@@ -860,7 +863,9 @@ void Stage::place(const Course::Entrance *entry) {
     carryingShell = false;
     shellPause = 0;
     koopas.clear();
-    koopas.reserve(boss.masked ? 11 : course->koopas.size());
+    if (boss.masked) {
+        koopas.reserve(11);
+    }
     nextKoopa = recovery = 0;
     bumps.clear();
     items.clear();
