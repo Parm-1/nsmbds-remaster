@@ -17,7 +17,7 @@ WARP_ROUTES = {
 ROUTE_TICKS = {
     'run': 450, 'mushroom': 450, 'idle': 450, 'hill': 1017,
     'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'fire': 3040, 'stars': 3116,
-    'relay': 6072, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517,
+    'relay': 6072, 'relay-secret': 6685, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517,
     'ridge': 16553, 'mini-pipe': 4556, 'ridge-stars': 5701,
     'sky': 19161,
     'castle': 21149, 'castle-clear': 23384,
@@ -744,13 +744,14 @@ def check_course_result(route, fields):
         if fields.get('star_coins') != '3' or fields.get('star_mask') != '7':
             raise SystemExit('The route requires all three Star Coins')
         state += (fields['star_mask'],)
-    if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky',
+    if route in ('relay', 'relay-secret', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky',
                  'castle', 'castle-clear', 'hall', 'castle-stars', 'bridge', 'desert', 'dunes', 'cloud', 'cloud-run',
                  'chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mini-castle', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run', 'skewers', 'skewers-run', 'whomps', 'whomps-run', 'castle-gate', 'castle-gate-run', 'skipper', 'skipper-run', 'snow', 'snow-run', 'frost', 'frost-run', 'glide', 'glide-run', 'tower5', 'tower5-run', 'manor', 'manor-run', 'caps', 'caps-run', 'petey', 'petey-run', 'cliff', 'cliff-run', 'tide', 'tide-run', 'tower6', 'tower6-run', 'forest', 'forest-run', 'firebars', 'firebars-run', 'lava-tower', 'lava-tower-run', 'whirlpool', 'whirlpool-run', 'spin-cliffs', 'spin-cliffs-run', 'tank-castle', 'tank-castle-run', 'snake', 'snake-run', 'eruption', 'eruption-run', 'brigade', 'brigade-run', 'volcano', 'volcano-run', 'balance', 'balance-toss', 'balance-run', 'dry-castle', 'dry-castle-run', 'scuttle', 'scuttle-run', 'moray', 'moray-run', 'crusher-tower', 'crusher-tower-run', 'cistern', 'cistern-run', 'graveyard', 'graveyard-run', 'graveyard-stars', 'graveyard-stars-run', 'ice-gate', 'shaft'):
         state += tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'pipes', 'total_star_coins',
                                            'star_mask', 'goal_points', 'goal_one_up'))
         target = {
             'relay': ('744,240', '54', '0', '0', 'small', '1', '1', '1-2', '2', '1', '4', '1', '200', '0'),
+            'relay-secret': ('1560,240', '49', '0', '0', 'small', '1', '1', '1-2', '2', '1', '5', '5', '200', '0'),
             'canopy': ('4200,992', '64', '1', '0', 'small', '1', '1', '1-3', '1', '0', '4', '0', '400', '0'),
             'summit': ('4200,992', '78', '0', '0', 'small', '1', '1', '1-3', '1', '0', '7', '7', '4000', '0'),
             'ridge': ('3816,480', '27', '2', '0', 'small', '2', '1', '1-4', '1', '0', '10', '0', '8000', '0'),
@@ -911,6 +912,8 @@ def check_course_result(route, fields):
         }[route]
         if state != target:
             raise SystemExit(f'Unexpected {route} result in World {target[7]}')
+        if route == 'relay-secret' and fields.get('final_view') != '1':
+            raise SystemExit('Unexpected final room for the World 1-2 secret flag')
     if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mini-castle', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run', 'skewers', 'skewers-run', 'whomps', 'whomps-run', 'castle-gate', 'castle-gate-run', 'skipper', 'skipper-run', 'snow', 'snow-run', 'frost', 'frost-run', 'glide', 'glide-run', 'tower5', 'tower5-run', 'manor', 'manor-run', 'caps', 'caps-run', 'petey', 'petey-run', 'cliff', 'cliff-run', 'tide', 'tide-run', 'tower6', 'tower6-run', 'forest', 'forest-run', 'firebars', 'firebars-run', 'lava-tower', 'lava-tower-run', 'whirlpool', 'whirlpool-run', 'spin-cliffs', 'spin-cliffs-run', 'tank-castle', 'tank-castle-run', 'snake', 'snake-run', 'eruption', 'eruption-run', 'brigade', 'brigade-run', 'volcano', 'volcano-run', 'balance', 'balance-toss', 'balance-run', 'dry-castle', 'dry-castle-run', 'scuttle', 'scuttle-run', 'moray', 'moray-run', 'crusher-tower', 'crusher-tower-run', 'cistern', 'cistern-run', 'graveyard', 'graveyard-run', 'graveyard-stars', 'graveyard-stars-run', 'ice-gate', 'shaft'):
         status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
         status += (fields.get('side_exits', '0'),)
@@ -1015,8 +1018,8 @@ def check_course_result(route, fields):
         state += (fields['seconds'], fields['time_bonus'])
         if route == 'tower' and state[-2:] != ('462', '0'):
             raise SystemExit('Unexpected tower clock')
-        if route in ('finish', 'fire', 'stars', 'relay', 'canopy', 'summit'):
-            expected = {'stars': '17600', 'finish': '18050', 'fire': '17700', 'relay': '17450', 'canopy': '18500', 'summit': '17900'}[route]
+        if route in ('finish', 'fire', 'stars', 'relay', 'relay-secret', 'canopy', 'summit'):
+            expected = {'stars': '17600', 'finish': '18050', 'fire': '17700', 'relay': '17450', 'relay-secret': '16800', 'canopy': '18500', 'summit': '17900'}[route]
             if state[-2:] != ('0', expected):
                 raise SystemExit('Unexpected course time bonus')
     return state

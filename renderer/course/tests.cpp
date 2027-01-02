@@ -4,6 +4,7 @@
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
+#include "relay_secret.hpp"
 #include "skyway_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
@@ -3084,7 +3085,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool ascent = vault || mode == "--verify-ascent";
     bool tower = ascent || mode == "--verify-tower";
     bool summit = tower || mode == "--verify-summit";
-    bool third = !isolated && mode != "--verify-tiles";
+    bool relaySecretMode = mode == "--verify-relay-secret";
+    bool third = !isolated && !relaySecretMode && mode != "--verify-tiles";
     Cartridge cart(path);
     Level level(cart,
                 {thunderCastle || fingerHouse || skyPipes || waveRide || steer || cloudRails || skyRails ||
@@ -3460,7 +3462,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : vault      ? Controls::castle
                     : summit     ? Controls::ascent
                                  : Controls::canopy;
-    if (swingPath) {
+    if (relaySecretMode) {
+        ticks = relaySecretTicks;
+        controls = relaySecret;
+    } else if (swingPath) {
         ticks = Controls::swingPathTicks;
         controls = Controls::swingPath;
     } else if (cloudClimb) {
@@ -3587,7 +3592,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
             CHECK(stage.useReserve());
         }
         // The bonus-room detour in 8-1 runs past the normal flag time.
-        if (!isolated && Controls::startsNextCourse(i) && !(allStars && i == Controls::graveyardRunTicks)) {
+        // The secret exit also passes the normal 1-2 clear time while
+        // the player is still inside the pipe.
+        if (!isolated && Controls::startsNextCourse(i) && !(allStars && i == Controls::graveyardRunTicks) &&
+            !(relaySecretMode && i == Controls::relayTicks)) {
             CHECK(
                 stage.cleared() &&
                 stage.starCoinMask ==
@@ -4409,6 +4417,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
               stage.atCheckpoint());
     } else if (tower) {
         CHECK(!stage.cleared() && stage.starCoinMask == 1 && stage.completedStars == 7 && stage.coins == 96);
+    } else if (relaySecretMode) {
+        CHECK(stage.cleared() && stage.alternateExit() && stage.room().viewId == 1 && stage.transfers == 1);
+        CHECK(stage.starCoinMask == 5 && stage.totalStars() == 5 && stage.goal.timeBonus == 16800);
     } else {
         CHECK(stage.cleared() &&
               stage.starCoinMask == (summit  ? 7u
@@ -4547,6 +4558,8 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
     };
     play({1, 1, 1}, {{Controls::relay, 0, Controls::starTicks, 1, 2},
                      {Controls::relay, Controls::starTicks, Controls::relayTicks, 1, 3}});
+    play({1, 1, 1}, {{relaySecret, 0, Controls::starTicks, 1, 2},
+                     {relaySecret, Controls::starTicks, relaySecretTicks, 1, 7}});
     play({2, 7, 1}, {{Controls::spinRiver, 0, Controls::spinRiverTicks, 2, 9}});
     play({2, 7, 1}, {{Controls::spinRiverSecret, 0, Controls::spinRiverSecretTicks, 2, 10},
                      {Controls::warp, 0, Controls::warpTicks, 5, 1}});
@@ -4561,6 +4574,7 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
 
 static constexpr std::string_view verificationModes[]{
     "--verify-tiles",
+    "--verify-relay-secret",
     "--verify-reserve",
     "--verify-fire",
     "--verify-canopy",

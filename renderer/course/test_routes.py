@@ -10,6 +10,19 @@ from benchmark_cpu import parse_replay
 
 player = sys.argv[1:]
 
+# Both World 1-2 flags are in area 2, in different views.
+secret = dict(player='1560,240', coins='49', stomps='0', deaths='0', form='small', bonus_lives='1',
+              cleared='1', final_course='1-2', final_area='2', final_view='1', pipes='1',
+              total_star_coins='5', star_mask='5', goal_points='200', goal_one_up='0',
+              seconds='0', time_bonus='16800')
+assert check_course_result('relay-secret', secret)[-2:] == ('0', '16800')
+try:
+    check_course_result('relay-secret', dict(secret, final_view='0'))
+except SystemExit as error:
+    assert 'Unexpected final room' in str(error)
+else:
+    raise AssertionError('Accepted the ordinary World 1-2 flag room')
+
 # All four views belong to one area. The bonus pipe returns to the
 # lift room, then both routes leave through the ceiling pipe to view 2.
 for name, coins, form, lives, pipes, stars, mask, bonus in (
@@ -454,6 +467,7 @@ assert len(fire) == 3040 and fire[:940] == pipe[:940] and fire[1250:] == finish[
 assert [i for i in range(1114, 1250) if not (fire[i] & 2048)] == [1215, 1240]
 stars = route('stars')
 relay = route('relay')
+relay_secret = route('relay-secret')
 canopy = route('canopy')
 summit = route('summit')
 tower = route('tower')
@@ -1342,6 +1356,8 @@ assert len(ascent) == 11226 and ascent[:len(tower)] == tower
 assert len(tower) == 10176 and tower[:len(summit)] == summit
 assert len(summit) == 8445 and summit[:len(relay)] == relay
 assert len(canopy) == 7873 and canopy[:len(relay)] == relay
+assert len(relay_secret) == 6685 and relay_secret[:5023] == relay[:5023]
+assert relay_secret[5023] != relay[5023]
 assert len(relay) == 6072 and relay[:len(stars)] == stars
 assert len(pipe) == 1932 and len(finish) == 2725 and len(stars) == 3116
 assert triple == pipe[:1293] == stars[:1293]
@@ -1350,6 +1366,7 @@ assert triple == [key & ~1 if 1012 <= i < 1028 else key for i, key in enumerate(
 # Active-low masks from the input movies used to verify fixed-point player state.
 for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea2ea5),
                        (pipe, 0xb19166b4), (finish, 0x1287d6eb), (fire, 0x35a247f9), (stars, 0xc5ddbf76), (relay, 0x3be86af4),
+                       (relay_secret, 0x4f722f22),
                        (canopy, 0x547c28e8), (summit, 0x447a1a83), (tower, 0xdb8ae23e), (ascent, 0xe71b99fc),
                        (vault, 0x8b7debf2), (spire, 0xa5bcf7fd), (duel, 0x20ed5f41), (ridge, 0x67989659),
                        (mini_pipe, 0x6fae5b0e), (ridge_stars, 0xb6b94521),

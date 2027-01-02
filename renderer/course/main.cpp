@@ -4,6 +4,7 @@
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
+#include "relay_secret.hpp"
 #include "skyway_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
@@ -45,6 +46,7 @@ constexpr Route routes[] = {
     {"fire", Controls::fireRoute, Controls::fireTicks, "1-1"},
     {"stars", Controls::starRoute, Controls::starTicks, "1-1"},
     {"relay", Controls::relay, Controls::relayTicks, "1-1", 1},
+    {"relay-secret", native::relaySecret, native::relaySecretTicks, "1-1", 1},
     {"canopy", Controls::canopy, Controls::canopyTicks, "1-1", 2},
     {"summit", Controls::summit, Controls::summitTicks, "1-1", 2},
     {"tower", Controls::tower, Controls::towerTicks, "1-1", 3},
@@ -311,7 +313,7 @@ struct Options {
                 if (route == std::end(routes)) {
                     throw std::invalid_argument(
                         "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                        "finish, fire, stars, relay, canopy, summit, tower, ascent, vault, spire, "
+                        "finish, fire, stars, relay, relay-secret, canopy, summit, tower, ascent, vault, spire, "
                         "walls, duel, ridge, ridge-stars, sky, castle, castle-clear, hall, bridge, "
                         "castle-stars, desert, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, "
@@ -515,8 +517,8 @@ struct Options {
                        "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime] "
                        "[--skip-unchanged]"
                        "\n          [--route "
-                       "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|canopy|summit|tower|ascent|"
-                       "vault|"
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|relay-secret|canopy|summit|"
+                       "tower|ascent|vault|"
                        "spire|walls|duel|ridge|ridge-stars|sky|castle|castle-clear|hall|bridge|castle-stars|"
                        "desert|dunes|cloud|cloud-stars|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-secret|drain-run|"
                        "oasis|oasis-run|"

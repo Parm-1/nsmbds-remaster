@@ -2,6 +2,7 @@
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
+#include "relay_secret.hpp"
 #include "skyway_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
@@ -6144,6 +6145,51 @@ static void route(const Cartridge &cart, bool stars) {
     }
     std::cout << "frames=" << length << " state_hash=" << std::hex << hash << std::dec << " actor_tiles=" << tiles
               << " vertices=" << resources.vertexCount << " indices=" << resources.indexCount << '\n';
+}
+
+static void relaySecretRoute(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart);
+    const auto &cave = level.nextCourse()->start();
+    auto *outside = level.nextCourse()->destination(2, 1);
+    CHECK(outside && outside->viewId == 1 && outside->goal && outside->goal->secret);
+    Stage stage(level);
+    for (unsigned i = 0; i < Controls::starTicks; ++i) {
+        stage.step(relaySecret(i));
+        stage.dirty.clear();
+    }
+    CHECK(stage.starCoinMask == 7 && stage.advance());
+    CHECK(stage.form == Form::Super && stage.coins == 32 && stage.completedStars == 3);
+    std::uint32_t hash = 2166136261u;
+    for (unsigned i = Controls::starTicks; i < relaySecretTicks; ++i) {
+        auto t = i - Controls::starTicks;
+        stage.step(relaySecret(i));
+        stage.dirty.clear();
+        CHECK(!stage.dying() && !stage.deaths && stage.cleared() == (i + 1 == relaySecretTicks));
+        CHECK(&stage.room() == (t < 2836 ? &cave : outside));
+        CHECK(stage.starCoinMask == (t < 498 ? 0u : t < 2479 ? 1u : 5u));
+        if (t == 1907) {
+            CHECK(stage.onBoard() && stage.player.vx == 0x2e80);
+        } else if (t == 2142) {
+            CHECK(stage.player.grounded && stage.player.row() == 304 && stage.player.column() == 3957);
+        } else if (t == 2910) {
+            CHECK(stage.pipe() == Pipe::Up && stage.player.y == 226 * Body::unit - 0xc00);
+        }
+        // A fresh boot has no DS player on the pipe transfer frame.
+        if (t == 2836) {
+            continue;
+        }
+        hash = playerHash(hash, stage);
+        for (int v : {std::popcount(stage.starCoinMask), stage.player.vx, stage.player.vy, stage.remainingFixed()}) {
+            hash = (hash ^ std::uint32_t(v)) * 16777619u;
+        }
+    }
+    // USA A2DE frames 8306..11874, with 3,568 live player samples.
+    CHECK(hash == 0x62d1bd2fu);
+    CHECK(stage.alternateExit() && stage.transfers == 1 && stage.totalStars() == 5 && stage.coins == 49);
+    CHECK(stage.goal.points == 200 && stage.goal.timeBonus == 16800 && stage.extraLives == 1);
+    auto next = stage.nextAddress();
+    CHECK(next && next->world == 1 && next->course == 7 && next->area == 1);
 }
 
 static void relay(const Cartridge &cart) {
@@ -16048,6 +16094,7 @@ static void courseCoverage(const Cartridge &cart) {
     winterHouseRooms(cart);
     manorSecretRoute(cart);
     drainSecretRoute(cart);
+    relaySecretRoute(cart);
     skywaySecretRoute(cart);
     manorStarsRoute(cart);
     tower5Retry(cart);

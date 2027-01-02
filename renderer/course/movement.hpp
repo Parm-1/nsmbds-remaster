@@ -5981,7 +5981,7 @@ class Stage {
         Reward reserve = Reward::None;
     } entrance;
     void respawn(Form initial = Form::Small);
-    bool riding = false;
+    bool riding = false, ridingSeesaw = false;
     int boardAngle = 0;
     void advanceShaftLift(const Body &before);
     void advancePathWiggler();

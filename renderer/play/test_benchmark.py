@@ -16,7 +16,7 @@ class CourseBenchmark(unittest.TestCase):
     def compare(self, fault=None, route=None, gpu=None, window=None, clears=None):
         ticks = {
             'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'fire': 3040, 'stars': 3116,
-            'relay': 6072, 'canopy': 7873, 'summit': 8445,
+            'relay': 6072, 'relay-secret': 6685, 'canopy': 7873, 'summit': 8445,
             'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
             'sky': 19161,
             'castle': 21149,
@@ -226,6 +226,8 @@ class CourseBenchmark(unittest.TestCase):
             segments = [(39348, ticks)]
         elif route == 'desert':
             segments = [(36111, ticks)]
+        elif route == 'relay-secret':
+            segments = [(4200, 3116), (8306, 3569)]
         elif route == 'walls':
             segments = [(15657, 4540)]
         elif tower or route in ('relay', 'canopy', 'summit'):
@@ -339,6 +341,7 @@ class CourseBenchmark(unittest.TestCase):
                         'finish': ('4248,480', 29, 'super', 2, 1, 2, 18050),
                         'fire': ('4248,480', 29, 'fire', 2, 0, 2, 17700),
                         'stars': ('4248,480', 32, 'super', 5, 7, 2, 17600),
+                        'relay-secret': ('1560,240', 49, 'small', 0, 5, 1, 16800),
                         'relay': ('744,240', 54, 'small', 0, 1, 1, 17450),
                         'canopy': ('4200,992', 64, 'small', 1, 0, 0, 18500),
                         'duel': ('353,496', 17, 'small', 4, 7, 0, 19600),
@@ -439,14 +442,14 @@ class CourseBenchmark(unittest.TestCase):
                         bonus = 0
                     one_up = int((route in ('finish', 'fire', 'stars', 'haunt', 'haunt-run')) != (fault == 'one_up'))
                     checkpoint = (tower and route not in ('tower', 'chute', 'chute-run', 'drift', 'drift-run', 'shore', 'shore-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run')) != (fault == 'checkpoint')
-                    seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
+                    seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 5 if route == 'relay-secret' else 4, 1, 0))
                     if fault == 'stomps':
                         stomps = doors
                     if fault == 'doors':
                         doors = int(not doors)
                     sewer = 2 if route.startswith('flood') else int(route.startswith('sewer'))
                     exits = 2 if route == 'drain-secret' else 3 if route.startswith('drain') else sewer
-                    view = 3 if route.startswith('loft') else 2 if route.startswith(('drift', 'doorway', 'drain-secret', 'skyway-secret')) else 1 if route.startswith(('drain', 'blocks', 'coast', 'lagoon', 'shortcut')) else sewer
+                    view = 3 if route.startswith('loft') else 2 if route.startswith(('drift', 'doorway', 'drain-secret', 'skyway-secret')) else 1 if route.startswith(('drain', 'blocks', 'coast', 'lagoon', 'shortcut', 'relay-secret')) else sewer
                     end = ('final_course=3-7 final_area=3 goal_points=200' if route.startswith('shortcut') else
                            'final_course=3-7 final_area=3 goal_points=0' if route.startswith('haunt') else
                            'final_course=3-7 final_area=2 goal_points=0' if route.startswith('stairwell') else
@@ -538,6 +541,19 @@ class CourseBenchmark(unittest.TestCase):
         self.compare()
         with self.assertRaises(SystemExit):
             self.compare('dropped')
+
+    def test_relay_secret(self):
+        self.compare(route='relay-secret')
+        self.compare(route='relay-secret', window=720)
+        for fault in ('star', 'goal', 'view', 'frames'):
+            with self.assertRaises(SystemExit):
+                self.compare(fault, 'relay-secret')
+        keys = list(range(6685))
+        with patch.object(benchmark, 'course_inputs', return_value=keys):
+            movie = benchmark.course_movie('course', 'relay-secret')
+        self.assertEqual(len(movie), 6685 + 990)
+        self.assertEqual(movie[3116 + 990:], keys[3116:])
+        self.assertEqual(list(benchmark.gameplay_segments('relay-secret')), [(4200, 3116), (8306, 3569)])
 
     def test_window(self):
         self.compare(window=720)

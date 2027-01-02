@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'fire': 3040, 'stars': 3116,
-                'relay': 6072, 'canopy': 7873, 'summit': 8445,
+                'relay': 6072, 'relay-secret': 6685, 'canopy': 7873, 'summit': 8445,
                 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
                 'sky': 19161, 'castle': 21149, 'castle-clear': 23384, 'hall': 1988, 'castle-stars': 3189, 'bridge': 4223,
                 'walls': 4540, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637,
@@ -101,10 +101,15 @@ def course_inputs(course, route):
     return masks
 
 
-def relay_movie(inputs):
+def course_handoffs(route):
+    # The 1-2 roof detour passes tick 6072 without entering the map to 1-3.
+    return HANDOFFS[:1] if route == 'relay-secret' else HANDOFFS
+
+
+def relay_movie(inputs, handoffs=HANDOFFS):
     # Insert map controls back to front so offsets stay in native ticks.
     movie = inputs.copy()
-    for tick, length in reversed(HANDOFFS):
+    for tick, length in reversed(handoffs):
         if len(inputs) <= tick:
             continue
         bridge = [4095] * length
@@ -220,7 +225,7 @@ def course_movie(course, route):
             if full[COURSE_TICKS[prefix]:] != inputs:
                 raise SystemExit(f'Standalone {route} inputs differ from the {parent} replay')
             inputs = full
-    movie = relay_movie(inputs)
+    movie = relay_movie(inputs, course_handoffs(route))
     # Keep holding the previous input during display-only frames.
     # Use the same boundaries to select the timed intervals below.
     for tick, count in DISPLAY_HOLDS:
@@ -266,7 +271,7 @@ def course_segments(route):
         yield ds_start(prefix_ticks), COURSE_TICKS[route]
         return
     start = 0
-    for tick, _ in HANDOFFS:
+    for tick, _ in course_handoffs(route):
         if tick >= COURSE_TICKS[route]:
             break
         yield ds_start(start), tick - start
@@ -393,7 +398,7 @@ def compare_course(args, player, movie):
     """Report separate end-to-end costs over the same fixed input ticks."""
     route = args.native_route or 'run'
     ticks = str(COURSE_TICKS[route])
-    levels = {'relay': 'World 1-1 and 1-2', 'canopy': 'World 1-1 through 1-3',
+    levels = {'relay': 'World 1-1 and 1-2', 'relay-secret': 'World 1-1 to the 1-2 secret flag', 'canopy': 'World 1-1 through 1-3',
               'summit': 'World 1-1 through 1-3 (high route)', 'tower': 'World 1-1 to the first tower Star Coin',
               'ridge': 'World 1-1 through the World 1-4 flagpole',
               'sky': 'World 1-1 through the World 1-5 flagpole',
@@ -486,7 +491,7 @@ def compare_course(args, player, movie):
     window = args.window_height
     mode = f'paced {window}p window' if window else 'headless'
     print(f'{levels} ({route}), {mode}, same {ticks} inputs. Workloads differ.')
-    excluded = sum(length for tick, length in HANDOFFS if tick < int(ticks))
+    excluded = sum(length for tick, length in course_handoffs(route) if tick < int(ticks))
     if route in ISOLATED:
         skip, _ = next(gameplay_segments(route))
         print(f'DS timing excludes the first {skip} frames. The standalone route starts with fresh counters.')
@@ -569,6 +574,7 @@ def compare_course(args, player, movie):
                     'finish': ('4248,480', '29', '0', 'super', '2', '1', '2'),
                     'fire': ('4248,480', '29', '0', 'fire', '2', '0', '2'),
                     'stars': ('4248,480', '32', '0', 'super', '5', '7', '2'),
+                    'relay-secret': ('1560,240', '49', '0', 'small', '0', '5', '1'),
                     'relay': ('744,240', '54', '0', 'small', '0', '1', '1'),
                     'canopy': ('4200,992', '64', '0', 'small', '1', '0', '0'),
                     'ridge': ('3816,480', '27', '0', 'small', '2', '0', '0'),
@@ -671,6 +677,7 @@ def compare_course(args, player, movie):
                     goal = tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'total_star_coins',
                                                      'bonus_lives', 'time_bonus', 'goal_points', 'goal_one_up', 'seconds'))
                     castle = {
+                        'relay-secret': ('1', '1-2', '2', '5', '1', '16800', '200', '0', '0'),
                         'relay': ('1', '1-2', '2', '4', '1', '17450', '200', '0', '0'),
                         'canopy': ('1', '1-3', '1', '4', '1', '18500', '400', '0', '0'),
                         'duel': ('1', '1-7', '2', '10', '2', '19600', '0', '0', '0'),
@@ -766,6 +773,8 @@ def compare_course(args, player, movie):
                     }[route]
                     if goal != castle:
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
+                if route == 'relay-secret' and fields.get('final_view') != '1':
+                    raise SystemExit('Expected the secret flag in World 1-2')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
                 if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-secret', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-secret', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run'):

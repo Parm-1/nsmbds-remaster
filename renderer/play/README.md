@@ -108,6 +108,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 The relay compares 6,072 gameplay inputs. The DS movie includes 990 extra ticks of course transitions and map navigation between levels. The harness times 3,116 frames from frame 4,200 and 2,956 from frame 8,306. It weights the two means by frame count before computing medians. The headless player keeps the same DS instance running through the map, with timing paused. The native program runs continuously with an automatic course change. Its timing includes the World 1-2 terrain upload.
 
+For the [World 1-2 secret exit](../course/README.md#world-1-2-secret-exit), use `--native-route relay-secret` in the same command. This compares 6,685 gameplay inputs. The 990 map ticks after World 1-1 stay outside the timed sections. World 1-2 runs for 3,569 consecutive frames, including the seesaw jump, the third Star Coin and the red flag. There is no map break at the ordinary exit.
+
 Use the canopy preset to add the moving platforms in World 1-3.
 
 ```sh

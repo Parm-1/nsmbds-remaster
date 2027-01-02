@@ -102,7 +102,7 @@ build/linux/course/g3_course_tests --verify-progression "$rom" --scale 1 --compa
 build/linux/course/g3_course_tests --verify-progression "$rom" --scale 4 --compact
 ```
 
-The Vulkan checks play through both exits in World 2-A and 7-5, launch from the World 2 cannon and continue through 1-1 and 1-2. They also follow the three normal exits in the World 7 loop. All ten destination frames must match an independent renderer initialized for that course. On returning to 7-4 the tests move the camera to a Star Coin and check that changing only its model changes the image.
+The Vulkan checks play through both exits in Worlds 1-2, 2-A and 7-5, launch from the World 2 cannon and continue through 1-1 and 1-2. They also follow the three normal exits in the World 7 loop. All twelve destination frames must match an independent renderer initialized for that course. On returning to 7-4 the tests move the camera to a Star Coin and check that changing only its model changes the image.
 
 The full ROM test (`g3_course_core_tests "$rom"`) replays the 49-course rescue run twice in lockstep. It compares the live player and camera with the preloaded run at every update and checks every live actor draw against the current model bank. This catches missing poses such as crouching and sliding in World 5 Castle that earlier courses could supply in a preloaded run.
 
@@ -180,7 +180,7 @@ The route continues up the final staircase to the flagpole. The port reads the g
 
 **Continuing into World 1-2** — Press Enter at the first castle. The game skips the world map and carries your form, regular coins, bonus lives and death count into the next course. The clock and local Star Coin mask start fresh. With Super or Fire you break through the opening brick and fall into the coin shaft. Jump back up through the opening. As Small, you land on the bricks. To start there directly with no carryover, use `--play --course 1-2`.
 
-The two seesaws tilt under the player. Cross the first by running along the top of the brick arch and landing on the left edge of the board. Jump off the second before the low ceiling. Take the lower side pipe to the surface and climb the steps to the flagpole. Press Enter here to continue.
+The two seesaws tilt under the player. Cross the first by running along the top of the brick arch and landing on the left edge of the board. Jump off the second before the low ceiling. Take the lower side pipe to the surface and climb the steps to the flagpole. Press Enter here to continue to 1-3. For the [secret exit](#world-1-2-secret-exit), stay on the second seesaw.
 
 **Crossing World 1-3** — Start with `--play --course 1-3` or carry progress from World 1-2. Run and jump between the orange mushroom caps. You can land on their sloping edges, ride them up and down and jump off while they turn. For the high path, land on the blue spinning pad and press Jump again to launch. Steer during the glide. While descending, release Left and Right and press Down to dive onto the second pad. Launch again and dive onto the pink spring mushroom to reach the high Star Coin. You can also stay low and cross the rocking platforms. Press Enter at the third castle to start the tower. Home restarts the current course and Escape quits.
 
@@ -1184,6 +1184,18 @@ The 3,189-tick route reaches the boss door at (4278, 432) with 20 coins, all thr
 The optional `g3_course_core_tests "$rom"` run carries 41 regular coins from World 1-5. It checks the player’s fixed-point position, velocity, form, coin counts and clock against the USA game for all 3,189 ticks (checksum `246c73ca`). The camera check covers the 3,103 visible ticks (`d062abbb`). The two cameras switch rooms one tick apart during the first blackout. Timing comes from a clean save. Resuming from an emulator snapshot can change pipe loading times. The checks cover this input sequence only.
 
 The portable tests also check 522 ticks against the ROM through the first gap to the next wall. Two shorter runs check the jump cutoff at the edge. The game accepts a jump on the last grounded tick. A tick later, the player starts falling even though vertical speed briefly stays at zero.
+
+### World 1-2 secret exit
+
+Stand on the left side of the second seesaw to raise the right end. Jump across the board, then leap onto the ceiling above the ordinary exit. Drop below the upper pipe for the third Star Coin, jump back up and take the pipe outside. The red flag leads to the World 1 Tower (slot `1-7`). Press Enter after a live clear to follow that path.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route relay-secret --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-relay-secret "$rom" --scale 1 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --route relay-secret --runs 3
+```
+
+The [replay](relay_secret.hpp) follows `relay` from 1-1 until the player brakes on the seesaw. It carries three Star Coins into 1-2 and collects the first and third there. Both flags are in area 2. The secret route ends in view 1 with 49 coins, one bonus life and zero deaths. The flag awards 200 points and the clock adds 16,800.
 
 ### World 1-A shark passage
 
@@ -3519,6 +3531,8 @@ The three longer World 1-1 checks add both velocity components and the fixed-poi
 | `stars` | 3,116 | 3,114 | 4248, 480 | 32 | `34f9e115` |
 
 The relay adds a World 1-2 checksum of `aec66196` over all 2,956 ticks, from DS frame 8,306 through 11,261 inclusive. The first course uses the `stars` checksum above. The two checks cover 6,070 player samples across 6,072 gameplay ticks. The remaining two ticks have no player object during World 1-1 room loads. The DS movie adds 990 ticks for the map and course entry. The paired benchmark excludes those ticks in both programs.
+
+The `relay-secret` replay pairs the same 1-1 clear with DS frames 8,306 through 11,874 from a fresh USA boot. The [player-state check](core_tests.cpp) covers 3,568 samples in 1-2 (checksum `62d1bd2f`). Frame 11,142 has no DS player during the pipe transfer. The native test still checks the destination on that frame. Position, velocity, form, regular and Star Coin counts and the fixed-point countdown match across 6,682 samples in both courses combined. The separate scene counter differs during 1-1 and runs one tick behind the DS for 42 updates during the 1-2 power-down. These checks leave animation timing and pixel accuracy open.
 
 The `canopy` route extends that replay with another 989 map ticks and DS frames 12,251 through 14,051. The [portable test](core_tests.cpp) checks the World 1-3 player state checksum `cb8b7e12` over all 1,801 frames. In total the three courses have 7,871 samples across 7,873 gameplay ticks.
 

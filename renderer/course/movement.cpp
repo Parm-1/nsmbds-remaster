@@ -971,7 +971,7 @@ void Stage::place(const Course::Entrance *entry) {
     for (auto spawn : course->bubbles) {
         bubbles.push_back({spawn});
     }
-    riding = false;
+    riding = ridingSeesaw = false;
     cloudPlatforms.assign(course->cloudSpans.size(), {});
     swings.assign(course->swings.size(), {});
     seesaws.clear();
@@ -12495,7 +12495,7 @@ void Stage::advanceBoards(int viewX, int oldX, int oldY) {
             s.advance(0);
             continue;
         }
-        riding = true;
+        riding = ridingSeesaw = true;
         boardAngle = s.angle;
         floorShape = boardShape(boardAngle);
         p.grounded = true;
@@ -16499,7 +16499,9 @@ void Stage::step(Controls input) {
             // speed. Its target stays zero until the player stops.
             if (landing < 0 && input.direction != facing && p.grounded && input.direction * p.vx <= 0) {
                 if (std::abs(p.vx) >= 0x2800) {
-                    skidding = !riding || roomRules.treetops || course->wheelRoom();
+                    // A pivoting seesaw retains the turn animation's
+                    // braking even while the board carries the player.
+                    skidding = !riding || ridingSeesaw || roomRules.treetops || course->wheelRoom();
                 } else {
                     // AdvanceSquat starts turning on the release step.
                     turned = 0;
@@ -16897,7 +16899,7 @@ void Stage::step(Controls input) {
     }
     if (auto platforms = roomRules.movingPlatforms) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
-        riding = false;
+        riding = ridingSeesaw = false;
         if (platforms & hasSnake) {
             auto &path = course->snake;
             advanceSnake(before, path, snake);
