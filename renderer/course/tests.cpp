@@ -20,6 +20,7 @@
 #include "shell_passage.hpp"
 #include "progress.hpp"
 #include "cloud_stars.hpp"
+#include "desert_stars.hpp"
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
 #include "swamp_secret.hpp"
@@ -2914,7 +2915,8 @@ static void pipeRoute(const Cartridge &rom) {
 // the second Vulkan device belong only to this test.
 static void verifyTiles(const char *path, std::string_view mode, unsigned scale, bool compact) {
     bool stars = mode == "--verify-castle-stars";
-    bool desert = mode == "--verify-desert";
+    bool desertStarsMode = mode == "--verify-desert-stars";
+    bool desert = mode == "--verify-desert" || desertStarsMode;
     bool dunes = mode == "--verify-dunes";
     bool cloudStarsMode = mode == "--verify-cloud-stars";
     bool cloud = mode == "--verify-cloud" || cloudStarsMode;
@@ -3437,6 +3439,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : cloudStarsMode ? native::cloudStarsTicks
                  : cloud      ? Controls::cloudTicks
                  : dunes      ? Controls::dunesTicks
+                 : desertStarsMode ? native::desertStarsTicks
                  : desert     ? Controls::desertTicks
                  : clear      ? Controls::castleClearTicks
                  : bridge     ? Controls::bridgeTicks
@@ -3550,6 +3553,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : cloudStarsMode ? native::cloudStars
                     : cloud      ? Controls::cloud
                     : dunes      ? Controls::dunes
+                    : desertStarsMode ? native::desertStars
                     : desert     ? Controls::desert
                     : clear      ? Controls::castleClear
                     : bridge     ? Controls::bridge
@@ -4678,10 +4682,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.stomps == 1 && stage.goal.timeBonus == 18400 && stage.goal.points == 100 && stage.ticks == 1895);
         CHECK(stats.partialActorPasses && stats.retainedActors);
     } else if (desert || dunes) {
-        CHECK(stage.cleared() && stage.atCheckpoint() && stage.transfers == 1 && stage.starCoinMask == 1);
+        CHECK(stage.cleared() && stage.atCheckpoint() && stage.transfers == 1);
+        CHECK(stage.starCoinMask == (desertStarsMode ? 7u : 1u));
         CHECK(stage.room().address.world == 2 && stage.room().address.area == 2 && !stage.seconds());
-        CHECK(stage.completedStars == (dunes ? 13u : 0u) && stage.coins == (dunes ? 81u : 24u));
-        CHECK(stage.goal.timeBonus == 13100 && stage.goal.points == 800 && stage.ticks == 2159);
+        CHECK(stage.completedStars == (dunes ? 13u : 0u) && stage.coins == (dunes ? 81u : desertStarsMode ? 21u : 24u));
+        CHECK(stage.goal.timeBonus == 13100 && stage.goal.points == 800);
+        CHECK(stage.ticks == (desertStarsMode ? 2183 : 2159));
         // This sky has no near-layer mask. Unchanged instances still
         // survive partial redraws while the flag and player animate.
         CHECK(stats.partialActorPasses && stats.retainedActors);
@@ -4932,6 +4938,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-castle-clear",
     "--verify-bridge",
     "--verify-desert",
+    "--verify-desert-stars",
     "--verify-dunes",
     "--verify-cloud",
     "--verify-cloud-stars",

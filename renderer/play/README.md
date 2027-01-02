@@ -250,6 +250,13 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
   --native-course build/linux/course/g3_course --native-route dunes --runs 2
 ```
 
+For the three-Star-Coin route, use `desert-stars`. This benchmark starts at the same DS frame as `desert` and measures 2,381 updates through frame 38,491 inclusive. The extra 24 inputs belong to World 2-1. The movie ends before the walk to World 2-2. The native result must have all three Star Coins, 21 regular coins, 800 flag points and a time bonus of 13,100.
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route desert-stars --runs 2
+```
+
 The `dunes` benchmark times all eight segments, excluding 8,527 frames between courses. The native clear requires 81 coins, fourteen Star Coins, two bonus lives and zero deaths. Both native routes finish in area 2 at the end of the flagpole sequence. The original game still runs both DS screens and additional systems. Compare the reported timings as different workloads.
 
 #### World 2-2

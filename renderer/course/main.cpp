@@ -19,6 +19,7 @@
 #include "sky_bonus.hpp"
 #include "shell_passage.hpp"
 #include "cloud_stars.hpp"
+#include "desert_stars.hpp"
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
 #include "swamp_secret.hpp"
@@ -94,6 +95,7 @@ constexpr Route routes[] = {
     {"hall", Controls::hall, Controls::hallTicks, "1-8"},
     {"bridge", Controls::bridge, Controls::bridgeTicks, "1-8"},
     {"desert", Controls::desert, Controls::desertTicks, "2-1"},
+    {"desert-stars", native::desertStars, native::desertStarsTicks, "2-1"},
     {"dunes", Controls::dunes, Controls::dunesTicks, "1-1", 7},
     {"cloud", Controls::cloud, Controls::cloudTicks, "2-2"},
     {"cloud-stars", native::cloudStars, native::cloudStarsTicks, "2-2"},
@@ -400,7 +402,7 @@ struct Options {
                         "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
                         "finish, fire, stars, opening-vine, relay, relay-secret, relay-stars, relay-bonus, canopy, summit, tower, ascent, vault, spire, "
                         "walls, tower-passage, shell-passage, duel, ridge, ridge-stars, sky, sky-stars, castle, castle-clear, hall, bridge, "
-                        "castle-stars, castle-stars-clear, desert, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
+                        "castle-stars, castle-stars-clear, desert, desert-stars, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, oasis-stars, mini-oasis, "
                         "oasis-run, wheels, wheel-bonus, wheels-run, blocks, blocks-run, drift, drift-run, "
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-pipe, mini-castle, "
@@ -605,7 +607,7 @@ struct Options {
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|opening-vine|relay|relay-secret|relay-stars|relay-bonus|canopy|summit|"
                        "tower|ascent|vault|"
                        "spire|walls|tower-passage|shell-passage|duel|ridge|ridge-stars|sky|sky-stars|castle|castle-clear|hall|bridge|castle-stars|castle-stars-clear|"
-                       "desert|dunes|cloud|cloud-stars|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-secret|drain-run|"
+                       "desert|desert-stars|dunes|cloud|cloud-stars|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-secret|drain-run|"
                        "oasis|oasis-stars|mini-oasis|oasis-run|"
                        "wheels|wheel-bonus|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mini-pipe|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|"

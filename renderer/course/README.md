@@ -1328,11 +1328,17 @@ Both [replays](desert.cpp) cross the checkpoint, collect eight ordinary coins an
 
 To explore the Mini maze, use `--play --course 2-1 --mini-reserve`. After the checkpoint, drop beside the tall step and press **R**. Take the Mini Mushroom, hold Down on the small pipe and work your way down the left side of the maze. Cross the bottom and climb back through the middle. Jump while holding Up at the top right pipe. A controller test returns to the desert with 36 coins and one Star Coin.
 
+The [`desert-stars` replay](desert_stars.hpp) takes all three Star Coins to the flag. Jump between the hanging pipes and hold Jump a little longer for the second coin. Past the checkpoint, run off the edge onto the low ledge to collect the third. Brake, jump left and turn back to the right to clear the last Pokey. This route takes 2,381 updates and finishes with 21 regular coins, 800 flag points and a time bonus of 13,100.
+
+When a horizontal lift crosses a one-way ledge, a player centered on the ledge keeps their footing. A player with just a trailing foot over the edge can still board the lift. The cartridge test checks the fixed-point position, velocity, form, coin counts and remaining time through the first 1,526 updates of `desert-stars`, including the landing and pipe entry. It subtracts the 57 regular coins earned before World 2 in the DS recording. The [paired benchmark](../play/README.md#world-2-1) runs the same controls from a clean DS boot.
+
 Use `desert` for the 2,357 ticks from the desert entrance to the clear. Use `dunes` for the 25,741 gameplay ticks from World 1-1. These routes use the same desert inputs. Starting directly earns 24 coins and one Star Coin. The full run finishes with 81 coins, fourteen Star Coins, two bonus lives and zero deaths. Both take one pipe and earn 800 flagpole points and a time bonus of 13,100.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 2-1 --window-height 1080 --scale 4
 build/linux/course/g3_course --rom "$rom" --play --route dunes --headless --scale 1
+build/linux/course/g3_course --rom "$rom" --play --route desert-stars --window-height 720
+build/linux/course/g3_course_tests --verify-desert-stars "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-desert "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-dunes "$rom" --scale 1
 python3 renderer/course/benchmark.py --rom "$rom" --route desert --compare-actor-clears bounds,retained --runs 2

@@ -518,13 +518,15 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
         if (!lift.active) {
             continue;
         }
-        // A solid tile supporting a walking enemy takes precedence
-        // over a horizontal line passing through the same surface.
-        if (!controlled && b.grounded && lift.origin.axis == L::Horizontal) {
-            continue;
-        }
         int x = b.x - lift.left() + ((lift.origin.axis == L::Rider || lift.track) ? lift.carry : 0);
         if (x < -reach || x > lift.origin.width * unit + reach) {
+            continue;
+        }
+        // Walking enemies keep their tile footing. A player centered
+        // on a one-way ledge also stays put when a lift crosses it.
+        // A trailing foot on the lip still permits boarding the lift.
+        if (b.grounded && lift.origin.axis == L::Horizontal &&
+            (!controlled || (b.y == lift.top() && (flags(b.x, b.y) & 0x8000f000u) == 0x80000000u))) {
             continue;
         }
         for (int j = 0; j < lift.count(); ++j) {

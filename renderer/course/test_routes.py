@@ -583,6 +583,19 @@ for name, fields in (
         raise AssertionError(f'Accepted incorrect {key} for {name}')
 castle_clear = route('castle-clear')
 desert = route('desert')
+desert_stars = route('desert-stars')
+assert desert_stars[:649] == desert[:649] and desert_stars[1234:] == desert[1210:]
+result = dict(player='1016,496', coins='21', stomps='0', deaths='0', form='small', bonus_lives='0',
+              cleared='1', final_course='2-1', final_area='2', pipes='1', total_star_coins='3', star_mask='7',
+              goal_points='800', goal_one_up='0', checkpoint='1', seconds='0', time_bonus='13100', doors='0', final_view='0')
+check_course_result('desert-stars', result)
+for key in result:
+    try:
+        check_course_result('desert-stars', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for desert-stars')
+
 dunes = route('dunes')
 cloud = route('cloud')
 cloud_run = route('cloud-run')
@@ -1667,6 +1680,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('castle-stars-clear', '1-8', 5423, castle_stars_clear),
                                     ('bridge', '1-8', 4223, bridge),
                                     ('desert', '2-1', 2357, desert),
+                                    ('desert-stars', '2-1', 2381, desert_stars),
                                     ('cloud', '2-2', 1896, cloud),
                                     ('chute', '2-3', 1007, chute),
                                     ('sewer', '2-3', 2110, sewer),
@@ -1795,7 +1809,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (mini_pipe, 0x6fae5b0e), (ridge_stars, 0xb6b94521),
                        (sky, 0x837ca492), (sky_stars, 0xfb3c6e52), (castle, 0x4f32eabd), (castle_stars, 0x4f7f951e), (bridge, 0xe7e9d384),
                        (castle_clear, 0x1e8c7e6d), (desert, 0x9ba5e25d), (dunes, 0xe3830705),
-                       (cloud_stars, 0xfe3adc1e),
+                       (desert_stars, 0x94956cb0), (cloud_stars, 0xfe3adc1e),
                        (cloud, 0x4d9a89c2), (cloud_run, 0x9f5ebb02),
                        (chute, 0xbec3d3a0), (chute_run, 0x61fbdf41),
                        (sewer, 0xf55ae1a2), (sewer_run, 0xd9bddb81),

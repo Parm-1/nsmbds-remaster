@@ -14,7 +14,7 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'relay': 6072, 'relay-secret': 6685, 'canopy': 7873, 'summit': 8445,
                 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
                 'sky': 19161, 'castle': 21149, 'castle-clear': 23384, 'hall': 1988, 'castle-stars': 3189, 'bridge': 4223,
-                'walls': 4540, 'tower-passage': 5601, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637,
+                'walls': 4540, 'tower-passage': 5601, 'desert': 2357, 'desert-stars': 2381, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637,
                 'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061,
                 'drain': 5305, 'drain-secret': 4335, 'drain-run': 32942, 'oasis': 3382, 'oasis-run': 36324,
                 'wheel-bonus': 5466, 'wheels': 4575, 'wheels-run': 40899, 'blocks': 2247, 'blocks-run': 43146, 'drift': 8756, 'drift-run': 51902,
@@ -78,6 +78,7 @@ ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8
             'sewer': ('sewer-run', 'cloud-run', '2-3'),
             'cloud': ('cloud-run', 'dunes', '2-2'),
             'desert': ('dunes', 'castle-clear', '2-1'),
+            'desert-stars': (None, 'castle-clear', '2-1'),
             'tower-passage': (None, 'summit', '1-7'),
             'walls': ('spire', 'summit', '1-7')}
 # Native tick and number of intervening DS world-map ticks at each exit.
@@ -424,6 +425,7 @@ def compare_course(args, player, movie):
               'castle-clear': 'World 1-1 through the first castle exit',
               'hall': 'First castle hall to the boss door',
               'desert': 'World 2-1 through the flagpole exit',
+              'desert-stars': 'World 2-1 with all three Star Coins',
               'dunes': 'World 1-1 through World 2-1',
               'drain-secret': 'World 2-3 through the upper sewer and secret flag',
               'drain': 'World 2-3 through the flagpole exit',
@@ -604,6 +606,7 @@ def compare_course(args, player, movie):
                     'castle': ('4280,432', '57', '0', 'small', '2', '2', '0'),
                     'hall': ('4280,432', '16', '0', 'small', '2', '2', '0'),
                     'castle-clear': ('1288,464', '57', '0', 'small', '2', '2', '0'),
+                    'desert-stars': ('1016,496', '21', '0', 'small', '0', '7', '1'),
                     'desert': ('1016,496', '24', '0', 'small', '0', '1', '1'),
                     'fence': ('1360,2248', '0', '0', 'small', '0', '0', '0'),
                     'dodge': ('1382,2088', '0', '0', 'small', '0', '0', '0'),
@@ -710,6 +713,7 @@ def compare_course(args, player, movie):
                         'castle': ('0', '1-8', '1', '13', '2', '0', '0', '0', '456'),
                         'hall': ('0', '1-8', '1', '1', '0', '0', '0', '0', '456'),
                         'castle-clear': ('1', '1-8', '3', '13', '2', '22350', '0', '0', '0'),
+                        'desert-stars': ('1', '2-1', '2', '3', '0', '13100', '800', '0', '0'),
                         'desert': ('1', '2-1', '2', '1', '0', '13100', '800', '0', '0'),
                         'fence': ('0', '3-8', '1', '0', '0', '0', '0', '0', '487'),
                         'dodge': ('0', '3-8', '1', '0', '0', '0', '0', '0', '485'),
@@ -834,10 +838,10 @@ def compare_course(args, player, movie):
                                      ('1', '0', '1', '1') if route.startswith('sewer') else ('0', '0', '0', '0'))
                     if room != expected_room:
                         raise SystemExit('Unexpected checkpoint, door, exit or view')
-                if route in ('ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'dunes', 'cloud', 'cloud-run') and fields.get('checkpoint') != '1':
+                if route in ('ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'desert-stars', 'dunes', 'cloud', 'cloud-run') and fields.get('checkpoint') != '1':
                     raise SystemExit('Missing course checkpoint')
-                if route in ('vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'dunes', 'cloud', 'cloud-run'):
-                    doors = {'duel': '3', 'ridge': '0', 'sky': '0', 'castle': '0', 'hall': '0', 'castle-stars': '0', 'bridge': '1', 'castle-clear': '1', 'desert': '0', 'dunes': '0', 'cloud': '0', 'cloud-run': '0'}.get(route, '2')
+                if route in ('vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'desert-stars', 'dunes', 'cloud', 'cloud-run'):
+                    doors = {'duel': '3', 'ridge': '0', 'sky': '0', 'castle': '0', 'hall': '0', 'castle-stars': '0', 'bridge': '1', 'castle-clear': '1', 'desert': '0', 'desert-stars': '0', 'dunes': '0', 'cloud': '0', 'cloud-run': '0'}.get(route, '2')
                     if (fields.get('doors'), fields.get('final_view')) != (doors, '0'):
                         raise SystemExit('Unexpected final room or door count')
                 pixels = image.read_bytes()

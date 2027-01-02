@@ -10,6 +10,7 @@
 #include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "cloud_stars.hpp"
+#include "desert_stars.hpp"
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
 #include "swamp_secret.hpp"
@@ -2231,6 +2232,18 @@ static void desertContacts() {
     s.player = {80 * u, 122 * u, 0, -3 * u};
     s.step({});
     CHECK(s.player.y < 120 * u && !s.onBoard());
+
+    // A horizontal line passes through the ledge under the third
+    // Star Coin in World 2-1. The tile supports the player first.
+    room->lifts.front().y = 128;
+    room->terrain.flags[1] = 0x80000000;
+    room->terrain.cells[8][5] = 1;
+    s.restart();
+    s.step({});
+    s.player = {88 * u, 127 * u, 0, 3 * u};
+    s.step({});
+    CHECK(s.player.grounded && s.player.x == 88 * u && s.player.y == 128 * u && !s.onBoard());
+    CHECK(s.lifts.front().carry != 0);
 
     // The sand preserves the depth of the first falling step. Its
     // surface drift is separate from the player's vertical velocity.
@@ -16931,6 +16944,29 @@ static void skyStarsRoute(const Cartridge &cart) {
     CHECK(s.coins == 23 && s.starCoinMask == 7 && s.goal.points == 1000 && s.goal.timeBonus == 16950);
 }
 
+static void desertStarsRoute(const Cartridge &cart) {
+    Level level(cart, {2, 1, 1});
+    Stage s(level);
+    // USA cartridge trace from the entrance through pipe contact.
+    // Use the standalone coin counter, excluding the 57 from World 1.
+    std::uint32_t hash = 2166136261u;
+    for (unsigned t = 0; t < desertStarsTicks; ++t) {
+        s.step(desertStars(t));
+        if (t <= 1525) {
+            hash = towerSample(hash, s);
+        }
+        if (t == 1124) {
+            CHECK(s.player.grounded && !s.onBoard() && s.player.x == 14173455 && s.player.y == 416 * Body::unit);
+        }
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == desertStarsTicks));
+        CHECK(s.starCoinMask == (t < 346 ? 0u : t < 660 ? 1u : t < 1115 ? 3u : 7u));
+        CHECK(s.room().address.area == (t < 1618 ? 1u : 2u));
+    }
+    CHECK(s.atCheckpoint() && s.transfers == 1 && !s.stomps && s.form == Form::Small);
+    CHECK(hash == 0x768f5d9du && s.coins == 21 && s.goal.points == 800 && s.goal.timeBonus == 13100);
+}
+
 static void cloudStarsRoute(const Cartridge &cart) {
     Level level(cart, {2, 2, 1});
     Resources gpu;
@@ -17127,6 +17163,7 @@ static void courseCoverage(const Cartridge &cart) {
     castleStarsClearRoute(cart);
     ridgeStarsRoute(cart);
     skyStarsRoute(cart);
+    desertStarsRoute(cart);
     cloudStarsRoute(cart);
     skewerRetry(cart);
     reserveRoute(cart);
