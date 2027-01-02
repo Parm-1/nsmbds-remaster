@@ -372,8 +372,13 @@ void Stage::advanceSewerWater(const Body &before) {
         if (timer && !--timer) {
             contacts = 0;
         }
-        if (contacts >= 2 && contacts < 5 && ++contacts == 5) {
-            timer = 0x36 * 10 + button.resetDelay;
+        // Both caps run Block::AdvanceActivate for two ticks after
+        // contact. The upright switch counts the two floor contacts first.
+        if (contacts >= 2 && contacts < 5) {
+            contacts = contacts == 2 ? 4 : contacts + 1;
+            if (contacts == 5) {
+                timer = currentPauseTicks + button.resetDelay;
+            }
         }
         return timer > button.resetDelay;
     };
@@ -384,8 +389,9 @@ void Stage::advanceSewerWater(const Body &before) {
     // samples another flag edge, even if a timer expired mid-stroke.
     int step = water.rise * unit;
     int target = ((raisedWaterFlags & 1) + (raisedWaterFlags >> 1)) * step;
-    if (waterRise != target) {
-        waterRise += std::clamp(target - waterRise, -water.speed, water.speed);
+    sewerRiseStep = std::clamp(target - waterRise, -water.speed, water.speed);
+    if (sewerRiseStep) {
+        waterRise += sewerRiseStep;
     } else if (lowerSet != bool(raisedWaterFlags & 1)) {
         raisedWaterFlags ^= 1;
     } else if (raisedWaterFlags && upperSet != bool(raisedWaterFlags & 2)) {

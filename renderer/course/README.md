@@ -1316,11 +1316,19 @@ Start at the front entrance in Small form. After the checkpoint, press the orang
 
 [`drain-secret`](drain_secret.hpp) follows the normal inputs through tick 3,080. The ceiling switch starts the second rise just before the first flag expires. The water finishes that stroke at row 224 and then drains. The replay collects five delayed coins on the return pass through the dotted outlines. The secret flag awards 800 points and a 21,200-point time bonus.
 
-The [paired benchmark](../play/README.md#world-2-3-secret-exit) uses the same inputs for both players. In a USA cartridge trace starting at course update 2,711, all regular coin changes matched after accounting for the initial inventory. The player positions agree through update 3,531 and again from 3,641 through the finish. The native player surfaces one update early. The clocks and camera also differ during parts of the exit. The main exit checksums below apply to the standard route.
+The [paired benchmark](../play/README.md#world-2-3-secret-exit) sends the same 4,335 inputs to both players. The [cartridge regression test](core_tests.cpp) covers DS frames 42,142 through 46,476. The opening recording and the recording from the flooded room agree for all 370 overlapping updates before the paths diverge. The DS enters with 87 coins, earns a life and finishes with nine. The native replay starts with zero and finishes with 22. Subtracting the initial inventory modulo 100 gives the same pickup history.
+
+| Reference check | Course updates, inclusive | Checksum |
+|---|---|---|
+| Position, velocity, form, coin counts, fixed-point time and gameplay clock | 1–4,335 | `66ec0216` |
+| Water height through the closed iris | 2,711–3,728 | `b3abe7ed` |
+| Camera origin outside the victory zoom | 1–4,078 and 4,263–4,335 | `74b842fb` |
+
+Both camera axes match for 4,151 updates. During the other 184 updates the DS zooms in and the native camera retains the full field of view. These checks cover simulation and camera coordinates. Vulkan redraw tests separately verify that incremental updates produce the same image as a full native redraw.
 
 #### World 2-3 water and rendering
 
-The floor switch and water surface share an event in the room data. The simulation handles two contacts, the lowered button, the event delay and a 224-pixel rise. Submerging the player's centre changes the speed limit and gravity. The swimming pose lowers the centre sensor. The faster test cadence breaks the surface, strikes the ceiling and falls back into the water.
+The floor switch and water surface share an event in the room data. Two contacts start the switch animation. The water rises by 224 pixels, reaching the first plateau on update 2,965. [RefreshSurfaceFlags](../../src/ov010/slot_player.cpp) checks the player before [AdvanceMoveByFlags](../../src/ov054/surface.cpp) moves the water. The native simulation keeps the signed fixed-point step so the next swim update can recover the contact height while Vulkan displays the new surface. A fast plunge slows on contact. The upper passage takes 89 updates to transfer to its flagpole room, one fewer than the standard passage. Submerging the player's centre changes the speed limit and gravity. The swimming pose lowers the centre sensor. The faster test cadence breaks the surface, strikes the ceiling and falls back into the water.
 
 Vulkan draws the crest from a resident strip and eight A5I3 texture frames. The vertex shader uses the two wave phases from the original game. The actor pass blends the water over the character, and the final pass composites the result over the scenery while keeping counters in front. When the last texture row is uniform and the crest is entirely above the display, a constant-color quad replaces the strip. The CPU never rebuilds water geometry or streams per-pixel colors during play.
 

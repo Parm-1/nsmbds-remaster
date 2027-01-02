@@ -6766,15 +6766,27 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     }
 }
 
-// Clean USA boot, frames 42142..47446 inclusive. Continue the same stage
-// and hashes after the flood so the coin rollover also checks life carry.
 static void drainSecretRoute(const Cartridge &cart) {
     Level level(cart, {2, 3, 1});
     Stage s(level);
+    // USA reference, DS frames 42142..46476 inclusive. The flood
+    // and secret traces agree for 370 overlapping updates. Subtract
+    // the 87 carried coins modulo 100 to compare with a fresh start.
+    std::uint32_t state = 2166136261u, water = state, camera = state;
     for (unsigned t = 1; t <= drainSecretTicks; ++t) {
         s.step(drainSecret(t - 1));
         s.dirty.clear();
         CHECK(!s.dying() && !s.deaths && s.cleared() == (t == drainSecretTicks));
+        state = (towerSample(state, s) ^ s.ticks) * 16777619u;
+        if (t >= 2711 && t <= 3728) {
+            water = (water ^ s.waterLevel()) * 16777619u;
+        }
+        // Only the DS zooms for the victory pose. Compare the camera
+        // through the flagpole grab and again after the zoom finishes.
+        if (t < 4079 || t > 4262) {
+            auto view = s.camera();
+            camera = ((camera ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        }
         if (t == 2739) {
             CHECK(s.room().upperWaterSwitch && !s.upperSwitchVisible());
             CHECK(s.switchContacts == 2 && s.waterLevel() == 672);
@@ -6792,11 +6804,18 @@ static void drainSecretRoute(const Cartridge &cart) {
             CHECK(s.camera().x >= 2271 && s.camera().y == 192);
         } else if (t == 3505) {
             CHECK(s.raisedWaterFlags == 2 && s.waterLevel() == 225);
-        } else if (t == 3840) {
+        } else if (t == 3316 || t == 3523) {
+            CHECK(s.player.vy == Body::unit);
+        } else if (t == 3532 || t == 3533) {
+            CHECK(s.swimming == (t == 3532));
+        } else if (t == 3729) {
+            CHECK(s.room().address.area == 2 && s.camera().x == 1280 && s.camera().y == 64);
+        } else if (t == 3730) {
             CHECK(s.room().address.area == 1 && s.room().viewId == 2 && s.camera().y == 64);
-            CHECK(!s.upperWaterTimer && !s.raisedWaterFlags && !s.upperSwitchContacts);
+            CHECK(!s.upperWaterTimer && !s.raisedWaterFlags && !s.upperSwitchContacts && !s.sewerRiseStep);
         }
     }
+    CHECK(state == 0x66ec0216u && water == 0xb3abe7edu && camera == 0x74b842fbu);
     CHECK(s.alternateExit() && s.atCheckpoint() && s.transfers == 1 && s.sideExits == 2);
     CHECK(s.coins == 22 && !s.stomps && !s.starCoinMask && s.goal.points == 800 && s.goal.timeBonus == 21200);
     auto next = s.nextAddress();
@@ -6816,6 +6835,8 @@ static void drainSecretRoute(const Cartridge &cart) {
     CHECK(!s.waterTimer && !s.switchContacts && !s.raisedWaterFlags && !s.deaths);
 }
 
+// Clean USA boot, frames 42142..47446 inclusive. Continue the same stage
+// and hashes after the flood so the coin rollover also checks life carry.
 static void drainExit(Stage &s, Models &models, const Resources &gpu, std::uint32_t hash, std::uint32_t scroll) {
     auto &maze = s.room();
     CHECK(maze.redSwitch && maze.redTiles.size() == 5 && maze.groundPlants.size() == 3);
@@ -16435,10 +16456,10 @@ static void chuteRun(const Cartridge &cart) {
                 CHECK(s.coins == 89 && s.placedCoinMask.count() == 2);
             } else if (t == 2737 || t == 2738) {
                 CHECK(s.switchContacts == t - 2736 && s.player.row() == 592 && s.player.grounded);
-            } else if (t == 2742 || t == 2813 || t == 2965) {
-                CHECK(s.waterLevel() == 672 - int(t - 2741));
+            } else if (t == 2741 || t == 2813 || t == 2964 || t == 2965) {
+                CHECK(s.waterLevel() == 672 - int(std::min(t - 2740, 224u)));
                 CHECK(!draws.empty() && draws.back().effect == g3::Actor::Effect::Water);
-                CHECK(draws.back().count == (!cadence && t == 2965 ? 6u : 137u * 6));
+                CHECK(draws.back().count == (!cadence && t >= 2964 ? 6u : 137u * 6));
                 if (t == 2813 && cadence == 26) {
                     CHECK(draws.back().flatWaterRows == 9);
                 }

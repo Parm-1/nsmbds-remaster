@@ -5793,8 +5793,16 @@ class Stage {
         // The cross-screen return loads the surface during the closed
         // iris. The pipe exit then advances at its usual speed.
         static constexpr unsigned sideClose = 44, sideOpen = 34, surfaceClose = 90, surfaceOpen = 73;
+        static bool upperExit(const Course &room) {
+            return room.sewerCourse() && room.goal && room.goal->secret;
+        }
         unsigned sideDelay() const {
-            return swapScreens ? surfaceClose : sideClose;
+            // The upper sewer passage loads its smaller flagpole view
+            // one tick sooner than the main exit does.
+            if (swapScreens) {
+                return destination && upperExit(*destination) ? surfaceClose - 1 : surfaceClose;
+            }
+            return sideClose;
         }
         struct Timing {
             unsigned close, open;
@@ -6667,6 +6675,9 @@ public:
     unsigned short waterTimer = 0, upperWaterTimer = 0;
     unsigned upperSwitchContacts = 0;
     std::uint8_t raisedWaterFlags = 0;
+    // Signed fixed12 step. The course encodes speed in seven bits
+    // shifted left by eight, so the largest step is 0x7f00.
+    std::int16_t sewerRiseStep = 0;
     bool upperSwitchVisible() const {
         return course->upperWaterSwitch && waterTimer > course->waterSwitch->resetDelay;
     }
@@ -6750,6 +6761,9 @@ public:
     } tide;
     void advanceTide(const Course::Water &water);
     int waterRise = 0;
+    int waterContactLevel() const {
+        return course->water->level * Body::unit - waterRise + sewerRiseStep;
+    }
     int waterLevel() const {
         return course->water->level - (waterRise >> 12);
     }

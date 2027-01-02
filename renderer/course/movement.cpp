@@ -783,7 +783,7 @@ void Stage::place(const Course::Entrance *entry) {
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
     swimming = swimRebound = false;
     miniSurfaceTicks = 0;
-    waterRise = 0;
+    waterRise = sewerRiseStep = 0;
     growingBlocks.assign(course->growingBlocks.size(), {});
     barrels.clear();
     barrels.reserve(course->barrelCenters.size());
@@ -1313,7 +1313,7 @@ void Stage::place(const Course::Entrance *entry) {
         leadLimited = true;
         cameraX = at.x - 128;
         cameraY = entry->y - (roomRules.cloud ? course->walking.lower : 144);
-        if (course->sewerCourse() && course->goal && course->goal->secret) {
+        if (Transit::upperExit(*course)) {
             cameraY = course->top + course->height - 192;
         }
         if (course->secondTower() && (entry->cameraOrigin.x || entry->cameraOrigin.y)) {
@@ -2784,7 +2784,9 @@ g3::Camera Stage::camera(bool collision) const {
                 // The destination scroll registers latch a frame before
                 // the player changes rooms, with the screen fully dark.
                 auto at = transit.exit->position();
-                view = transit.destination->camera(at.x - 128, transit.exit->y - 144, ticks, collision);
+                auto &target = *transit.destination;
+                int y = Transit::upperExit(target) ? target.top + target.height - 192 : transit.exit->y - 144;
+                view = target.camera(at.x - 128, y, ticks, collision);
             }
             view.setIris(std::min(phase, g3::Camera::blackPhase));
             return view;
@@ -15236,10 +15238,16 @@ void Stage::advanceGoal(Controls input) {
                 // GoalFlag processes the preceding collision after one
                 // last movement and clock update.
                 remaining = std::max(0, remaining - timerStep);
+                int oldX = p.x;
                 p.vx = accelerate(p.vx, input, false, flat, 0);
                 p.vy = gravity(form, p.vy, input.jump);
                 p.x += p.vx;
                 p.y += p.vy;
+                // The upper sewer exit also advances the horizontal
+                // camera lead on this last free step before the pole snap.
+                if (Transit::upperExit(*course)) {
+                    followHall(p.x, oldX, p.vx);
+                }
                 if (p.y >= (pole.y + 16) * unit) {
                     // A low grab can also land on the pedestal this tick.
                     p.y = (pole.y + 16) * unit;
@@ -16302,7 +16310,9 @@ void Stage::step(Controls input) {
     // The swim and paddle poses halve the usual centre offset. Use
     // the preceding pose to test the surface before changing handlers.
     int centre = powerRecord(form).mHeight >> (swimming ? 2 : 1);
-    bool submerged = course->underwater || (course->water && p.y - centre >= course->water->level * unit - waterRise);
+    // The sewer surface moves after RefreshSurfaceFlags. AdvanceSwim
+    // consumes that contact on the next update, even on a falling edge.
+    bool submerged = course->underwater || (course->water && p.y - centre >= waterContactLevel());
     bool surfacing = swimming && !submerged && p.vy <= 0;
     if (!submerged) {
         swimming = swimRebound = false;
@@ -16779,8 +16789,9 @@ void Stage::step(Controls input) {
     }
     // The entry probe runs after motion. The plunge brake is already
     // visible on this tick, before AdvanceSwim starts on the next one.
-    if (course->water && (roomRules.dune || course->netArena()) && !submerged && !p.grounded && p.vy > 0x3000 &&
-        p.y - centre >= course->water->level * unit - waterRise) {
+    if (course->water && !submerged && !p.grounded && p.vy > 0x3000 &&
+        (course->upperWaterSwitch || roomRules.dune || course->netArena()) &&
+        p.y - centre >= waterContactLevel()) {
         p.vy = unit;
     }
     if (dropping && p.grounded) {
