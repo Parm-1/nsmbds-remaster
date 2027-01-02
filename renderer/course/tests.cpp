@@ -3047,6 +3047,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  mode == "--verify-shore" || mode == "--verify-rectangles";
     bool shoreRun = mode == "--verify-coast-run" || mode == "--verify-jets-run" || mode == "--verify-shoal-run" ||
                     mode == "--verify-shore-run" || mode == "--verify-rectangles-run";
+    bool firstVine = mode == "--verify-opening-vine";
     bool allSkyStars = mode == "--verify-sky-stars";
     bool allRidgeStars = mode == "--verify-ridge-stars";
     bool narrow = mode == "--verify-mini-pipe" || allRidgeStars;
@@ -3086,7 +3087,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool walls = towerPassageMode || mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
     bool fire = mode == "--verify-fire";
-    bool isolated = narrow || allSkyStars || thunderCastle || swingCastle || frameTower || turntableHouse || fingerHouse || skyPipes ||
+    bool isolated = firstVine || narrow || allSkyStars || thunderCastle || swingCastle || frameTower || turntableHouse || fingerHouse || skyPipes ||
                     waveRide || steer || cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine ||
                     swingPath || cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail ||
                     swampRide || sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks ||
@@ -3106,7 +3107,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool ascent = vault || mode == "--verify-ascent";
     bool tower = ascent || mode == "--verify-tower";
     bool summit = tower || mode == "--verify-summit";
-    bool relayAll = mode == "--verify-relay-stars";
+    bool caveBonus = mode == "--verify-relay-bonus";
+    bool relayAll = caveBonus || mode == "--verify-relay-stars";
     bool relaySecretMode = relayAll || mode == "--verify-relay-secret";
     bool third = !isolated && !relaySecretMode && mode != "--verify-tiles";
     Cartridge cart(path);
@@ -3499,6 +3501,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (towerPassageMode) {
         ticks = shellPassageMode ? shellPassageTicks : towerPassageTicks;
         controls = shellPassageMode ? shellPassage : towerPassage;
+    } else if (firstVine) {
+        ticks = openingVineTicks;
+        controls = openingVine;
+    } else if (caveBonus) {
+        ticks = relayBonusTicks;
+        controls = relayBonus;
     } else if (relaySecretMode) {
         ticks = relayAll ? relayStarsTicks : relaySecretTicks;
         controls = relayAll ? relayStars : relaySecret;
@@ -4530,10 +4538,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
               stage.atCheckpoint());
     } else if (tower) {
         CHECK(!stage.cleared() && stage.starCoinMask == 1 && stage.completedStars == 7 && stage.coins == 96);
+    } else if (firstVine) {
+        CHECK(stage.cleared() && stage.starCoinMask == 7 && stage.form == Form::Fire && stage.coins == 40);
+        CHECK(stage.transfers == 2 && stage.sideExits == 2 && stage.goal.timeBonus == 16750);
     } else if (relaySecretMode) {
-        CHECK(stage.cleared() && stage.alternateExit() && stage.room().viewId == 1 && stage.transfers == 1);
+        CHECK(stage.cleared() && stage.alternateExit() && stage.room().viewId == 1);
+        CHECK(stage.transfers == (caveBonus ? 3u : 1u));
         CHECK(stage.starCoinMask == (relayAll ? 7u : 5u) && stage.totalStars() == (relayAll ? 6u : 5u));
-        CHECK(stage.goal.timeBonus == (relayAll ? 16400 : 16800));
+        CHECK(stage.goal.timeBonus == (caveBonus ? 16200 : relayAll ? 16400 : 16800));
     } else {
         CHECK(stage.cleared() &&
               stage.starCoinMask == (summit  ? 7u
@@ -4699,6 +4711,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-tiles",
     "--verify-relay-secret",
     "--verify-relay-stars",
+    "--verify-opening-vine",
+    "--verify-relay-bonus",
     "--verify-reserve",
     "--verify-fire",
     "--verify-canopy",

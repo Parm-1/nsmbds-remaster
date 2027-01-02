@@ -166,7 +166,7 @@ struct Course {
                vineRoom() || (skyVine() && address.area == 1 && viewId == 0);
     }
     bool vineRoom() const {
-        return cloudSteps() || (skyVine() && address.area == 2) ||
+        return (openingCourse() && address.area == 2) || cloudSteps() || (skyVine() && address.area == 2) ||
                (address.world == 5 && address.course == 5 && address.area == 2);
     }
     bool pulseCourse() const {

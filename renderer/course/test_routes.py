@@ -546,9 +546,20 @@ bridge = route('bridge')
 relay_stars = route('relay-stars')
 assert len(relay_stars) == 7029 and relay_stars[:4087] == relay_secret[:4087]
 assert relay_stars[4895:] == relay_secret[4550:-1]
+opening_vine = route('opening-vine')
+assert len(opening_vine) == 4060 and opening_vine[:1044] == stars[:1044]
+assert opening_vine[2195:] == stars[1251:]
+relay_bonus = route('relay-bonus')
+assert len(relay_bonus) == 7674 and relay_bonus[:4881] == relay_stars[:4881]
+assert relay_bonus[5672:] == relay_stars[5027:]
 castle_stars_clear = route('castle-stars-clear')
 assert castle_stars_clear == castle_stars + bridge[1988:-1]
 for name, fields in (
+        ('opening-vine', dict(result, player='4248,480', coins='40', stomps='5', final_course='1-1',
+                              checkpoint='0', bonus_lives='1', form='fire', total_star_coins='3', pipes='2',
+                              side_exits='2', goal_points='0', goal_one_up='1', time_bonus='16750')),
+        ('relay-bonus', dict(secret, coins='60', stomps='1', form='super', checkpoint='1', doors='0', pipes='3',
+                             star_mask='7', total_star_coins='6', time_bonus='16200')),
         ('relay-stars', dict(secret, coins='56', stomps='1', form='super', checkpoint='1', doors='0',
                              star_mask='7', total_star_coins='6', time_bonus='16400')),
         ('castle-stars-clear', dict(result, player='1288,464', coins='20', stomps='2', final_course='1-8',
@@ -1539,6 +1550,7 @@ assert triple == [key & ~1 if 1012 <= i < 1028 else key for i, key in enumerate(
 # Active-low masks from the input movies used to verify fixed-point player state.
 for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea2ea5),
                        (pipe, 0xb19166b4), (finish, 0x1287d6eb), (fire, 0x35a247f9), (stars, 0xc5ddbf76), (relay, 0x3be86af4),
+                       (opening_vine, 0x8c9f8647), (relay_bonus, 0x6ffb549a),
                        (relay_secret, 0x4f722f22), (relay_stars, 0x281d1bf8), (castle_stars_clear, 0x03dcf78f),
                        (canopy, 0x547c28e8), (summit, 0x447a1a83), (tower, 0xdb8ae23e), (ascent, 0xe71b99fc),
                        (tower_passage, 0xa9db759b),

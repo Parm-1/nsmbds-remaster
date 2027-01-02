@@ -988,8 +988,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Overhead, return and quicksand EntranceColliders
         // sit outside the actor filter. Width and height are stored minus one.
+        // The hidden vine in 1-1 enables climbing only after the block
+        // is hit. Its overhead destination still needs to load at startup.
         if (((address.world == 8 && address.course == 1) || c.volcanoShaft() || c.hasVine() || c.tornadoCourse() ||
-             c.springBonus()) &&
+             c.springBonus() || (c.openingCourse() && address.area == 1)) &&
             word(entry, 0) == 0x9b && !word(entry, 6)) {
             auto param = dword(entry, 8);
             unsigned target = (param >> 20) & 15;
@@ -1092,9 +1094,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // CloudPlatform's first control point lies eight pixels left of
         // the sprite. The wide landing cloud begins outside the view.
-        if (kind == 0x143 &&
-            (c.cloudSteps() || c.railClouds() || c.switchbackCourse() || c.treetopBonus() ||
-             (c.skyVine() && c.vineRoom())) &&
+        if (kind == 0x143 && (c.vineRoom() || c.railClouds() || c.switchbackCourse() || c.treetopBonus()) &&
             !word(entry, 6) && dword(entry, 8) <= 15) {
             unsigned spans = 4 + 2 * dword(entry, 8);
             if (y >= c.top && y < c.top + c.height && x - 8 < c.left + c.width && x + int(spans) * 16 + 4 > c.left) {

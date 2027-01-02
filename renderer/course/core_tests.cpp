@@ -15632,6 +15632,7 @@ static Address pulseCapsRoute(const Cartridge &cart) {
     CHECK(level.areas().size() == 2);
     auto &upper = *level.areas().back();
     CHECK(upper.vineRoom() && upper.entranceZones.size() == 1 && room.entranceZones.size() == 1);
+    CHECK(upper.cloudSpans.size() == 1 && upper.cloudSpans.front().spans == 12);
     CHECK(upper.blueTiles.size() == 25 && upper.launchers.size() == 1 && upper.starCoins.size() == 1);
     auto &field = room.terrain.cells;
     auto &sky = upper.terrain.cells;
@@ -16339,31 +16340,79 @@ static void cloudStarsRoute(const Cartridge &cart) {
     CHECK(s.room().goal && !s.room().goal->secret && s.player.column() == 5048 && s.player.row() == 944);
 }
 
-static void relayStarsRoute(const Cartridge &cart) {
+static void openingVineRoute(const Cartridge &cart) {
+    // Take both return zones from a fresh start. A fall at the far
+    // edge skips the pipe, while the inner gap permits all three coins.
+    for (bool far : {false, true}) {
+        Level level(cart, {1, 1, 1});
+        const auto &main = level.start();
+        CHECK(main.vineBlock && main.entranceZones.size() == 1 && main.entranceZones.front().climbing);
+        auto *upper = level.destination(2, 0);
+        CHECK(upper && upper->vineRoom() && upper->ring && upper->cloudSpans.size() == 5);
+        CHECK(upper->entranceZones.size() == 2 && level.destination(1, 1, true) == &main);
+        CHECK(level.destination(1, 7, true) == &main);
+        Stage s(level);
+        const unsigned back = far ? 2065 : 2080;
+        for (unsigned t = 0; t < openingVineTicks; ++t) {
+            s.step(far && t >= 1918 ? Controls{1, true} : openingVine(t));
+            s.dirty.clear();
+            CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == openingVineTicks));
+            CHECK((&s.room() == upper) == (t >= 1332 && t < back));
+            if (t == 1066) {
+                CHECK(s.net.vine && s.net.tip == 352);
+            } else if (t == 1210) {
+                CHECK(s.net.active && s.player.row() == 283);
+            } else if (t == 1332) {
+                CHECK(s.net.entrance == 155 && s.sideExits == 1);
+            } else if (t == 1757) {
+                CHECK(s.ring.active() && s.ring.collected == 0xff && s.ring.rewardDelay == 36);
+            } else if (t == back) {
+                CHECK(&s.room() == &main && s.sideExits == 2 && s.player.column() == (far ? 3032 : 2424));
+                // The last cloud holds three more coins beyond the inner gap.
+                CHECK(s.coins == (far ? 27u : 24u) && s.form == Form::Fire && s.starCoinMask == 1);
+                if (far) {
+                    break;
+                }
+            }
+        }
+        if (!far) {
+            CHECK(s.transfers == 2 && s.sideExits == 2 && s.coins == 40 && s.starCoinMask == 7);
+            CHECK(s.form == Form::Fire && s.stomps == 5 && s.goal.timeBonus == 16750);
+        }
+    }
+}
+
+static void relayStarsRoute(const Cartridge &cart, bool bonus) {
+    const auto controls = bonus ? relayBonus : relayStars;
+    const unsigned ticks = bonus ? relayBonusTicks : relayStarsTicks;
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart);
     Stage s(level);
     for (unsigned i = 0; i < Controls::starTicks; ++i) {
-        s.step(relayStars(i));
+        s.step(controls(i));
         s.dirty.clear();
     }
     CHECK(s.cleared() && s.starCoinMask == 7 && s.advance());
     CHECK(s.form == Form::Super && s.coins == 32 && s.completedStars == 3);
-    for (unsigned i = Controls::starTicks; i < relayStarsTicks; ++i) {
+    for (unsigned i = Controls::starTicks; i < ticks; ++i) {
         const auto t = i - Controls::starTicks;
-        s.step(relayStars(i));
+        s.step(controls(i));
         s.dirty.clear();
-        CHECK(!s.deaths && !s.dying() && s.form == Form::Super && s.cleared() == (i + 1 == relayStarsTicks));
-        CHECK(s.starCoinMask == (t < 498 ? 0u : t < 1517 ? 1u : t < 2823 ? 3u : 7u));
+        CHECK(!s.deaths && !s.dying() && s.form == Form::Super && s.cleared() == (i + 1 == ticks));
+        CHECK(s.starCoinMask == (t < 498 ? 0u : t < 1517 ? 1u : t < (bonus ? 3468u : 2823u) ? 3u : 7u));
+        CHECK((s.room().address.area == 3) == (bonus && t >= 1939 && t < 2372));
+        if (bonus && t == 2372) {
+            CHECK(s.atCheckpoint() && s.transfers == 2 && s.coins == 56 && s.player.column() == 2896);
+        }
         if (t == 1405) {
             CHECK(s.hasShell() && s.player.column() == 2048);
         } else if (t == 1517) {
             CHECK(!s.hasShell() && s.pound.phase == GroundPound::Phase::Break);
         }
     }
-    CHECK(s.atCheckpoint() && s.transfers == 1 && s.room().address.area == 2 && s.room().viewId == 1);
-    CHECK(s.alternateExit() && s.totalStars() == 6 && s.coins == 56 && s.stomps == 1);
-    CHECK(s.goal.points == 200 && s.goal.timeBonus == 16400);
+    CHECK(s.atCheckpoint() && s.transfers == (bonus ? 3u : 1u) && s.room().address.area == 2 && s.room().viewId == 1);
+    CHECK(s.alternateExit() && s.totalStars() == 6 && s.coins == (bonus ? 60u : 56u) && s.stomps == 1);
+    CHECK(s.goal.points == 200 && s.goal.timeBonus == (bonus ? 16200 : 16400));
 }
 
 static void castleStarsClearRoute(const Cartridge &cart) {
@@ -16381,7 +16430,9 @@ static void castleStarsClearRoute(const Cartridge &cart) {
 }
 
 static void courseCoverage(const Cartridge &cart) {
-    relayStarsRoute(cart);
+    openingVineRoute(cart);
+    relayStarsRoute(cart, false);
+    relayStarsRoute(cart, true);
     castleStarsClearRoute(cart);
     ridgeStarsRoute(cart);
     skyStarsRoute(cart);

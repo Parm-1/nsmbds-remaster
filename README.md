@@ -132,6 +132,8 @@ Interactive play loads one course and its connected rooms at a time. Try `--play
 
 Try `--play --route mini-pipe` to see [Mini Mario in World 1-4](renderer/course/README.md#mini-mario-pipes). The replay picks up a Mini Mushroom, enters the narrow pipe, wall jumps to the first Star Coin and finishes the course with two Star Coins. For [all three Star Coins](renderer/course/README.md#all-three-star-coins-in-world-1-4), use `--play --route ridge-stars`. This longer route also opens the second bonus room and crouches through the tunnel in Super form.
 
+[World 1’s bonus rooms](renderer/course/README.md#world-1-bonus-rooms) are reachable from the regular entrances. Try `--play --route opening-vine` for the hidden vine, red ring and underground pipe in 1-1. Use `--play --route relay-bonus` for the pipe after the 1-2 checkpoint and the red flag.
+
 Each of the eight World 1 courses with Star Coins now has a tested three-coin clear. These are separate replays. World 1-A earns a Blue Shell from the roulette block. Use `--play --route castle-stars-clear` to watch the castle bonus room and boss fight in one run.
 
 Watch [World 1-5’s bonus room](renderer/course/README.md#world-1-5-spring-bonus) with `--play --route sky-stars`. The replay uses the pulley lifts to reach the ceiling pipe and returns to the main course with all three Star Coins.
@@ -341,6 +343,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`cloud-stars`](renderer/course/README.md#world-2-2) | World 2-2 with Lakitu’s cloud, both cannons and all three Star Coins | 4,353 |
 | [`spin-river`](renderer/course/README.md#world-2-a-spinning-pads) | World 2-A through the submerged passage | 2,877 |
 | [`spin-river-secret`](renderer/course/README.md#world-2-a-spinning-pads) | World 2-A via the upper pipe with all three Star Coins | 2,943 |
+| [`opening-vine`](renderer/course/README.md#world-1-bonus-rooms) | World 1-1 through the cloud room and underground pipe with all eight red coins and three Star Coins | 4,060 |
+| [`relay-bonus`](renderer/course/README.md#world-1-bonus-rooms) | World 1-1 and the World 1-2 checkpoint pipe, ending at the red flag with six Star Coins | 7,674 |
 | [`relay-stars`](renderer/course/README.md#world-1-star-coin-clears) | World 1-1 and the World 1-2 secret exit with all six Star Coins | 7,029 |
 | [`castle-stars-clear`](renderer/course/README.md#world-1-star-coin-clears) | World 1 Castle through the bonus room and boss with all three Star Coins | 5,423 |
 | [`sky-stars`](renderer/course/README.md#world-1-5-spring-bonus) | World 1-5 through the spring bonus room with all three Star Coins | 3,506 |

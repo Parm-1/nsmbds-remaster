@@ -1199,6 +1199,26 @@ python3 renderer/course/benchmark.py --rom "$rom" --route relay-secret --runs 3
 
 The [replay](relay_secret.hpp) follows `relay` from 1-1 until the player brakes on the seesaw. It carries three Star Coins into 1-2 and collects the first and third there. Both flags are in area 2. The secret route ends in view 1 with 49 coins, one bonus life and zero deaths. The flag awards 200 points and the clock adds 16,800.
 
+### World 1 bonus rooms
+
+**World 1-1** · After the first Star Coin, jump onto the row of blocks before the green pipe. Hit the middle block in the row above. Jump up beside the vine and hold Up to grab it. Hold Run to climb faster. In the cloud room, jump through the red ring, collect the eight red coins and turn back to catch the Fire Flower.
+
+The two gaps return to different places. Drop through the inner gap and steer left as you fall to reach the underground pipe. Running to the far gap picks up three more coins on the last cloud and returns beyond that pipe. The [`opening-vine` replay](world_one_stars.hpp) takes the inner gap, visits both bonus rooms and reaches the flag in Fire form with 40 coins and three Star Coins.
+
+**World 1-2** · Jump onto the first pipe after the checkpoint and hold Down. In the bonus room, jump toward the low brick row and hit it from below. Walk right into the side pipe. The `relay-bonus` replay starts with the usual 1-1 clear, takes this detour as Super, then rejoins `relay-stars` on the way to the red flag. It ends with 60 regular coins and six Star Coins across both courses.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route opening-vine
+build/linux/course/g3_course --rom "$rom" --play --route relay-bonus
+for route in opening-vine relay-bonus; do
+    for scale in 1 4; do
+        build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale "$scale" --compact
+    done
+done
+```
+
+The native tests cover both cloud-room returns and compare incremental Vulkan output with full redraws on the two complete routes. Matching DS captures for these detours are still needed.
+
 ### World 1 Star Coin clears
 
 The [two longer replays](world_one_stars.hpp) use ordinary button inputs. Each starts a new game in its starting course. The shorter `relay-secret`, `castle-stars` and `bridge` inputs remain available for earlier measurements.
@@ -2618,7 +2638,7 @@ build/linux/course/g3_course_tests --verify-pulse-caps "$rom" --scale 1 --compac
 build/linux/course/g3_course_tests --verify-pulse-caps "$rom" --scale 4 --compact
 ```
 
-The [pulse-caps-stars replay](movement.cpp) takes 3,445 updates and reaches the normal flag with all three Star Coins, 22 ordinary coins, one stomp and no deaths. The shorter `pulse-caps` replay skips the bonus room and finishes in 1,901 updates with ten ordinary coins and Star Coins 1 and 3. Together they count as one verified course.
+The cloud at the vine entrance uses the same moving surface as the five clouds in World 1-1. The [pulse-caps-stars replay](movement.cpp) takes 3,445 updates and reaches the normal flag with all three Star Coins, 22 ordinary coins, one stomp and no deaths. The shorter `pulse-caps` replay skips the bonus room and finishes in 1,901 updates with ten ordinary coins and Star Coins 1 and 3. Together they count as one verified course.
 
 The [vine](../../src/ov010/content_object.cpp) grows one pixel per update. Each completed row changes one terrain tile. The [bonus entrance](../../src/ov010/slot_player.cpp) waits 60 updates, then carries the player up 95 pixels before restoring control. The port samples the grab and climb animations and uses a single waiting pose. The growing tip and its effects are incomplete. DS timing and pixel accuracy still need reference checks.
 

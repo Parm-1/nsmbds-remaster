@@ -17,7 +17,7 @@ WARP_ROUTES = {
 ROUTE_TICKS = {
     'run': 450, 'mushroom': 450, 'idle': 450, 'hill': 1017,
     'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'fire': 3040, 'stars': 3116,
-    'relay': 6072, 'relay-secret': 6685, 'relay-stars': 7029, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517,
+    'relay': 6072, 'relay-secret': 6685, 'relay-stars': 7029, 'relay-bonus': 7674, 'opening-vine': 4060, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517,
     'ridge': 16553, 'mini-pipe': 4556, 'ridge-stars': 5701,
     'sky': 19161, 'sky-stars': 3506,
     'castle': 21149, 'castle-clear': 23384,
@@ -505,16 +505,22 @@ def check_course_result(route, fields):
         'damage': ('2372,481', '17', '2', '0', 'small'),
         'triple': ('2372,481', '16', '1', '0', 'super'),
     }
-    if route in ('relay-stars', 'castle-stars-clear'):
+    if route in ('opening-vine', 'relay-bonus', 'relay-stars', 'castle-stars-clear'):
         state += tuple(fields[k] for k in ('final_course', 'final_area', 'final_view', 'cleared', 'checkpoint',
                                            'star_mask', 'total_star_coins', 'pipes', 'doors', 'goal_points',
                                            'goal_one_up', 'seconds', 'time_bonus'))
         expected = {
+            'opening-vine': ('4248,480', '40', '5', '0', 'fire', '1', '1-1', '1', '0', '1', '0', '7', '3',
+                             '2', '0', '0', '1', '0', '16750'),
+            'relay-bonus': ('1560,240', '60', '1', '0', 'super', '1', '1-2', '2', '1', '1', '1', '7', '6',
+                            '3', '0', '200', '0', '0', '16200'),
             'relay-stars': ('1560,240', '56', '1', '0', 'super', '1', '1-2', '2', '1', '1', '1', '7', '6',
                             '1', '0', '200', '0', '0', '16400'),
             'castle-stars-clear': ('1288,464', '20', '2', '0', 'small', '0', '1-8', '3', '0', '1', '1', '7', '3',
                                    '2', '1', '0', '0', '0', '21500'),
         }
+        if route == 'opening-vine' and fields['side_exits'] != '2':
+            raise SystemExit('Unexpected World 1 vine transfers')
         if state != expected[route]:
             raise SystemExit(f'Unexpected World 1 all-coin result for {route}')
         return state

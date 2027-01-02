@@ -54,8 +54,10 @@ constexpr Route routes[] = {
     {"pipe", Controls::pipeRoute, Controls::pipeTicks, "1-1"},
     {"finish", Controls::finishRoute, Controls::finishTicks, "1-1"},
     {"fire", Controls::fireRoute, Controls::fireTicks, "1-1"},
+    {"opening-vine", native::openingVine, native::openingVineTicks, "1-1"},
     {"stars", Controls::starRoute, Controls::starTicks, "1-1"},
     {"relay", Controls::relay, Controls::relayTicks, "1-1", 1},
+    {"relay-bonus", native::relayBonus, native::relayBonusTicks, "1-1", 1},
     {"relay-stars", native::relayStars, native::relayStarsTicks, "1-1", 1},
     {"relay-secret", native::relaySecret, native::relaySecretTicks, "1-1", 1},
     {"canopy", Controls::canopy, Controls::canopyTicks, "1-1", 2},
@@ -339,7 +341,7 @@ struct Options {
                 if (route == std::end(routes)) {
                     throw std::invalid_argument(
                         "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                        "finish, fire, stars, relay, relay-secret, relay-stars, canopy, summit, tower, ascent, vault, spire, "
+                        "finish, fire, stars, opening-vine, relay, relay-secret, relay-stars, relay-bonus, canopy, summit, tower, ascent, vault, spire, "
                         "walls, tower-passage, shell-passage, duel, ridge, ridge-stars, sky, sky-stars, castle, castle-clear, hall, bridge, "
                         "castle-stars, castle-stars-clear, desert, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, mini-oasis, "
@@ -543,7 +545,7 @@ struct Options {
                        "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime] "
                        "[--skip-unchanged]"
                        "\n          [--route "
-                       "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|relay-secret|relay-stars|canopy|summit|"
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|opening-vine|relay|relay-secret|relay-stars|relay-bonus|canopy|summit|"
                        "tower|ascent|vault|"
                        "spire|walls|tower-passage|shell-passage|duel|ridge|ridge-stars|sky|sky-stars|castle|castle-clear|hall|bridge|castle-stars|castle-stars-clear|"
                        "desert|dunes|cloud|cloud-stars|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-secret|drain-run|"
