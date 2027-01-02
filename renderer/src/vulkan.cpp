@@ -1,4 +1,5 @@
 #include "g3/vulkan.hpp"
+#include "g3/wipe.hpp"
 #include "g3/actor_history.hpp"
 #include "g3/actor_vertices.hpp"
 #include <vulkan/vulkan.hpp>
@@ -1943,6 +1944,17 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             windowDamage.include(*repaint);
         } else if (!sharedColor || !keep) {
             edits.include(windowDamage, last.output3D->history, actors, nextProjection, view.coverage);
+        }
+        // Cell edits, moving actors and parallax can dirty tiles that
+        // stayed black. Keep the actor attachment and its history intact
+        // for reopening. Full redraws and target resets still shade all tiles.
+        if (wiping && previousCamera.wipePhase() && !reset && !camera->rotationStep() &&
+            !previousCamera.rotationStep() && pass->scenery.tiles != TerrainDamage::full().tiles) {
+            WipeRegion before(previousCamera), now(*camera);
+            now.trim(windowDamage, before);
+            if (layered) {
+                now.trim(sceneryDamage, before);
+            }
         }
         // The collision overlay needs panel IDs even on transparent tiles.
         static constexpr TerrainDamage unknown{};

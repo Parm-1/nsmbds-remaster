@@ -1,5 +1,6 @@
 #pragma once
 #include "g3/terrain.hpp"
+#include "g3/wipe.hpp"
 #include "g3/actors.hpp"
 #include "pan_damage.hpp"
 #include "models.hpp"
@@ -524,6 +525,13 @@ private:
                 scenery = std::max(scenery, bottom);
             }
             if (std::equal(actors.begin(), actors.end(), lastActors.begin(), lastActors.end())) {
+                // A held transition can hide the entire animated band.
+                // Advance the scroll state even if no visible tile changed.
+                if (scenery && next.wipePhase() && !next.rotationStep() &&
+                    next.wipePhase() == last.wipePhase() && !g3::WipeRegion(next).intersects(damage)) {
+                    damage = {};
+                    scenery = 0;
+                }
                 rows = scenery;
                 // An identical image is also valid at the new sample
                 // positions. Keep each subsequent scroll step small.

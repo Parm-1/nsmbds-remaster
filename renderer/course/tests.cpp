@@ -269,6 +269,21 @@ static void changes() {
     CHECK(check.sceneryDamage().tiles[0] == ~0u && !check.sceneryDamage().tiles[1]);
     CHECK(check.update({0, 0, 4, 0}, {}, false)); // line zero also moves
     CHECK(check.changedRows() == 1);
+    // The same scrolling rows disappear under a held top wipe. Moving
+    // the edge back exposes them even if the next scroll step is zero.
+    FrameChanges masked(*t);
+    g3::Camera covered{};
+    covered.setWipe(false, 7);
+    CHECK(masked.updateScene(covered, {}, false));
+    covered.frame = 4;
+    CHECK(!masked.updateScene(covered, {}, false));
+    CHECK(!masked.changedRows() && !masked.sceneryRows());
+    covered.setWipe(false, 6);
+    CHECK(masked.updateScene(covered, {}, false));
+    covered.setWipe(false, 4);
+    CHECK(masked.updateScene(covered, {}, false));
+    covered.frame = 8;
+    CHECK(masked.updateScene(covered, {}, false));
     g3::Camera hud{0, 0, 4, 0};
     hud.setCounters(9, 100);
     CHECK(check.update(hud, {}, false) && check.changedRows() == 16);
@@ -1926,6 +1941,68 @@ static void coveredPixels(unsigned scale) {
     CHECK(skipped == 31);
     CHECK(sparse.terrainStats().terrainGroups == 2 * 768 + 31 * 8 * 24);
     CHECK(full.terrainStats().terrainGroups == 64 * 768);
+}
+
+// Check the actual shader boundary samples against unconditional redraws.
+// A moving triangle can disappear from the attachment during a wipe. Its
+// last hidden pose must be drawn again as soon as the mask exposes it.
+static void wipePixels(g3::ColorBuffering color, g3::ActorBatching batches, g3::ActorClears clears) {
+    g3::Vulkan sparse(2, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                      color, batches, g3::TerrainThreads::Paired, clears);
+    g3::Vulkan full(2, false);
+    auto t = std::make_unique<g3::Terrain>();
+    std::memset(t->wipe, 255, sizeof(t->wipe));
+    std::memset(t->iris, 255, sizeof(t->iris));
+    g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0},
+                             {{6, 0, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0},
+                             {{0, -6, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0}};
+    g3::Index indices[] = {0, 1, 2};
+    std::uint8_t pixel = 1;
+    std::uint16_t palette[] = {0, 31};
+    for (auto *gpu : {&sparse, &full}) {
+        gpu->loadTerrain(*t);
+        gpu->writeTexture(0, std::as_bytes(std::span(&pixel, 1)));
+        gpu->writePalette(0, std::as_bytes(std::span(palette)));
+        gpu->loadActors(vertices, indices);
+    }
+    g3::Actor actor{0, 3, {32, 32, 1, .5f}};
+    g3::Camera camera{};
+    auto check = [&](g3::TerrainDamage damage, unsigned groups) {
+        auto before = sparse.terrainStats();
+        sparse.submitTerrain(camera, true, std::span(&actor, 1), damage);
+        full.submitTerrain(camera, true, std::span(&actor, 1));
+        CHECK(std::ranges::equal(sparse.pixels(), full.pixels()));
+        CHECK(sparse.terrainStats().terrainGroups - before.terrainGroups == groups);
+    };
+    // Omit a tile black on both sides of each transition. All other
+    // tiles request an update, even those entirely behind the mask.
+    const auto all = g3::TerrainDamage::full();
+    for (bool bottom : {false, true}) {
+        auto damage = all;
+        damage.tiles[bottom ? 23 : 0] &= ~1u;
+        actor.anchor[1] = bottom ? 156 : 30;
+        camera.setWipe(bottom, 7);
+        check(all, 768);
+        camera.setWipe(bottom, 14);
+        check(damage, 22 * 32);
+        actor.anchor[0] += 8;
+        camera.setWipe(bottom, 23);
+        check(damage, 15 * 32);
+        camera.setWipe(bottom, 7);
+        check(damage, 22 * 32);
+    }
+    camera.setIris(25);
+    check(all, 768);
+    auto damage = all;
+    damage.tiles[0] &= ~1u;
+    camera.setIris(28);
+    check(damage, 8 * 8);
+    camera.setIris(29);
+    check(damage, 4 * 4);
+    check(damage, 0);
+    camera.setIris(25);
+    check(damage, 8 * 8);
+    check(all, 768);
 }
 
 static void pixels() {
@@ -5259,6 +5336,8 @@ int main(int argc, char **argv) {
     projectionPixels(4);
     coveredPixels(1);
     coveredPixels(4);
+    wipePixels(g3::ColorBuffering::Shared, g3::ActorBatching::Auto, g3::ActorClears::Bounds);
+    wipePixels(g3::ColorBuffering::PerSlot, g3::ActorBatching::Instanced, g3::ActorClears::RetainedRectangles);
     actorClearMotion();
     compactActorPixels();
     sharedActorPixels(g3::ActorBatching::Auto);

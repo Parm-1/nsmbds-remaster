@@ -4801,6 +4801,16 @@ On entering a room, the simulation checks whether its view contains a source pip
 
 The clock uses the [original timer step and goal conversion loop](../../src/ov000/course_scene.cpp). The loader reads the original layout anchors, [sprite entries](../../src/ov054/counter_digit_gauge_cell_oam_entries.cpp), four-bit graphics and palettes. This adds 2,400 bytes to each resident terrain record. Five decimal digits fit in the existing camera uniform. Vulkan resolves the visible counter pixels in the terrain pass. At higher window scales, the scenery alpha channel marks opaque counter pixels so actors crossing the first 16 rows stay behind them. The capture path writes fully opaque RGBA.
 
+[Transition visibility](../include/g3/wipe.hpp) limits incremental terrain and window updates during pipe wipes and door irises. A tile needs a final write when it goes black and a fresh write when it reappears. Vulkan keeps both the previous and current visible regions, including the entire feathered edge. It can drop background animation, cell edits and actor damage outside both regions. The actor image stays cached for reopening. The frame tracker also skips a held wipe when the actors stay fixed and the mask covers every scenery change.
+
+The mask uses native 8 × 8 tiles at every output scale. Full redraws, target resets and rotating foregrounds retain the original coverage. To compare two builds, run each command with the same ROM and compare `terrain_groups`, `terrain_dispatches` and `actor_draws`. The workgroup count measures terrain compute work. Frame times and power usage require separate measurements.
+
+```sh
+for route in ghost-stars steer-stars coast-stars; do
+    build/linux/course/g3_course --rom "$rom" --play --headless --skip-unchanged --scale 1 --route "$route"
+done
+```
+
 For cross-screen pipes, the renderer reads the 16×32 transition texture from the ROM once. Its 512-byte mask stays in the terrain buffer. A separate specialization of [the terrain shader](../shaders/terrain.comp) handles the wipe, so ordinary frames skip its sampling and blending. Only the moving edge reads the mask. Covered pixels skip scene shading. At higher window scales the actor overlay reads the same transmission from scenery alpha. Fully black frames omit the actors, and paced play reuses unchanged images. The timing follows the World 1-1 replay. The edge projection approximates the original 3D transition. Ordinary doors use the same shader specialization with a second 16 KiB mask. The door hinge animation uses two 30-frame clips sampled once at load time. The launcher rim and shaft share one four-quad mesh.
 
 [The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Vertices with identical attributes share an index within each pose, preserving texture seams, color and triangle order. Poses with the same triangle order share their 16-bit index sequence. Each draw adds the pose's base vertex, so the combined mesh can exceed 65,535 vertices. Identical poses also share vertex data. Both direct and indirect Vulkan draws use these offsets. A pose ID selects precomputed bounds in constant time.
