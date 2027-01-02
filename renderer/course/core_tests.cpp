@@ -3,6 +3,7 @@
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
+#include "swamp_secret.hpp"
 #include "relay_secret.hpp"
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
@@ -14001,6 +14002,48 @@ static Address swingRoute(const Cartridge &cart) {
     return room.address;
 }
 
+static void swampSecretRoute(const Cartridge &cart) {
+    Level level(cart, {4, 1, 1});
+    Stage s(level);
+    const auto &cells = s.room().terrain.cells;
+    CHECK(s.room().vineBlock && cells[38][178] == 0xb4 && !cells[36][178] && !cells[35][178]);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    for (unsigned t = 0; t < swampSecretTicks; ++t) {
+        s.step(swampSecret(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.form == Form::Small);
+        CHECK(s.cleared() == (t + 1 == swampSecretTicks));
+        CHECK(s.atCheckpoint() == (t >= 703));
+        CHECK(s.starCoinMask == (t < 528 ? 0 : t < 1489 ? 1 : 3));
+        CHECK(s.net.active == (t >= 2184 && t < 2287));
+        if (s.net.active) {
+            for (const auto &actor : models.draw(s, s.camera())) {
+                CHECK(gpu.coverage.valid(actor));
+            }
+        }
+        if (t == 2122) {
+            CHECK(!s.net.vine && !s.net.tip && cells[38][178] == 0xb4);
+        } else if (t == 2123) {
+            CHECK(s.net.vine && s.net.vineX == 2856 && s.net.tip == 608);
+        } else if (t == 2184) {
+            CHECK(s.player.row() == 586 && cells[38][178] == 0x18);
+            CHECK(cells[36][178] == 0x17 && cells[35][178] == 0x16);
+        } else if (t == 2317) {
+            CHECK(s.pipe() == Pipe::Down && !s.transfers);
+        } else if (t == 2422) {
+            CHECK(s.room().viewId == 1 && s.transfers == 1 && !s.net.vine);
+        }
+    }
+    CHECK(s.alternateExit() && s.goal.points == 800 && s.goal.timeBonus == 12200);
+    CHECK(s.coins == 6 && s.stomps == 5 && s.ticks == 2985);
+    auto next = s.nextAddress();
+    CHECK(next && next->world == 4 && next->course == 9 && next->area == 1);
+    s.restart();
+    CHECK(s.room().viewId == 0 && !s.net.vine && !s.net.tip && !s.atCheckpoint());
+    CHECK(cells[38][178] == 0xb4 && !cells[36][178] && !cells[35][178]);
+}
+
 static Address swampRoute(const Cartridge &cart) {
     Level level(cart, {4, 1, 1});
     auto &room = level.start();
@@ -16382,6 +16425,7 @@ static void courseCoverage(const Cartridge &cart) {
     // Optional map exits have their own replays and never change rescue-run.
     clears.push_back(tornadoRoute(cart));
     clears.push_back(swingRoute(cart));
+    swampSecretRoute(cart);
     clears.push_back(swampRoute(cart));
     clears.push_back(cloudClimbRoute(cart));
     clears.push_back(eelCrossingRoute(cart));

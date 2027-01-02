@@ -2776,7 +2776,22 @@ build/linux/course/g3_course_tests --verify-swamp-ride "$rom" --scale 4 --compac
 
 The [course loader](course.cpp) reads the 85 path points and the three hanging thread lengths. [Movement](movement.cpp) follows [Dossy's speed and animation states](../../src/ov047/dossy.cpp) in fixed point. The [model loader](models.cpp) samples the head joint at load time so contact and rider movement work without GPU readback. Yaw and position change independently of the cached poses.
 
-The [replay checks](core_tests.cpp) cover boost expiry, the path stop and a separate fall into the poison followed by a checkpoint retry. The secret exit remains unverified. Animation blending, head and neck contact, poison effects and timing still need comparison with DS gameplay.
+The [replay checks](core_tests.cpp) cover boost expiry, the path stop and a separate fall into the poison followed by a checkpoint retry. Animation blending, head and neck contact, poison effects and timing still need comparison with DS gameplay.
+
+### World 4-1 secret exit
+
+Ride Dorrie past the second Star Coin. Run along her neck and jump onto the row of five blocks. Jump straight up between the two coins above the bricks to reveal a vine. Step left and jump back toward the vine. Hold Up as you descend to grab it. Climb high enough to move right onto the ledge. Jump under the ceiling pipe with Up held, then cross the two steps to the red flag.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route swamp-secret --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-swamp-secret "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-swamp-secret "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route swamp-secret --runs 3
+```
+
+The [3,193-update replay](swamp_secret.hpp) starts as Small Mario at the ordinary entrance. It collects the first two Star Coins, six ordinary coins and 800 flag points. The time bonus adds 12,200 points. The red flag opens the World 4 Tower (slot `4-9`). Press Enter after the clear to continue there.
+
+The [loader](course.cpp) checks the tile IDs already recorded while expanding the terrain. The [model cache](models.cpp) prepares the climbing poses before play. In 4-1, striking the hidden block activates the [vine movement](movement.cpp). The [restart test](core_tests.cpp) checks that the vine disappears and the hidden block returns. The Vulkan checks compare with full native redraws. A DS timing and image comparison for this route is still pending.
 
 ### World 4-2 seesaw mushrooms
 

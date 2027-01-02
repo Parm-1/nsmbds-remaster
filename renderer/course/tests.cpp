@@ -6,6 +6,7 @@
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
+#include "swamp_secret.hpp"
 #include "relay_secret.hpp"
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
@@ -2904,7 +2905,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool sandStarsMode = mode == "--verify-sand-stars";
     bool sandSpin = mode == "--verify-sand-spin" || sandStarsMode;
     bool swingPath = mode == "--verify-swing-path";
-    bool swampRide = mode == "--verify-swamp-ride";
+    bool swampSecretMode = mode == "--verify-swamp-secret";
+    bool swampRide = swampSecretMode || mode == "--verify-swamp-ride";
     bool cloudClimb = mode == "--verify-cloud-climb";
     bool eelCrossing = mode == "--verify-eel-crossing";
     bool batterySecret = mode == "--verify-bomb-battery-secret";
@@ -3546,6 +3548,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (wigglerTrail) {
         ticks = Controls::wigglerTrailTicks;
         controls = Controls::wigglerTrail;
+    } else if (swampSecretMode) {
+        ticks = swampSecretTicks;
+        controls = swampSecret;
     } else if (swampRide) {
         ticks = Controls::swampRideTicks;
         controls = Controls::swampRide;
@@ -3712,7 +3717,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     CHECK(stage.deaths == unsigned(swimHit) && groups < (ticks - skipped) * 768u);
     // Every tick changes the view or a visible actor on these routes.
     // In 4-1 the poison wave keeps moving even when the camera stops.
-    CHECK(((bombBattery && !batterySecret) || swampRide || iceGate || (skewers && !skipper && !fenceRun) ||
+    CHECK(((bombBattery && !batterySecret) || (swampRide && !swampSecretMode) || iceGate || (skewers && !skipper && !fenceRun) ||
            (hall && !stars && !bridge) || (treetops && !fence && !skyway && !treetopsRun))
               ? skipped == 0
               : skipped > 0);
@@ -3840,6 +3845,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 1 && !stage.sideExits);
         CHECK(stage.starCoinMask == 7 && stage.coins == 21 && stage.stomps == 15);
         CHECK(stage.player.column() == 4472 && stage.player.row() == 752);
+    } else if (swampSecretMode) {
+        CHECK(stage.cleared() && stage.alternateExit() && stage.room().viewId == 1);
+        CHECK(stage.atCheckpoint() && stage.transfers == 1 && stage.starCoinMask == 3);
+        CHECK(stage.goal.points == 800 && stage.goal.timeBonus == 12200);
+        auto next = stage.nextAddress();
+        CHECK(next && next->world == 4 && next->course == 9);
     } else if (swampRide) {
         CHECK(stage.cleared() && stage.room().viewId == 0 && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && !stage.room().goal->secret && !stage.transfers && !stage.sideExits);
@@ -4737,6 +4748,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-sand-spin",
     "--verify-sand-stars",
     "--verify-swing-path",
+    "--verify-swamp-secret",
     "--verify-swamp-ride",
     "--verify-cloud-climb",
     "--verify-eel-crossing",

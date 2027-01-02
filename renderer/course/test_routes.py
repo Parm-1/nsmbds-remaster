@@ -825,6 +825,22 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for swamp-ride')
 
+swamp_secret = route('swamp-secret')
+assert swamp_secret == route('swamp-secret', '--course', '4-1')
+assert swamp_secret[:2038] == swamp_ride[:2038]
+vine_exit = dict(player='4392,240', coins='6', stomps='5', deaths='0', form='small', bonus_lives='0',
+                 final_course='4-1', final_area='1', final_view='1', cleared='1', checkpoint='1', star_mask='3',
+                 pipes='1', doors='0', side_exits='0', goal_points='800', goal_one_up='0', seconds='0', time_bonus='12200')
+assert check_course_result('swamp-secret', vine_exit)[-2:] == ('0', '12200')
+for field in vine_exit:
+    try:
+        check_course_result('swamp-secret', dict(vine_exit, **{field: 'wrong'}))
+    except SystemExit as error:
+        assert 'World 4-1 secret' in str(error)
+    else:
+        raise AssertionError(f'Accepted incorrect {field} for swamp-secret')
+
+
 cloud_climb = route('cloud-climb')
 assert cloud_climb == route('cloud-climb', '--course', '4-2')
 result = dict(player='5096,736', coins='29', stomps='0', deaths='0', form='small', bonus_lives='0',
@@ -1481,7 +1497,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (sand_spin, 0xa1d9f3cc),
                        (sand_stars, 0xe4cb6ccb),
                        (swing_path, 0xe3b71aa0),
-                       (swamp_ride, 0xaf47acc1),
+                       (swamp_ride, 0xaf47acc1), (swamp_secret, 0x75ded93f),
                        (cloud_climb, 0xf5477cc6),
                        (eel_crossing, 0xac9f03bb),
                        (wiggler_trail, 0x81077888),

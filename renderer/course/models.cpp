@@ -1704,7 +1704,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             }
             nets |= room->climbingTower();
             frames |= room->frameTower();
-            vines |= room->hasVine();
+            vines |= room->hasVine() || room->vineBlock;
             hasBellows |= room->bellows.has_value();
             chute |= room->sewerRoom();
             hasBarrels |= !room->barrelCenters.empty();

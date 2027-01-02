@@ -434,6 +434,7 @@ struct Course {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
     }
     bool slideChute = false;
+    bool vineBlock = false;
     // EntranceCollider rectangles beyond a view edge, in course pixels.
     struct EntranceZone {
         int left, top, right, bottom;

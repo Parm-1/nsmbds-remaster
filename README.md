@@ -240,6 +240,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`skipper`](renderer/course/README.md#world-3-castle-cheepskipper) | World 3 Castle entrance through Cheepskipper and the key | 5,389 |
 | [`skipper-run`](renderer/course/README.md#world-3-castle-cheepskipper) | World 1-1 through 21 native clears | 86,436 |
 | [`swamp-ride`](renderer/course/README.md#world-4-1-dorrie) | World 4-1 with the Dorrie speed boost and all three Star Coins | 3,794 |
+| [`swamp-secret`](renderer/course/README.md#world-4-1-secret-exit) | World 4-1 through the hidden vine to the red flag and World 4 Tower | 3,193 |
 | [`cloud-climb`](renderer/course/README.md#world-4-2-seesaw-mushrooms) | World 4-2 with seesaw mushrooms, two vines and all three Star Coins | 3,450 |
 | [`eel-crossing`](renderer/course/README.md#world-4-3-morays) | World 4-3 with giant morays, a timed current switch and all three Star Coins | 9,034 |
 | [`wiggler-trail`](renderer/course/README.md#world-4-4-wigglers) | World 4-4 with Wigglers, a hidden vine and all three Star Coins | 2,944 |

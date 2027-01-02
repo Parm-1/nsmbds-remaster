@@ -14088,11 +14088,14 @@ void Stage::strike(int x, int y, unsigned info) {
             result = course->terrain.cells[y >> 16][x >> 16];
             break;
         case CONTENT_GROW_TILE_TRAIL:
-            // The normal brick and the hidden question block in
-            // World 4-4 both dispatch the same growing trail.
-            if (!net.vine || net.tip > net.stop) {
+            // A hidden block can introduce the first climbable tile in
+            // a room (4-1). Keep the ordinary movement path until the
+            // strike. Net rooms use a different tile and input handler.
+            if ((!net.vine && !course->vineBlock) || net.tip > net.stop) {
                 return;
             }
+            net.vine = true;
+            roomRules.climbable = true;
             net.vineX = (column >> 12) + 8;
             net.tip = row >> 12;
             net.stop = 0;

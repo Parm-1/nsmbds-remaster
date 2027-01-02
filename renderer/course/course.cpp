@@ -2604,6 +2604,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             writer.WriteRectFromRowEntries(&w);
         }
     }
+    // Question, brick and hidden blocks that dispatch CONTENT_GROW_TILE_TRAIL.
+    // Reuse the tile writer's panel set to prepare the climbing poses before
+    // a strike, even when no vine exists at the entrance.
+    static_assert(gTileFlagsBelow100[0x48] == 0x50008 && gTileFlagsBelow100[0x56] == 0x100006 &&
+                  gTileFlagsBelow100[0xb4] == 0x20040034);
+    c.vineBlock = !c.climbingTower() && (writer.used[0x48] || writer.used[0x56] || writer.used[0xb4]);
     // ContentBlock::CreateTripleEmittersAndObject creates a JumpStep
     // above the spent block. Reserve its model before the first hit.
     if (c.graveyard()) {
