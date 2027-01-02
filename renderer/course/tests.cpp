@@ -7,6 +7,7 @@
 #include "sky_stars.hpp"
 #include "mini_haunt.hpp"
 #include "mini_maze.hpp"
+#include "mini_striders.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
 #include "progress.hpp"
@@ -2954,7 +2955,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool spinRiver = riverSecret || mode == "--verify-spin-river";
     bool sharkShellMode = mode == "--verify-shark-shell";
     bool sharks = sharkShellMode || mode == "--verify-sharks";
-    bool striders = mode == "--verify-striders";
+    bool miniStridersMode = mode == "--verify-mini-striders";
+    bool striders = miniStridersMode || mode == "--verify-striders";
     bool jumpingFish = mode == "--verify-jumping-fish";
     bool pipeMaze = mode == "--verify-pipe-maze";
     bool spareWarp = mode == "--verify-warp-6";
@@ -3270,7 +3272,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (withShell) {
         CourseProgress{.reserve = Reward::Shell}.restore(stage);
     }
-    if (miniScuttleMode || miniBatteryMode || miniEruptionMode) {
+    if (miniScuttleMode || miniBatteryMode || miniEruptionMode || miniStridersMode) {
         CourseProgress{.reserve = Reward::Mini}.restore(stage);
     }
     if (tinyOasis || tinyHaunt || tinySky) {
@@ -3644,8 +3646,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = sharkShellMode ? sharkShellTicks : Controls::sharkTicks;
         controls = sharkShellMode ? sharkShell : Controls::sharks;
     } else if (striders) {
-        ticks = Controls::striderTicks;
-        controls = Controls::striders;
+        ticks = miniStridersMode ? miniStridersTicks : Controls::striderTicks;
+        controls = miniStridersMode ? miniStriders : Controls::striders;
     } else if (jumpingFish) {
         ticks = Controls::jumpingFishTicks;
         controls = Controls::jumpingFish;
@@ -3693,6 +3695,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     for (unsigned i = 0; i < ticks; ++i) {
         if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick) ||
             (iceShellMode && i == iceShellReleaseTick) || (miniScuttleMode && i == miniScuttleRelease) ||
+            (miniStridersMode && i == miniStridersRelease) ||
             (miniBatteryMode && i == miniBatteryRelease) || (miniEruptionMode && i == miniEruptionRelease)) {
             CHECK(stage.useReserve());
         }
@@ -4004,6 +4007,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
             CHECK(stage.storedPower() == Reward::None && stage.goal.points == 400 && stage.goal.timeBonus == 9350);
         }
         CHECK(stage.player.column() == 744 && stage.player.row() == 224);
+    } else if (miniStridersMode) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && stage.form == Form::Mini);
+        CHECK(stage.transfers == 6 && stage.starCoinMask == 7 && stage.coins == 20 && stage.stomps == 9);
+        CHECK(stage.player.column() == 792 && stage.player.row() == 224 && stage.room().address.area == 2);
+        CHECK(stage.goal.points == 100 && stage.goal.timeBonus == 15700 && stage.ticks == 4251);
     } else if (striders) {
         CHECK(stage.cleared() && stage.room().striderCourse() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.transfers == 4 && stage.starCoinMask == 2 && stage.coins == 15 && stage.stomps == 9);
@@ -4947,6 +4955,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-sharks",
     "--verify-shark-shell",
     "--verify-striders",
+    "--verify-mini-striders",
     "--verify-jumping-fish",
     "--verify-pipe-maze",
     "--verify-warp",

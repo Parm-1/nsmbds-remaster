@@ -1233,6 +1233,51 @@ static void riverContacts() {
     s.step({});
     CHECK(s.dying() && !strider.bombAge);
 
+    // The 16-pixel line can hit two cells on the same update. Both
+    // break, and the bomb continues into the row below. A solid cell
+    // on one end does not cancel the other end's break.
+    room->terrain.flags[25] = 0x80002;
+    room->terrain.flags[26] = 0x80004;
+    room->terrain.flags[27] = 0x10000;
+    room->terrain.flags[28] = 0x20040034;
+    auto &cells = room->terrain.cells;
+    cells[10][9] = cells[10][10] = 25;
+    cells[11][9] = 27;
+    cells[11][10] = 26;
+    s.restart();
+    s.dirty.clear();
+    auto &drop = s.striders.front();
+    drop.phase = Stage::Strider::Gone;
+    drop.bomb = {160 * u, 159 * u, 0, 2 * u};
+    drop.bombAge = 1;
+    s.step({});
+    CHECK(drop.bombAge == 2 && !cells[10][9] && !cells[10][10] && s.dirty.size() == 2);
+    drop.bomb = {160 * u, 175 * u, 0, 2 * u};
+    s.step({});
+    CHECK(drop.bombAge == 3 && cells[11][9] == 27 && cells[11][10] == 15 && s.dirty.size() == 3);
+    s.step({});
+    CHECK(!drop.bombAge && s.dirty.size() == 3);
+    s.restart();
+    CHECK(cells[10][9] == 25 && cells[10][10] == 25 && cells[11][10] == 26);
+    // At a tile center both endpoints lie in one cell. Do not clear
+    // the cell to the right or a protected block under the same probe.
+    auto &center = s.striders.front();
+    center.phase = Stage::Strider::Gone;
+    center.bomb = {152 * u, 159 * u, 0, 2 * u};
+    center.bombAge = 1;
+    s.dirty.clear();
+    s.step({});
+    CHECK(center.bombAge == 2 && !cells[10][9] && cells[10][10] == 25 && s.dirty.size() == 1);
+    s.restart();
+    cells[10][9] = 28;
+    auto &protectedBlock = s.striders.front();
+    protectedBlock.phase = Stage::Strider::Gone;
+    protectedBlock.bomb = {152 * u, 159 * u, 0, 2 * u};
+    protectedBlock.bombAge = 1;
+    s.dirty.clear();
+    s.step({});
+    CHECK(cells[10][9] == 28 && s.dirty.empty());
+
     room->striders.clear();
     room->redSwitch = {80, 112, true};
     room->redTiles = {{9, 5, 0x1d}};

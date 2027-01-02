@@ -5,6 +5,7 @@
 #include "oasis_stars.hpp"
 #include "mini_haunt.hpp"
 #include "mini_maze.hpp"
+#include "mini_striders.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
 #include "../tests/check.hpp"
@@ -1031,6 +1032,41 @@ void miniKabombContact(const Cartridge &cart) {
     }
 }
 
+void miniStridersCourse(const Cartridge &cart) {
+    Level level(cart, {3, 4, 1});
+    Stage s(level);
+    CourseProgress saved{.reserve = Reward::Mini};
+    saved.restore(s);
+    constexpr unsigned transfers[] = {1993, 2916, 3395, 3732, 4196, 4734};
+    unsigned count = 0;
+    for (unsigned t = 0; t < miniStridersTicks; ++t) {
+        if (t == miniStridersRelease) {
+            CHECK(s.useReserve());
+        }
+        s.step(miniStriders(t));
+        if (count < std::size(transfers) && t == transfers[count]) {
+            ++count;
+        }
+        CHECK(s.transfers == count && s.room().address.area == (count == 2 ? 3u : count == 6 ? 2u : 1u));
+        CHECK(s.starCoinMask == (t < 1507 ? 0 : t < 1744 ? 1 : t < 3993 ? 3 : 7));
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == miniStridersTicks));
+        if (t == 2689 || t == 2690) {
+            // The second drop opens the Mini pipe but leaves its left neighbor intact.
+            const auto &row = s.room().terrain.cells[78];
+            CHECK(row[21] == 25 && row[22] == (t == 2689 ? 25 : 0) && row[23] == row[22]);
+            CHECK(s.form == Form::Mini && s.room().viewId == 1);
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.stomps == 9 && s.coins == 20 && s.atCheckpoint() && s.goal.timeBonus == 15700);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.earned() == 3 && resume.form == Form::Mini && resume.coins == 20);
+    auto next = s.nextAddress();
+    CHECK(resume.reserve == Reward::None && next && resume.next.world == next->world && resume.next.course == next->course);
+    std::cout << "mini_striders_clear=3-4 earned=3 next=3-" << resume.next.course << " ticks=" << miniStridersTicks << '\n';
+}
+
 void oasisStarsCourse(const Cartridge &cart) {
     Level level(cart, {2, 4, 1});
     Stage s(level);
@@ -1128,6 +1164,7 @@ void miniEruptionPassage(const Cartridge &cart) {
 }
 
 void miniPipeCourse(const Cartridge &cart) {
+    miniStridersCourse(cart);
     oasisStarsCourse(cart);
     miniEruptionPassage(cart);
     miniEruptionCourse(cart);

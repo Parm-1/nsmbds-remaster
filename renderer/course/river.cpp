@@ -32,14 +32,34 @@ void Stage::advanceStriders(int viewX, const Body &before) {
         auto &s = striders[i];
         auto origin = course->striders[i];
         auto &b = s.body;
-        // Bakudan falls independently of its owner. Its downward speed
-        // approaches 0xa00 and the tile probe destroys it on contact.
+        // Bakudan falls independently of its owner. Test the two ends of
+        // gBakudanBoundsRecord, including the rightmost pixel (+7).
         if (s.bombAge) {
             auto &bomb = s.bomb;
             ++s.bombAge;
             bomb.vy = std::max(0xa00, bomb.vy - 0x400);
             bomb.y += bomb.vy;
-            if (bomb.y > (course->top + course->height + 16) * unit || (flags(bomb.x, bomb.y) & 0x10000)) {
+            // ProbeTopTile reports a break separately from a stop. In
+            // AdvanceFallWithRipple a break on either end keeps the bomb
+            // falling, even when the other end touched a solid tile.
+            bool broken = false, stopped = false;
+            for (int x : {bomb.x - 8 * unit, bomb.x + 7 * unit}) {
+                auto tile = flags(x, bomb.y);
+                if (tile == 0x100007) {
+                    continue;
+                }
+                if ((tile & 0x1c0000) && !(tile & 0x20000000)) {
+                    // WriteTileAndBreakBlock leaves tile 15 only for
+                    // variant four of the alternate break table.
+                    bool leavesTile = (tile & 0x80000) && (tile & 0x3f) == 4;
+                    replace(x, bomb.y, leavesTile ? 15 : 0);
+                    broken = true;
+                } else if ((tile & 0x190000) ||
+                           ((tile & 0x80200000) == 0x80000000 && bomb.y - bomb.vy <= (bomb.y & -0x10000))) {
+                    stopped = true;
+                }
+            }
+            if (bomb.y > (course->top + course->height + 16) * unit || (stopped && !broken)) {
                 s.bombAge = 0;
             } else if (std::abs(p.x - bomb.x) < 14 * unit && p.y >= bomb.y - 8 * unit &&
                        p.y - height() < bomb.y + 8 * unit) {

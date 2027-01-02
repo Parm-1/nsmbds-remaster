@@ -1383,6 +1383,17 @@ for key in result:
 
 striders = route('striders')
 assert striders == route('striders', '--course', '3-4')
+mini_striders = route('mini-striders')
+assert mini_striders[:1060] == striders[:1060] and mini_striders[1883:2110] == striders[1413:1640]
+strider_exit = dict(maze_exit, player='792,224', coins='20', stomps='9', final_course='3-4', final_area='2',
+                    pipes='6', time_bonus='15700')
+assert check_course_result('mini-striders', strider_exit)[-2:] == ('0', '15700')
+for field in strider_exit:
+    try:
+        check_course_result('mini-striders', dict(strider_exit, **{field: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {field} for mini-striders')
 result = dict(player='792,224', coins='15', stomps='9', deaths='0', form='small', bonus_lives='0',
               final_course='3-4', final_area='2', cleared='1', checkpoint='1', star_mask='2', pipes='4')
 check_course_result('striders', result)
@@ -1613,6 +1624,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('brigade', '8-7', 3618, brigade),
                                     ('eruption', '8-8', 3360, eruption),
                                     ('mini-eruption', '8-8', 5405, mini_eruption),
+                                    ('mini-striders', '3-4', 5504, mini_striders),
                                     ('mirror', '8-12', 1450, mirror),
                                     ('burner', '8-12', 5030, burner),
                                     ('maze', '8-12', 8150, maze),
@@ -1755,7 +1767,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (ice_fields, 0x286877cc),
                        (spin_river, 0x225814ec),
                        (spin_river_secret, 0xdd98d3ea), (sharks, 0xc9a49e57), (shark_shell, 0xc0a51fed),
-                       (striders, 0xc0c02657),
+                       (striders, 0xc0c02657), (mini_striders, 0xb6fcd9c0),
                        (jumping_fish, 0xb8529036),
                        (pipe_maze, 0x708a64e9), (warp, 0xb6b6e9bb), (spare_warp, 0xbbb92a2e),
                        (snake, 0xa52fe3c2), (snake_run, 0xd8a0d3c1),

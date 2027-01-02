@@ -1899,9 +1899,35 @@ build/linux/course/g3_course_tests --verify-striders "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-striders "$rom" --scale 4 --compact
 ```
 
-The replay jumps the switch wall, takes the second Star Coin, visits the upper room and reaches the flag after four transfers, 15 coins, nine stomps and zero deaths. A separate contact test exercises the switch. The Mini pipe has a separate contact check. The first and third Star Coins and the full detour remain unverified.
+The replay jumps the switch wall, takes the second Star Coin, visits the upper room and reaches the flag after four transfers, 15 coins, nine stomps and zero deaths. A separate contact test exercises the switch. The [Mini route](#world-3-a-mini-pipe) also visits the submerged room and earns all three Star Coins.
 
 The [three-arm lifts](../../src/ov086/wheel_lift.cpp) share their angle and platform offsets between collision and drawing. The [water striders](../../src/ov035/bomb_menbo.cpp) skate, turn and release [bombs](../../src/ov035/bakudan.cpp) that keep falling when the parent is defeated. The native simulation approximates the moving hitboxes and keeps one bomb per strider. Flying item blocks and some animation and splash effects are still missing. The tests check replay state and Vulkan redraw consistency. Pixel accuracy against DS footage is unverified.
+
+### World 3-A Mini pipe
+
+The [`mini-striders` replay](mini_striders.hpp) starts at the usual World 3-A entrance (slot `3-4`) as Small Mario with a Mini Mushroom in reserve. It supplies the reserve automatically. For manual practice use `--mini-reserve` and press R to release it.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route mini-striders --window-height 1080 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --course 3-4 --mini-reserve
+build/linux/course/g3_course_tests --verify-mini-striders "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route mini-striders --scale 1 --compare-redraw --runs 3
+```
+
+After the checkpoint, wait on the ledge while the striders drop bombs through the blocks below. Dive back to the left for the first Star Coin. Swim out, cross the floating barrel and turn before jumping for the second. Take the side pipe. Release the reserve on the landing and wait for the Mini Mushroom. Move left before the next bomb lands over the submerged pipe. Swim back over the opening and hold Down.
+
+In the Mini room, paddle through the upper channel and hold Up at the right ceiling pipe. After returning, swim up and left into the upper room, jump out of the water for the last Star Coin and follow the pipes to the normal flag.
+
+| Event | Zero-based update |
+| --- | ---: |
+| First and second Star Coins | 1,507 and 1,744 |
+| Release the Mini Mushroom | 2,110 |
+| Bomb clears the two blocks over the Mini pipe | 2,690 |
+| Enter and leave area 3 | 2,916 and 3,395 |
+| Third Star Coin | 3,993 |
+| Clear with six pipe transfers, 20 regular coins, nine stomps and no deaths | 5,503 |
+
+The [save test](selector_tests.cpp) checks all three pickups and the handoff to 3-2. The [bomb update](river.cpp) follows the endpoints in [gBakudanBoundsRecord](../../src/ov035/bakudan.cpp), the strike conditions in [ProbeTopTile](../../src/itcm/tile_contact_itcm.cpp) and the tile replacement in [WriteTileAndBreakBlock](../../src/ov000/reactive_object.cpp). A strike that breaks a block keeps the bomb falling even if the other endpoint touches a solid tile. Edits use the existing terrain change list for redraw and restart. The replay tests native behavior. It has no matching DS capture yet.
 
 ### World 3-B pipe maze
 
