@@ -12,6 +12,7 @@
 #include "mini_detours.hpp"
 #include "finger_dip.hpp"
 #include "mini_sky.hpp"
+#include "sky_bonus.hpp"
 #include "shell_passage.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
@@ -213,6 +214,7 @@ constexpr Route routes[] = {
     {"stone-tower", Controls::stoneTower, Controls::stoneTowerTicks, "7-10"},
     {"mini-sky", native::miniSky, native::miniSkyTicks, "7-4", 0, native::Form::Mini},
     {"sky-spin", Controls::skySpin, Controls::skySpinTicks, "7-4"},
+    {"sky-bonus", native::skyBonus, native::skyBonusTicks, "7-4", 0, native::Form::Super},
     {"sky-vine", Controls::skyVine, Controls::skyVineTicks, "7-6"},
     {"sky-vine-secret", Controls::skyVineSecret, Controls::skyVineSecretTicks, "7-6"},
     {"vine-wheels", Controls::vineWheels, Controls::vineWheelsTicks, "4-7"},
@@ -404,7 +406,7 @@ struct Options {
                         "wave-ride, steer, cloud-rails, "
                         "cloud-rails-bonus, "
                         "sky-rails, "
-                        "thunder-castle, stone-tower, sky-spin, mini-sky, "
+                        "thunder-castle, stone-tower, sky-spin, sky-bonus, mini-sky, "
                         "sky-vine, "
                         "sky-vine-secret, "
                         "vine-wheels, brick-run, "
@@ -610,7 +612,7 @@ struct Options {
                        "ride|steer|"
                        "cloud-rails|"
                        "cloud-rails-bonus|"
-                       "sky-rails|sky-spin|mini-sky|"
+                       "sky-rails|sky-spin|sky-bonus|mini-sky|"
                        "sky-vine|sky-vine-secret|vine-"
                        "wheels|brick-"
                        "run|pulse-"

@@ -2498,6 +2498,23 @@ build/linux/course/g3_course_tests --verify-mini-sky "$rom" --scale 4 --compact
 
 The [block simulation](snow.cpp) shares the vertical wave and contact code with the moving snowfield block. The stationary type keeps its horizontal position and has no reversal timer. The [renderer](models.cpp) loads wing poses once for levels that use the block. The optional pipe room, flying random block, cloud decoration and exact DS timing still need verification.
 
+#### World 7-4 bonus shaft
+
+The [`sky-bonus` replay](sky_bonus.hpp) starts as Super Mario with empty counters and no reserve. To play the route yourself, bring Super form from an earlier clear with `--progress`. Take the normal route past the three Star Coins and through the first ceiling pipe.
+
+1. Launch from both spinning platforms. Land on the ledge and break through the column of three bricks on the left with ground pounds.
+2. Drop to the floor and hit the brick against the right wall from below. Climb the vine through the gap and jump right into the ceiling pipe.
+3. In the bonus shaft, alternate left and right between the seven spinning platforms. The last launch hits an upside-down P Switch.
+4. Drift right to clear the launchers. Release both directions and press Down to dive. Steer along the trail of 207 coins, then enter the pipe on the bottom right and run to the flag.
+
+The switch lasts 540 updates. The loader records the 221 affected tiles in the shaft. On room entry the simulation reserves space for the changes and their undo history. Picking up the 14 ordinary coins during the climb leaves only the 207 hidden tiles to update when the switch fires. Collected coins stay gone after the timer expires. With the 19 earlier coins the replay earns two extra lives and finishes with 40 coins.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route sky-bonus --frames 7967 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-sky-bonus "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom "$rom" --route sky-bonus --scale 1 --compare-redraw --runs 3
+```
+
 ### World 7-5 Bob-ombs and cannons
 
 Start with `--play --course 7-5`. Stomp a Bob-omb and hold Run to carry it. Release Run at the wall by the first Star Coin, then jump clear of the blast. Beyond the checkpoint, the two low cannons fire away from each other even when the player changes sides. The rotating columns guard the third Star Coin.

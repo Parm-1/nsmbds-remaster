@@ -783,6 +783,13 @@ void Stage::place(const Course::Entrance *entry) {
     }
     brickStep = brickDelay = 0;
     blueActive = false;
+    // A P Switch can change hundreds of tiles on one tick. Allow a
+    // second write per tile for collection or expiry, plus the usual
+    // per-frame edits that can share the activation tick.
+    if (auto cells = course->blueTiles.size()) {
+        changes.reserve(changes.size() + 2 * cells);
+        dirty.reserve(cells + 8);
+    }
     stairs = {};
     if (!course->stairs.cells.empty()) {
         dirty.reserve(course->stairs.cells.size() + 12 + 8);

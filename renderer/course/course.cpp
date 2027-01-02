@@ -2248,8 +2248,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             kind == 0x42 && !word(entry, 6) && !dword(entry, 8)) {
             c.sandSwitches.push_back({{x, y, 0}, false, false, true, true});
         }
-        // The two underwater caps are inverted, single-use P Switches.
-        if (c.sharkCourse() && address.area == 2 && kind == 0x42 && !word(entry, 6) && dword(entry, 8) == 1) {
+        // The underwater caps and the ceiling switch above the 7-4
+        // bonus shaft are inverted, single-use P Switches.
+        if (((c.sharkCourse() && address.area == 2) || c.skySpin()) && kind == 0x42 && !word(entry, 6) &&
+            dword(entry, 8) == 1) {
             c.sandSwitches.push_back({{x, y, 0}, true, false, true, true});
         }
         // BlueTileSwitch with default settings hides a single-use P Switch

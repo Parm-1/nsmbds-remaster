@@ -92,7 +92,7 @@ To play the tower, use `--play --course 3-8`. Launch from the middle pipe, hold 
 
 In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The route collects four coins and takes the overhead pipe back to dry land. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
 
-Starting from area 1 loads all 268 views. Native gameplay tests exercise 262 of them. Six views remain in cartridge slots 3-1, 3-2, 3-8, 4-8, 7-4 and 8-12. Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
+Starting from area 1 loads all 268 views. Native gameplay tests exercise 263 of them. Five views remain in cartridge slots 3-1, 3-2, 3-8, 4-8 and 8-12. Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
 
 ### Required ROM
 
@@ -287,6 +287,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`shell-passage`](renderer/course/README.md#world-1-tower-hidden-passage) | World 1 Tower secret exit with a Blue Shell in reserve, two Star Coins and the route to the cannon | 4,754 |
 | [`mini-sky`](renderer/course/README.md#world-7-4-spinning-platforms) | World 7-4 as Mini Mario, all three Star Coins and the secret exit to World 7 Castle | 4,188 |
 | [`sky-spin`](renderer/course/README.md#world-7-4-spinning-platforms) | World 7-4 vertical climb with all three Star Coins and the normal flag | 4,595 |
+| [`sky-bonus`](renderer/course/README.md#world-7-4-bonus-shaft) | World 7-4 as Super Mario, all three Star Coins, 207 hidden coins and two extra lives | 7,967 |
 | [`bomb-battery`](renderer/course/README.md#world-7-5-bob-ombs-and-cannons) | World 7-5 cannon run and normal flag | 2,511 |
 | [`mini-battery`](renderer/course/README.md#world-7-5-bob-ombs-and-cannons) | World 7-5 with a Mini Mushroom in reserve, the covered pipe and the normal flag | 3,688 |
 | [`mega-battery`](renderer/course/README.md#world-7-5-bob-ombs-and-cannons) | World 7-5 with a Mini Mushroom in reserve, Mega Mario in the bonus room and all three Star Coins | 4,930 |

@@ -9,6 +9,7 @@
 #include "cliff_routes.hpp"
 #include "mini_detours.hpp"
 #include "mini_sky.hpp"
+#include "sky_bonus.hpp"
 #include "shell_passage.hpp"
 #include "../tests/check.hpp"
 #include <iostream>
@@ -1267,6 +1268,63 @@ void miniEruptionPassage(const Cartridge &cart) {
     std::cout << "mini_eruption=8-8 returned=1 ticks=2516\n";
 }
 
+void skyBonusCourse(const Cartridge &cart) {
+    Level level(cart, {7, 4, 1});
+    auto room = level.destination(1, 7);
+    CHECK(room && room->viewId == 3 && room->launchers.size() == 7 && room->sandSwitches.size() == 1);
+    auto cap = room->sandSwitches.front();
+    CHECK(cap.x == 2624 && cap.y == 416 && cap.inverted && cap.blue && cap.retracts);
+    CHECK(room->blueTiles.size() == 221);
+    auto tile = [&](auto at) { return room->terrain.cells[at.row][at.column]; };
+    Stage s(level);
+    CourseProgress progress{.form = Form::Super};
+    progress.restore(s);
+    for (unsigned t = 0; t < skyBonusTicks; ++t) {
+        s.step(skyBonus(t));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == skyBonusTicks));
+        CHECK(s.starCoinMask == (t < 894 ? 0u : t < 1327 ? 1u : t < 2866 ? 3u : 7u));
+        CHECK((&s.room() == room) == (t >= 5261 && t < 7211));
+        CHECK(s.blueActive == (t >= 6445 && t < 6985));
+        if (t == 4800) {
+            CHECK(s.net.active && s.net.vine && s.room().viewId == 1);
+        } else if (t == 6445) {
+            CHECK(s.sandButtons.front().remaining == 540 && s.coins == 33 && !s.extraLives);
+            CHECK(s.dirty.size() == 207);
+            for (auto at : room->blueTiles) {
+                // The fourteen ordinary coins above the pads are already gone.
+                CHECK(tile(at) == (at.normal == 0x24 ? 0x29 : 0));
+            }
+        } else if (t == 6985) {
+            CHECK(s.coins == 40 && s.extraLives == 2 && s.dirty.empty());
+            for (auto at : room->blueTiles) {
+                CHECK(!tile(at));
+            }
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.transfers == 3 && !s.alternateExit() && s.goal.points == 800 && s.goal.timeBonus == 12400);
+    progress.clear(s);
+    auto saved = CourseProgress::decode(progress.encode());
+    CHECK(saved.next.world == 7 && saved.next.course == 5 && saved.earned() == 3);
+    CHECK(saved.coins == 40 && saved.extraLives == 2 && saved.form == Form::Super);
+    s.restart();
+    for (auto at : room->blueTiles) {
+        CHECK(tile(at) == at.normal);
+    }
+
+    // Let the timer expire without diving. Untouched coins must vanish
+    // and the fourteen earlier pickups must stay collected.
+    for (unsigned t = 0; t <= 6985; ++t) {
+        s.step(t <= 6445 ? skyBonus(t) : Controls{});
+        CHECK(s.blueActive == (t >= 6445 && t < 6985));
+        s.dirty.clear();
+    }
+    CHECK(&s.room() == room && s.sandButtons.front().spent);
+    for (auto at : room->blueTiles) {
+        CHECK(!tile(at) || (at.normal == 0x24 && tile(at) == at.normal));
+    }
+}
+
 void fingerPowerBlock(const Cartridge &cart) {
     Level level(cart, {7, 9, 1});
     auto room = level.destination(1, 4, true);
@@ -1452,6 +1510,7 @@ int main(int argc, char **argv) try {
         cartridge(cart);
         miniPipeContacts(cart);
         miniKabombContact(cart);
+        skyBonusCourse(cart);
         fingerPowerBlock(cart);
         miniPipeCourse(cart);
         miniClears(cart);

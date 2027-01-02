@@ -1320,6 +1320,17 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for sky-spin')
 
+sky_bonus = route('sky-bonus')
+assert sky_bonus == route('sky-bonus', '--course', '7-4')
+result.update(coins='40', form='super', bonus_lives='2', pipes='3', doors='0', goal_points='800', time_bonus='12400')
+check_course_result('sky-bonus', result)
+for key in result:
+    try:
+        check_course_result('sky-bonus', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for sky-bonus')
+
 pulse_caps = route('pulse-caps')
 assert pulse_caps == route('pulse-caps', '--course', '5-5')
 result = dict(player='3384,480', coins='10', stomps='1', deaths='0', form='small', bonus_lives='0',
@@ -1808,6 +1819,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (cloud_bonus, 0xb6c70b0c),
                        (sky_rails, 0x11a60e70),
                        (sky_spin, 0xb9a0d177),
+                       (sky_bonus, 0xdd5c4871),
                        (pulse_caps, 0xaceac354),
                        (ice_fields, 0x286877cc),
                        (spin_river, 0x225814ec),
