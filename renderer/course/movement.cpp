@@ -2800,7 +2800,7 @@ g3::Camera Stage::camera(bool collision) const {
     } else if (transit.wait) {
         bool closing = transit.destination != nullptr;
         const auto &target = closing ? *transit.destination : *course;
-        if (target.towerPipeExit()) {
+        if (target.firstTower() && target.viewId == 0) {
             // A same-area pipe keeps the screen and reopens the iris
             // in the new view before the first step out of the pipe.
             unsigned phase = closing ? transit.timing(target).close - transit.wait : transit.wait;
