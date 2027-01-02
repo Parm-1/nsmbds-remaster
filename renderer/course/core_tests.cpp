@@ -1,5 +1,6 @@
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
+#include "mini_detours.hpp"
 #include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "cloud_stars.hpp"
@@ -11669,12 +11670,9 @@ static void cisternRetry(const Cartridge &cart) {
 
     // Wall jump off the left side of the last shaft. Rejoin the normal
     // route in the checkpoint pipe six ticks later with the first coin.
-    static constexpr Controls::Run detour[] = {{25, -1}, {65, 1, true}, {68, -1, true}, {4, 0, true}, {32, 1, true}};
     Stage bonus(level);
     for (unsigned t = 0; t < 4912; ++t) {
-        bonus.step(t < 2898   ? Controls::cistern(t)
-                   : t < 3092 ? Controls::sprint<detour>(t - 2898)
-                              : Controls::cistern(t - 6));
+        bonus.step(cisternFirstCoin(t));
         if (t == 2979) {
             CHECK(bonus.starCoinMask == 1 && !bonus.atCheckpoint());
         }

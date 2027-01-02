@@ -9,6 +9,7 @@
 #include "mini_maze.hpp"
 #include "mini_striders.hpp"
 #include "cliff_routes.hpp"
+#include "mini_detours.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
 #include "progress.hpp"
@@ -2979,7 +2980,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool scuttle = miniScuttleMode || mode == "--verify-scuttle" || mode == "--verify-scuttle-run";
     bool moray = mode == "--verify-moray" || mode == "--verify-moray-run";
     bool crusher = mode == "--verify-crusher-tower" || mode == "--verify-crusher-tower-run";
-    bool cistern = mode == "--verify-cistern" || mode == "--verify-cistern-run";
+    bool miniGlideMode = mode == "--verify-mini-glide";
+    bool miniCisternMode = mode == "--verify-mini-cistern";
+    bool cisternStarsMode = mode == "--verify-cistern-stars";
+    bool cistern = miniCisternMode || cisternStarsMode || mode == "--verify-cistern" || mode == "--verify-cistern-run";
     bool allStars = mode == "--verify-graveyard-stars" || mode == "--verify-graveyard-stars-run";
     bool graveyard = allStars || mode == "--verify-graveyard" || mode == "--verify-graveyard-run";
     bool tank = mode == "--verify-tank-castle" || mode == "--verify-tank-castle-run";
@@ -2998,7 +3002,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool iceGate = mode == "--verify-ice-gate";
     bool shaft = mode == "--verify-shaft";
     bool tower5 = mode == "--verify-tower5" || mode == "--verify-tower5-run";
-    bool glide = snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray || crusher ||
+    bool glide = miniGlideMode || snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray || crusher ||
                  cistern || graveyard || tank || spinCliffs || whirlpool || lavaTower || firebars || forest || tower6 ||
                  tide || cliff || petey || caps || manor || tower5 || mode == "--verify-glide" ||
                  mode == "--verify-glide-run";
@@ -3275,7 +3279,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (withShell) {
         CourseProgress{.reserve = Reward::Shell}.restore(stage);
     }
-    if (miniScuttleMode || miniBatteryMode || miniEruptionMode || miniStridersMode || miniCliffMode) {
+    if (miniScuttleMode || miniBatteryMode || miniEruptionMode || miniStridersMode || miniCliffMode ||
+        miniGlideMode || miniCisternMode || cisternStarsMode) {
         CourseProgress{.reserve = Reward::Mini}.restore(stage);
     }
     if (tinyOasis || tinyHaunt || tinySky) {
@@ -3552,6 +3557,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (eelCrossing) {
         ticks = Controls::eelCrossingTicks;
         controls = Controls::eelCrossing;
+    } else if (cisternStarsMode) {
+        ticks = cisternStarsTicks;
+        controls = cisternStars;
+    } else if (miniGlideMode || miniCisternMode) {
+        ticks = miniGlideMode ? miniGlideTicks : miniCisternTicks;
+        controls = miniGlideMode ? miniGlide : miniCistern;
     } else if (miniCliffMode || cliffHangMode) {
         ticks = miniCliffMode ? miniCliffTicks : cliffHangTicks;
         controls = miniCliffMode ? miniCliff : cliffHang;
@@ -3701,6 +3712,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     for (unsigned i = 0; i < ticks; ++i) {
         if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick) ||
             (iceShellMode && i == iceShellReleaseTick) || (miniScuttleMode && i == miniScuttleRelease) ||
+            (cisternStarsMode && i == cisternStarsRelease) ||
+            (miniGlideMode && i == miniGlideRelease) || (miniCisternMode && i == miniCisternRelease) ||
             (miniCliffMode && i == miniCliffRelease) ||
             (miniStridersMode && i == miniStridersRelease) ||
             (miniBatteryMode && i == miniBatteryRelease) || (miniEruptionMode && i == miniEruptionRelease)) {
@@ -4129,6 +4142,17 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.coins == (fenceRun ? 94u : 22u) && stage.extraLives == (fenceRun ? 8u : 0u));
         CHECK(!stage.starCoinMask && stage.completedStars == (fenceRun ? 31u : 0u));
         CHECK(stage.goal.timeBonus == 19150 && !stage.goal.points);
+    } else if (cisternStarsMode) {
+        CHECK(stage.cleared() && !stage.deaths && stage.atCheckpoint() && !stage.remainingFixed());
+        CHECK(stage.form == Form::Mini && stage.starCoinMask == 7 && stage.transfers == 6);
+        CHECK(stage.coins == 12 && stage.goal.points == 200 && stage.goal.timeBonus == 9400);
+    } else if (miniCisternMode || miniGlideMode) {
+        CHECK(stage.cleared() && !stage.deaths && !stage.remainingFixed() && stage.form == Form::Mini);
+        CHECK(stage.room().address.area == 1 && stage.room().viewId == unsigned(miniCisternMode));
+        CHECK(stage.atCheckpoint() == miniCisternMode);
+        CHECK(stage.transfers == (miniGlideMode ? 2u : 7u) && stage.starCoinMask == (miniGlideMode ? 5u : 6u));
+        CHECK(stage.coins == (miniGlideMode ? 9u : 13u) && stage.stomps == (miniGlideMode ? 5u : 0u));
+        CHECK(stage.goal.timeBonus == (miniGlideMode ? 11700 : 9950) && stage.goal.points == (miniGlideMode ? 100 : 200));
     } else if (cistern) {
         CHECK(stage.cleared() && !stage.deaths && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.area == 1 && stage.room().viewId == 1 && stage.transfers == 6);
@@ -4999,6 +5023,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-crusher-tower",
     "--verify-crusher-tower-run",
     "--verify-cistern",
+    "--verify-mini-cistern",
+    "--verify-cistern-stars",
     "--verify-cistern-run",
     "--verify-graveyard-stars",
     "--verify-graveyard-stars-run",
@@ -5032,6 +5058,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-tower5",
     "--verify-tower5-run",
     "--verify-glide",
+    "--verify-mini-glide",
     "--verify-glide-run",
     "--verify-frost-secret",
     "--verify-frost",

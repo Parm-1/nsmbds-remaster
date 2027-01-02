@@ -7,6 +7,7 @@
 #include "mini_maze.hpp"
 #include "mini_striders.hpp"
 #include "cliff_routes.hpp"
+#include "mini_detours.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
 #include "../tests/check.hpp"
@@ -1033,6 +1034,74 @@ void miniKabombContact(const Cartridge &cart) {
     }
 }
 
+void cisternStarClear(const Cartridge &cart) {
+    Level level(cart, {8, 2, 1});
+    Stage s(level);
+    CourseProgress saved{.reserve = Reward::Mini};
+    saved.restore(s);
+    for (unsigned t = 0; t < cisternStarsTicks; ++t) {
+        if (t == cisternStarsRelease) {
+            CHECK(s.atCheckpoint() && s.useReserve());
+        }
+        s.step(cisternStars(t));
+        CHECK(s.starCoinMask == (t < 2979 ? 0u : t < 3974 ? 1u : t < 4932 ? 3u : 7u));
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == cisternStarsTicks));
+        s.dirty.clear();
+    }
+    CHECK(s.transfers == 6 && s.form == Form::Mini && s.goal.timeBonus == 9400);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.earned() == 3 && resume.form == Form::Mini && resume.reserve == Reward::None);
+    CHECK(resume.coins == 12 && resume.next.world == 8 && resume.next.course == 9);
+}
+
+void miniDetours(const Cartridge &cart) {
+    for (bool ice : {true, false}) {
+        Level level(cart, ice ? Address{5, 3, 1} : Address{8, 2, 1});
+        Stage s(level);
+        CourseProgress saved{.reserve = Reward::Mini};
+        saved.restore(s);
+        constexpr unsigned iceTransfers[] = {1318, 1932};
+        constexpr unsigned waterTransfers[] = {199, 1131, 2191, 2509, 3093, 4059, 5753};
+        const auto transfers = ice ? std::span<const unsigned>(iceTransfers) : std::span<const unsigned>(waterTransfers);
+        constexpr unsigned areas[] = {1, 2, 2, 3, 2, 2, 2, 1};
+        constexpr unsigned views[] = {0, 0, 1, 0, 2, 3, 4, 1};
+        const unsigned ticks = ice ? miniGlideTicks : miniCisternTicks;
+        unsigned n = 0;
+        for (unsigned t = 0; t < ticks; ++t) {
+            if (t == (ice ? miniGlideRelease : miniCisternRelease)) {
+                CHECK(s.useReserve());
+            }
+            s.step(ice ? miniGlide(t) : miniCistern(t));
+            if (n < transfers.size() && t == transfers[n]) {
+                ++n;
+            }
+            CHECK(s.transfers == n && !s.deaths && !s.dying());
+            CHECK(s.cleared() == (t + 1 == ticks));
+            if (ice) {
+                CHECK(s.room().address.area == (n == 1 ? 2u : 1u) && s.room().viewId == 0);
+                CHECK(s.starCoinMask == (t < 730 ? 0u : t < 2819 ? 1u : 5u));
+                CHECK(!s.atCheckpoint());
+            } else {
+                CHECK(s.room().address.area == areas[n] && s.room().viewId == views[n]);
+                CHECK(s.starCoinMask == (t < 3673 ? 0u : t < 4635 ? 2u : 6u));
+                CHECK(s.atCheckpoint() == (t >= 2659));
+                if (t == 2059) {
+                    CHECK(s.form == Form::Mini && s.player.grounded && s.player.row() == s.waterLevel());
+                }
+            }
+            s.dirty.clear();
+        }
+        CHECK(n == transfers.size() && s.form == Form::Mini && !s.alternateExit());
+        saved.clear(s);
+        auto resume = CourseProgress::decode(saved.encode());
+        auto next = s.nextAddress();
+        CHECK(next && resume.next.world == next->world && resume.next.course == next->course);
+        CHECK(resume.earned() == 2 && resume.form == Form::Mini && resume.reserve == Reward::None);
+        CHECK(resume.coins == (ice ? 9 : 13));
+    }
+}
+
 void cliffDetours(const Cartridge &cart) {
     Level level(cart, {6, 1, 1});
     Stage s(level);
@@ -1199,6 +1268,8 @@ void miniEruptionPassage(const Cartridge &cart) {
 }
 
 void miniPipeCourse(const Cartridge &cart) {
+    miniDetours(cart);
+    cisternStarClear(cart);
     cliffDetours(cart);
     miniStridersCourse(cart);
     oasisStarsCourse(cart);

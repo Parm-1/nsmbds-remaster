@@ -695,6 +695,8 @@ for start in ('5-8', '5-8-3'):
 tower5 = route('tower5')
 tower5_run = route('tower5-run')
 glide = route('glide')
+mini_glide = route('mini-glide')
+assert mini_glide[:726] == glide[:726]
 glide_run = route('glide-run')
 manor = route('manor')
 manor_secret = route('manor-secret')
@@ -787,6 +789,11 @@ graveyard = route('graveyard')
 graveyard_run = route('graveyard-run')
 assert len(graveyard) == 1982 and graveyard_run == tank_castle_run + graveyard
 cistern = route('cistern')
+mini_cistern = route('mini-cistern')
+cistern_stars = route('cistern-stars')
+assert cistern_stars[:2898] == cistern[:2898] and cistern_stars[3092:3308] == cistern[3086:3302]
+assert cistern_stars[3725:4461] == mini_cistern[3429:4165] and cistern_stars[4461:] == mini_cistern[4164:]
+assert mini_cistern[:1557] == cistern[:1557] and mini_cistern[3199:3429] == cistern[3302:3532]
 cistern_run = route('cistern-run')
 assert len(cistern) == 5492 and cistern_run == graveyard_run + cistern
 crusher = route('crusher-tower')
@@ -1390,7 +1397,13 @@ cliff_exit = dict(maze_exit, player='4296,480', final_course='6-1', coins='12', 
                   total_star_coins='0', goal_points='400', time_bonus='12300')
 hang_exit = dict(cliff_exit, coins='10', stomps='3', form='small', star_mask='4', total_star_coins='1',
                  goal_points='100', pipes='0', time_bonus='12850')
-for name, result in (('mini-cliff', cliff_exit), ('cliff-hang', hang_exit)):
+glide_exit = dict(maze_exit, player='4584,1008', coins='9', stomps='5', final_course='5-3', checkpoint='0',
+                  star_mask='5', total_star_coins='2', time_bonus='11700')
+cistern_exit = dict(maze_exit, player='536,224', coins='13', stomps='0', final_course='8-2', final_view='1',
+                    star_mask='6', total_star_coins='2', pipes='7', goal_points='200', time_bonus='9950')
+cistern_star_exit = dict(cistern_exit, coins='12', star_mask='7', total_star_coins='3', pipes='6', time_bonus='9400')
+for name, result in (('cistern-stars', cistern_star_exit), ('mini-cliff', cliff_exit), ('cliff-hang', hang_exit),
+                     ('mini-glide', glide_exit), ('mini-cistern', cistern_exit)):
     assert check_course_result(name, result)[-2:] == ('0', result['time_bonus'])
     for field in result:
         try:
@@ -1618,6 +1631,9 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('caps', '5-4', 8848, caps),
                                     ('petey', '5-10', 5890, petey),
                                     ('cliff', '6-1', 2302, cliff),
+                                    ('mini-glide', '5-3', 3811, mini_glide),
+                                    ('mini-cistern', '8-2', 6450, mini_cistern),
+                                    ('cistern-stars', '8-2', 6747, cistern_stars),
                                     ('mini-cliff', '6-1', 3224, mini_cliff),
                                     ('cliff-hang', '6-1', 2382, cliff_hang),
                                     ('tide', '6-2', 4641, tide),
@@ -1741,6 +1757,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (manor, 0x7d31d55f), (manor_run, 0x26db8e4c),
                        (caps, 0x28a73df5), (caps_run, 0x7d80afab), (ice_gate, 0xdd4e7d45),
                        (petey, 0xbf67e489), (petey_run, 0x8563558d),
+                       (mini_glide, 0xa4fbf50a), (mini_cistern, 0x709b23b5), (cistern_stars, 0xdaca3367),
                        (mini_cliff, 0xbe90221d), (cliff_hang, 0x760e34a1),
                        (cliff, 0x55cba55a), (cliff_run, 0xfb9d80e2),
                        (tide_clouds, 0x31b1f468), (tide, 0x1db531c4), (tide_run, 0xe2ba8fc8),

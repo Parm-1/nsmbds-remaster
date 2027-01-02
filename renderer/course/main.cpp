@@ -9,6 +9,7 @@
 #include "mini_maze.hpp"
 #include "mini_striders.hpp"
 #include "cliff_routes.hpp"
+#include "mini_detours.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
 #include "cloud_stars.hpp"
@@ -261,6 +262,10 @@ constexpr Route routes[] = {
     {"crusher-tower", Controls::crusherTower, Controls::crusherTowerTicks, "8-9"},
     {"crusher-tower-run", Controls::crusherTowerRun, Controls::crusherTowerRunTicks, "1-1", 39},
     {"cistern", Controls::cistern, Controls::cisternTicks, "8-2"},
+    {"mini-cistern", native::miniCistern, native::miniCisternTicks, "8-2", 0, native::Form::Small,
+     native::miniCisternRelease, native::Reward::Mini},
+    {"cistern-stars", native::cisternStars, native::cisternStarsTicks, "8-2", 0, native::Form::Small,
+     native::cisternStarsRelease, native::Reward::Mini},
     {"cistern-run", Controls::cisternRun, Controls::cisternRunTicks, "1-1", 38},
     {"graveyard-stars", Controls::graveyardStars, Controls::graveyardStarsTicks, "8-1"},
     {"graveyard-stars-run", Controls::graveyardStarsRun, Controls::graveyardStarsRunTicks, "1-1", 37},
@@ -275,6 +280,8 @@ constexpr Route routes[] = {
     {"tower5", Controls::tower5, Controls::tower5Ticks, "5-9"},
     {"tower5-run", Controls::tower5Run, Controls::tower5RunTicks, "1-1", 23},
     {"glide", Controls::glide, Controls::glideTicks, "5-3"},
+    {"mini-glide", native::miniGlide, native::miniGlideTicks, "5-3", 0, native::Form::Small,
+     native::miniGlideRelease, native::Reward::Mini},
     {"glide-run", Controls::glideRun, Controls::glideRunTicks, "1-1", 24},
     {"frost-secret", native::frostSecret, native::frostSecretTicks, "5-2"},
     {"frost", Controls::frost, Controls::frostTicks, "5-2"},
@@ -382,11 +389,11 @@ struct Options {
                         "lagoon, lagoon-stars, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
                         "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, skipper, skipper-run, snow, "
-                        "snow-run, frost, frost-secret, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-secret, manor-stars, manor-run, caps, "
+                        "snow-run, frost, frost-secret, frost-run, glide, mini-glide, glide-run, tower5, tower5-run, manor, manor-secret, manor-stars, manor-run, caps, "
                         "caps-run, petey, petey-run, cliff, cliff-hang, mini-cliff, cliff-run, tide, tide-clouds, tide-run, tower6, tower6-run, forest, "
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
-                        "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
+                        "graveyard-stars, graveyard-stars-run, cistern, mini-cistern, cistern-stars, cistern-run, crusher-tower, crusher-tower-run, "
                         "sand-spin, sand-stars, swing-path, swamp-ride, swamp-secret, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, bomb-passage, bomb-stars, "
                         "deep-swamp, bomb-battery, mini-battery, mega-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, mini-haunt, "
                         "finger-house, "
@@ -586,11 +593,11 @@ struct Options {
                        "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-stars|lagoon-"
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
-                       "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-secret|frost-run|glide|glide-run|tower5|"
+                       "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-secret|frost-run|glide|mini-glide|glide-run|tower5|"
                        "tower5-run|manor|manor-secret|manor-stars|manor-run|caps|caps-run|petey|petey-run|cliff|cliff-hang|mini-cliff|cliff-run|tide|tide-clouds|tide-run|tower6|"
                        "tower6-run|forest|forest-run|firebars|firebars-run|lava-tower|lava-tower-run|whirlpool|"
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
-                       "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
+                       "graveyard-stars|graveyard-stars-run|cistern|mini-cistern|cistern-stars|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|mini-scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-toss|balance-run|"
                        "volcano|volcano-"
                        "run|brigade|brigade-run|eruption|mini-eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"

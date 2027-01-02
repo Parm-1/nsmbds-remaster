@@ -2225,7 +2225,27 @@ The linked replay appends the same inputs to `graveyard-run`. Both paths pass th
 
 The [loader](course.cpp) reads the [switch](../../src/ov054/block.cpp) orientation and reset delay once per view. The [water simulation](sewer.cpp) uses the [surface](../../src/ov054/surface.cpp) event and speed to raise and drain the water. Five [barrels](../../src/ov096/barrel.cpp) stay active in their room, including offscreen. [Pipe currents](../../src/ov087/water_current.cpp) and [growing blocks](../../src/ov111/growing_block.cpp) share the existing native movement and drawing paths.
 
-This verifies the normal exit. The third area and the other two Star Coins remain unverified. Barrel recovery and spin are approximations. Flying random blocks, effects, sounds and exact timing still need comparison with DS gameplay.
+Two additional [8-2 replays](mini_detours.hpp) start as Small Mario with a Mini Mushroom in reserve. Both finish as Mini without a death. They take different paths to the checkpoint.
+
+| Replay | Updates | Pipes | Regular coins | Star Coins | Time bonus |
+|---|---:|---:|---:|---|---:|
+| `mini-cistern` | 6,450 | 7 | 13 | Second and third | 9,950 |
+| `cistern-stars` | 6,747 | 6 | 12 | All three | 9,400 |
+
+For the hidden room, release the reserve on update 1,557 at the floor switch. Swim up, then run right along the raised water into the narrow side pipe. Area 3 starts on update 2,191. Jump across the shelves to the right exit. The return to area 2 starts on update 2,509. This route visits all eight views and skips the brick shaft.
+
+For all three Star Coins, stay Small through the shaft. Take the first coin on update 2,979 and release the reserve after the checkpoint on update 3,308. Swim up under the second coin. In the next chamber, rise on the right side of the dividing wall to collect the third. Sink below the wall, hit the switch again and swim up the left side to the ceiling pipe. The second and third pickups occur on updates 3,974 and 4,932.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route mini-cistern
+build/linux/course/g3_course --rom "$rom" --play --route cistern-stars
+build/linux/course/g3_course --rom "$rom" --play --course 8-2 --mini-reserve
+build/linux/course/g3_course_tests --verify-mini-cistern "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-cistern-stars "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom "$rom" --route cistern-stars --scale 1 --compare-redraw --runs 3
+```
+
+Use R in manual play. The replays release the item automatically. The [selector tests](selector_tests.cpp) check the pickups, pipe transfers and saved progress. Barrel recovery and spin are approximations. Flying random blocks, effects, sounds and exact timing still need comparison with DS gameplay.
 
 ### World 8-1 graveyard
 
@@ -2935,7 +2955,24 @@ The linked route retains Super Mario from the Tower. His taller collision box ch
 
 [Snailicorn movement](snail.cpp) uses the [Donketu](../../src/ov036/donketu.cpp) facing, acceleration and contact tables. The CPU advances nearby enemies in fixed point. The renderer builds the three animation clips once from the cartridge and supplies the current pose and yaw to the existing Vulkan actor pass.
 
-The side room, other Star Coins, snow effects and exact DS timing remain unverified. The Vulkan checks compare partial updates with full native redraws. They cannot establish DS pixel accuracy.
+The [mini-glide replay](mini_detours.hpp) starts at the course entrance with a Mini Mushroom in reserve. Brake in midair at the first Star Coin, fall down the left shaft and release the reserve. Jump onto the small pipe and press Down. Cross the lower channel to the right, jump back to the upper shelf and hold Up to take the ceiling pipe. This bypasses the checkpoint. After the low tunnel, wall jump left above the ice to reach the third Star Coin.
+
+| Event | Zero-based update |
+|---|---:|
+| Take the first Star Coin | 730 |
+| Release the reserve | 920 |
+| Enter area 2 | 1,318 |
+| Return to area 1 | 1,932 |
+| Take the third Star Coin | 2,819 |
+| Finish as Mini with nine regular coins, five stomps and no deaths | 3,810 |
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route mini-glide
+build/linux/course/g3_course --rom "$rom" --play --course 5-3 --mini-reserve
+build/linux/course/g3_course_tests --verify-mini-glide "$rom" --scale 4 --compact
+```
+
+Press R to release the reserve in manual play. The second Star Coin, snow effects and exact DS timing still need verification. The Vulkan checks compare partial updates with full native redraws. They cannot establish DS pixel accuracy.
 
 ### World 5-2 ice cave
 
