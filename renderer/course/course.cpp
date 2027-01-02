@@ -384,12 +384,16 @@ void decompress(Bytes data, std::span<u8> output) {
 Pipe Course::Entrance::pipe() const {
     switch (type) {
         case 3:
+        case 16:
             return Pipe::Up;
         case 4:
+        case 17:
             return Pipe::Down;
         case 5:
+        case 18:
             return Pipe::Left;
         case 6:
+        case 19:
             return Pipe::Right;
         default:
             return Pipe::None;
@@ -481,7 +485,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 }
             }
             if (!ends[0] || !ends[1]) {
-                continue; // Mini pipes and other actions have separate probes.
+                continue; // Not a pair of pipe endpoints.
             }
             int count = word(paths, j + 4);
             require(count >= 2, "Missing pipe path endpoint");
@@ -506,10 +510,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 // authored side entrance for collision in that case.
                 bool oneWay = c.turntableHouse() && (ends[1 - i]->flags & 0x80);
                 if (!oneWay) {
-                    e.type = exitTypes[code];
+                    // Keep the narrow mouth for the contact probe. Path
+                    // exits use the long animation even at a Mini pipe.
+                    constexpr unsigned shortTypes[]{17, 19, 16, 18};
+                    e.type = e.shortPipe() ? shortTypes[code] : exitTypes[code];
                 }
                 auto p = c.pipePoints[first + i * (count - 1)];
                 auto at = e.position();
+                // Upward path exits begin 32 pixels below the rim.
+                if (e.shortPipe() && e.pipe() == Pipe::Up) {
+                    at.y += 16;
+                }
                 require(((at.x == p.x && at.y == p.y) || (oneWay && at.x == p.x && at.y == p.y + 16)) &&
                             ends[1 - i]->view == e.view,
                         "Invalid pipe endpoints");
@@ -549,16 +560,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.viewId = rect[8];
     // ResolveEntryAtPositionForSlot probes the door's coordinates. The
     // view byte selects an arrival camera and can name a different room
-    // (the World 3 tower arena door is in view 3 but specifies view 0).
+    // (the World 3 tower arena door and the World 2-4 Mini pipe).
     c.passages.clear();
     for (unsigned i = 0; i < c.entrances.size(); ++i) {
         const auto &e = c.entrances[i];
         if (!e.targetArea) {
             continue;
         }
-        bool local = e.door() ? e.x >= c.left && e.x < c.left + c.width && e.y >= c.top && e.y < c.top + c.height
-                              : e.view == c.viewId &&
-                                    (e.pipe() != Pipe::None || (c.brickCourse() && !e.type && e.targetArea == 2));
+        bool local =
+            (e.door() || e.shortPipe())
+                ? e.x >= c.left && e.x < c.left + c.width && e.y >= c.top && e.y < c.top + c.height
+                : e.view == c.viewId && (e.pipe() != Pipe::None || (c.brickCourse() && !e.type && e.targetArea == 2));
         if (local) {
             c.passages.push_back(i);
         }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "selector.hpp"
 #include "mini_castle.hpp"
+#include "mini_pipe.hpp"
 #include "../tests/check.hpp"
 #include <iostream>
 #include <memory>
@@ -481,6 +482,105 @@ void miniWaterCourses(const Cartridge &cart) {
     std::cout << "mini_water=3-1,6-2 tide_contacts=48 jump=1 sink=1\n";
 }
 
+void miniPipeContacts(const Cartridge &cart) {
+    // Isolate all short openings, including both directions of path 13.
+    // The tile controls entry direction. In 8-4 area 2 the second type-17
+    // record has a side entrance even though its exit would point down.
+    struct Probe {
+        Address room;
+        unsigned id;
+        Pipe mouth;
+        unsigned area, view;
+        int x, y;
+    };
+    constexpr Probe probes[]{
+        {{1, 4, 1}, 4, Pipe::Up, 3, 1, 24, 156},      {{2, 1, 1}, 3, Pipe::Up, 3, 0, 24, 44},
+        {{2, 1, 3}, 4, Pipe::Down, 1, 0, 3832, 416},  {{2, 4, 1}, 3, Pipe::Right, 1, 1, 1164, 1504},
+        {{3, 4, 1}, 14, Pipe::Up, 3, 0, 52, 176},     {{4, 4, 1}, 2, Pipe::Up, 2, 0, 36, 352},
+        {{4, 4, 2}, 0, Pipe::Right, 1, 0, 3208, 688}, {{5, 3, 1}, 2, Pipe::Up, 2, 0, 120, 108},
+        {{5, 3, 2}, 0, Pipe::Down, 1, 0, 1880, 992},  {{6, 1, 1}, 2, Pipe::Left, 2, 0, 280, 364},
+        {{7, 4, 1}, 4, Pipe::Down, 1, 2, 1400, 2256}, {{7, 5, 1}, 1, Pipe::Up, 3, 0, 36, 240},
+        {{7, 8, 2}, 25, Pipe::Down, 2, 0, 184, 464},  {{7, 8, 2}, 26, Pipe::Up, 2, 0, 184, 540},
+        {{8, 2, 2}, 11, Pipe::Left, 3, 0, 36, 224},   {{8, 4, 1}, 2, Pipe::Up, 2, 0, 120, 108},
+        {{8, 4, 2}, 0, Pipe::Down, 1, 0, 3784, 752},  {{8, 4, 2}, 1, Pipe::Right, 1, 0, 3784, 752},
+        {{8, 8, 1}, 2, Pipe::Up, 2, 0, 488, 300},     {{8, 8, 2}, 1, Pipe::Down, 1, 0, 1928, 480},
+    };
+    constexpr int u = Body::unit;
+    for (auto probe : probes) {
+        // In 2-4 the opening is in the starting view. Its record names
+        // the destination view, so loading it by ID would skip the source.
+        std::optional<unsigned> start = probe.id;
+        if (probe.room.world == 2 && probe.room.course == 4) {
+            start.reset();
+        }
+        Level level(cart, probe.room, start);
+        auto *source = level.start().find(probe.id);
+        CHECK(source && source->shortPipe());
+        int dx = probe.mouth == Pipe::Left ? 1 : probe.mouth == Pipe::Right ? -1 : 0;
+        int dy = probe.mouth == Pipe::Up ? 1 : probe.mouth == Pipe::Down ? -1 : 0;
+        int x = source->x + (dx > 0 ? -4 : dx < 0 ? 20 : 5);
+        int y = source->y + (dy > 0 ? 0 : dy < 0 ? 22 : 16);
+        for (auto form : {Form::Small, Form::Mini}) {
+            Stage s(level);
+            CourseProgress init;
+            init.form = form;
+            init.restore(s);
+            for (int t = 0; s.pipe() != Pipe::None && t < 250; ++t) {
+                s.step({});
+            }
+            CHECK(s.pipe() == Pipe::None && !s.transfers);
+            // Hold the probes against the tile while the side input timer runs.
+            for (int t = 0; t < (dx ? 10 : 1); ++t) {
+                CHECK(s.pipe() == Pipe::None);
+                s.player = {x * u, y * u, 0, 0, dy >= 0};
+                s.step({dx, false, false, dy});
+            }
+            if (form == Form::Small) {
+                CHECK(s.pipe() == Pipe::None && !s.transfers);
+                continue;
+            }
+            CHECK(s.pipe() == probe.mouth);
+            bool path = false;
+            for (int t = 0; s.pipe() != Pipe::None && t < 350; ++t) {
+                s.step({});
+                path |= s.insidePipe();
+            }
+            CHECK(s.pipe() == Pipe::None && s.transfers == 1 && !s.dying() && s.form == form);
+            CHECK(path == (probe.room.world == 7 && probe.room.course == 8));
+            CHECK(s.room().address.area == probe.area && s.room().viewId == probe.view);
+            CHECK(s.player.x == probe.x * u && s.player.y == probe.y * u);
+        }
+    }
+}
+
+void miniPipeCourse(const Cartridge &cart) {
+    Level level(cart, {1, 4, 1});
+    Stage stage(level);
+    CHECK(stage.form == Form::Small && stage.storedPower() == Reward::None);
+    for (unsigned t = 1; t <= miniPipeTicks; ++t) {
+        stage.step(miniPipe(t - 1));
+        stage.dirty.clear();
+        CHECK(!stage.dying() && !stage.deaths && stage.cleared() == (t == miniPipeTicks));
+        if (t == 850) {
+            CHECK(stage.form == Form::Mini && stage.pipe() == Pipe::Up);
+            CHECK(stage.player.x == 1032 * Body::unit && stage.pipeEdge() == 464);
+        } else if (t == 1040) {
+            CHECK(stage.room().address.area == 3 && stage.transfers == 1 && !stage.starCoinMask);
+        } else if (t == 1423) {
+            CHECK(stage.room().address.area == 3 && stage.starCoinMask == 1);
+        } else if (t == 2145) {
+            CHECK(stage.room().address.area == 1 && stage.transfers == 2 && stage.starCoinMask == 1);
+        }
+    }
+    CHECK(stage.form == Form::Mini && stage.starCoinMask == 5);
+    CourseProgress saved;
+    saved.clear(stage);
+    auto resumed = CourseProgress::decode(saved.encode());
+    CHECK(resumed.next.world == 1 && resumed.next.course == 5 && resumed.form == Form::Mini);
+    CHECK(resumed.courses[3] == (CourseProgress::normal | 5));
+    std::cout << "mini_pipe=1-4 first_star=1 returned=1 clear_mask=5 ticks=" << miniPipeTicks << '\n';
+}
+
 void miniClears(const Cartridge &cart) {
     for (bool stock : {false, true}) {
         Address start = stock ? Address{5, 10, 1} : Address{2, 9, 1};
@@ -566,6 +666,8 @@ int main(int argc, char **argv) try {
     if (argc == 2) {
         Cartridge cart(argv[1]);
         cartridge(cart);
+        miniPipeContacts(cart);
+        miniPipeCourse(cart);
         miniClears(cart);
         miniWaterCourses(cart);
         buyAfterRidge(cart);

@@ -13706,7 +13706,8 @@ static Address eelCrossingRoute(const Cartridge &cart) {
 static Address bombBatteryRoute(const Cartridge &cart) {
     Level level(cart, {7, 5, 1});
     auto &main = level.start();
-    CHECK(level.areas().size() == 3 && main.bombBattery() && main.batteries.size() == 16);
+    CHECK(level.areas().size() == 4 && main.bombBattery() && main.batteries.size() == 16);
+    CHECK(level.destination(3, 0) && level.destination(3, 0)->find(0)->shortPipe());
     CHECK(main.bobOmbs.size() == 15 && main.starCoins.size() == 2);
     auto &cells = main.terrain.cells;
     auto wall = cells[21][87], cap = cells[30][279];
@@ -14120,9 +14121,11 @@ static Address skyPipesRoute(const Cartridge &cart) {
         CHECK((s.room().address.area == 2) == (t >= 195 && t < 4328));
         if (t == 300) {
             auto &room = s.room();
-            CHECK(room.pipePoints.size() == 47 && room.passages.size() == 32 && room.pipePlants.size() == 8);
+            CHECK(room.pipePoints.size() == 49 && room.passages.size() == 34 && room.pipePlants.size() == 8);
             CHECK(room.find(30)->targetId == 31 && !room.find(31)->targetArea);
-            CHECK(!room.find(25)->targetArea && !room.find(39)->targetArea);
+            CHECK(room.find(25)->targetId == 26 && room.find(25)->pathSteps == 1);
+            CHECK(room.find(26)->targetId == 25 && room.find(26)->pathSteps == -1);
+            CHECK(!room.find(39)->targetArea);
         } else if (t == 811) {
             frozen = s.ticks;
         }
@@ -14876,8 +14879,10 @@ static Address bombBridgesRoute(const Cartridge &cart) {
 static Address wigglerTrailRoute(const Cartridge &cart) {
     Level level(cart, {4, 4, 1});
     auto &room = level.start();
-    CHECK(room.wigglerCourse() && room.hasVine() && level.areas().size() == 2);
-    CHECK(room.wigglers.size() == 9 && level.areas().back()->wigglers.size() == 1);
+    CHECK(room.wigglerCourse() && room.hasVine() && level.areas().size() == 3);
+    auto *exit = level.destination(1, 6);
+    CHECK(room.wigglers.size() == 9 && exit && exit->wigglers.size() == 1);
+    CHECK(level.destination(2, 0) && level.destination(2, 0)->find(0)->shortPipe());
     CHECK(std::ranges::count_if(room.wigglers, &Course::WigglerSpawn::wide) == 1);
     CHECK(room.koopas.size() == 16);
     CHECK(std::ranges::count_if(room.koopas, [](const auto &k) {

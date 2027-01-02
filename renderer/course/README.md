@@ -194,7 +194,7 @@ The two seesaws tilt under the player. Cross the first by running along the top 
 
 To practice just the fight, use `--play --course 1-7-2`. A direct start has a fresh timer and no earlier checkpoint. The simulation uses [the original actor's](../../src/ov028/koopa_jr.cpp) chase speeds and acceleration tables. It covers the first tower variant. It uses a local timer for long chases. Turn timing, shell contacts and sampled animation poses are approximate. Later boss variants are unfinished.
 
-**World 1-4** — Use `--play --course 1-4` for a fresh start. Run across the first slopes and jump before the edge of the pit. Time the next jump to land on the hopping Koopa. A stomp removes its wings. Jump up through the brick column and take the high path past the checkpoint. The `ridge` replay demonstrates this route. The side pipes, enemy generators and alternate paths still need work. Press Enter at the castle to continue.
+**World 1-4** — Use `--play --course 1-4` for a fresh start. Run across the first slopes and jump before the edge of the pit. Time the next jump to land on the hopping Koopa. A stomp removes its wings. Jump up through the brick column and take the high path past the checkpoint. The `ridge` replay demonstrates this route. The [Mini pipe route](#mini-mario-pipes) visits the first Star Coin room. The other side passage, enemy generators and alternate paths still need work. Press Enter at the castle to continue.
 
 **World 1-5** — Start with `--play --course 1-5` to practice the spring platforms. Tap Jump as you land to bounce higher. Standing on one pulley lift raises the opposite lift. Jump away before the pair starts to fall. After the checkpoint, pass through the ring to start the timed red coins. The `sky` replay takes the normal route, collects the first two Star Coins and finishes at the castle. The bonus area and third Star Coin are outside the tested route. Press Enter after the clear to continue into the World 1 castle.
 
@@ -208,11 +208,11 @@ The [native encounter](bridge.cpp) uses the room's actors, the switch event link
 
 **World 2-1** — Start with `--play --course 2-1` or continue from the first castle. Jump over Pokeys and the Spiny, ride the moving platforms and wall kick onto the ledge beyond the checkpoint. If you land in quicksand, jump promptly. Once your centre sinks below the surface, the jump is shorter. Take the horizontal pipe on the right to the flagpole area. Press Enter after the clear to continue into World 2-2.
 
-The [desert simulation](desert.cpp) reads the enemies and platform paths from the cartridge. The player and enemies use the same moving surfaces. Each Pokey has a separate collision box for each swaying segment. All sizes share two resident meshes. The Vulkan vertex shader rotates each segment, and the platforms share the pulley lift textures. The tested route uses Small form, collects the first Star Coin and takes the normal exit. The Mini pipe, bonus room, some block rewards and attacks that break off individual segments are unfinished.
+The [desert simulation](desert.cpp) reads the enemies and platform paths from the cartridge. The player and enemies use the same moving surfaces. Each Pokey has a separate collision box for each swaying segment. All sizes share two resident meshes. The Vulkan vertex shader rotates each segment, and the platforms share the pulley lift textures. The tested route uses Small form, collects the first Star Coin and takes the normal exit. Separate checks cover both Mini pipe openings. Collecting the bonus room coin, some block rewards and attacks that break off individual segments still need work.
 
 **Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
-Some shell contacts, Piranha Plant variants, other enemies and objects, Mini pipes, Mega Mario, the other reserve powers, special and path-based pipes, fireworks, map animation, later progression, the full score and inventory displays, audio, DS save compatibility and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
+Some shell contacts, Piranha Plant variants, other enemies and objects, Mega Mario, the other reserve powers, special and path-based pipes, fireworks, map animation, later progression, the full score and inventory displays, audio, DS save compatibility and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
 
 ### Mini Mario castle exits
 
@@ -230,7 +230,24 @@ build/linux/course/g3_course_tests --verify-mini-castle "$rom" --scale 1 --compa
 build/linux/course/g3_course_tests --verify-mini-castle "$rom" --scale 4 --compact
 ```
 
-The build reads Mini movement and collision tables from the decompilation. [ComputeNextWorldIndex](../../src/ov008/world_map_scene.cpp) supplies both castle destinations. The port uses its existing clear flags and 124-byte progress record. Older builds cannot load a record while Mini is active or stored. Mini pipes and some enemy interactions remain incomplete.
+The build reads Mini movement and collision tables from the decompilation. [ComputeNextWorldIndex](../../src/ov008/world_map_scene.cpp) supplies both castle destinations. The port uses its existing clear flags and 124-byte progress record. Older builds cannot load a record while Mini is active or stored. Some Mini Mario enemy interactions remain incomplete.
+
+### Mini Mario pipes
+
+Start **World 1-4** in Small form. Just past the narrow pipe, hit the question block on the right and catch the Mini Mushroom. Go left through the low passage, hop onto the narrow rim and press Down. In the bonus room, run right along the bottom, jump and kick off the far wall to reach the first Star Coin. Return along the bottom to the starting ledge. Get a running start, jump onto the shelf and hold Right to enter the return pipe.
+
+The [mini-pipe replay](mini_pipe.hpp) does this from the ordinary entrance, takes the low route to the third Star Coin and clears in Mini form. The 4,556 updates use only direction, Run and Jump. The progress check saves both coins and starts 1-5 in Mini form. The second Star Coin is in a different room.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route mini-pipe --window-height 720
+build/linux/course/g3_course_selector_tests "$rom"
+build/linux/course/g3_course_tests --verify-mini-pipe "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-mini-pipe "$rom" --scale 4 --compact
+```
+
+The loader uses a one-tile opening for [short entrances](../../src/main/course_entries.cpp). The [tile probes](../../src/ov000/tile_contact.cpp) select the direction and require Mini form. The [pipe actions](../../src/ov010/slot_player.cpp) center vertical entries and distinguish a short exit from an exit at the end of a path. World 2-4 puts the opening and arrival in different views. World 7-8 lets Mini travel along the same path in both directions.
+
+[Contact tests](selector_tests.cpp) position Small and Mini Mario at 20 openings in 13 courses. They check access and the destination coordinates for all four directions. Only the 1-4 replay tests an entire course through a Mini pipe. The other routes and exact DS timing still need comparison.
 
 ### Running on water as Mini Mario
 
@@ -1638,7 +1655,7 @@ build/linux/course/g3_course_tests --verify-striders "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-striders "$rom" --scale 4 --compact
 ```
 
-The replay jumps the switch wall, takes the second Star Coin, visits the upper room and reaches the flag after four transfers, 15 coins, nine stomps and zero deaths. A separate contact test exercises the switch. The first and third Star Coins and the miniature passage remain unverified.
+The replay jumps the switch wall, takes the second Star Coin, visits the upper room and reaches the flag after four transfers, 15 coins, nine stomps and zero deaths. A separate contact test exercises the switch. The Mini pipe has a separate contact check. The first and third Star Coins and the full detour remain unverified.
 
 The [three-arm lifts](../../src/ov086/wheel_lift.cpp) share their angle and platform offsets between collision and drawing. The [water striders](../../src/ov035/bomb_menbo.cpp) skate, turn and release [bombs](../../src/ov035/bakudan.cpp) that keep falling when the parent is defeated. The native simulation approximates the moving hitboxes and keeps one bomb per strider. Flying item blocks and some animation and splash effects are still missing. The tests check replay state and Vulkan redraw consistency. Pixel accuracy against DS footage is unverified.
 
@@ -1752,7 +1769,7 @@ The tower uses the ordinary route without roaming map encounters. Exact DS colli
 
 ### World 8-8 eruptions
 
-Start with `--play --course 8-8`. Jump onto the high platform for the first Star Coin. Watch for falling rocks that break blocks and light the Kab-ombs. Past the checkpoint, go over the brick enclosure and drop down to collect the third Star Coin. The second coin is in a separate room behind a Mini Mario pipe. That path remains unsupported.
+Start with `--play --course 8-8`. Jump onto the high platform for the first Star Coin. Watch for falling rocks that break blocks and light the Kab-ombs. Past the checkpoint, go over the brick enclosure and drop down to collect the third Star Coin. The second coin is in a separate room behind a Mini Mario pipe. Both ends of the Mini pipe route have contact checks. The second coin still needs a complete replay.
 
 | Replay | Ticks | Coins | Total Star Coins | Time bonus |
 | --- | ---: | ---: | ---: | ---: |
@@ -2151,7 +2168,7 @@ for route in bomb-battery bomb-battery-secret; do
 done
 ```
 
-Both replays collect the first and third Star Coins. The normal route finishes with 23 regular coins and the secret route with 38. The Mini Mario pipe to the second Star Coin is unsupported. Exact DS spawn and fuse timing remain unverified.
+Both replays collect the first and third Star Coins. The normal route finishes with 23 regular coins and the secret route with 38. A separate check enters the Mini Mario pipe. The second Star Coin still needs a complete replay. Exact DS spawn and fuse timing remain unverified.
 
 ### World 7-6 vine and clouds
 
@@ -2199,7 +2216,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3
 
 The replay collects 21 coins and the first two Star Coins without dying. Eight of its ten pipe trips stay inside the same room. The loader shares one point list between both directions of each path. During travel the camera follows the hidden player while the room clock pauses. A separate test checks that a death after collecting the second Star Coin restores the first one at the checkpoint.
 
-The native runtime handles 17 standard paths in this room. The three Mini and special paths, the third Star Coin and exact DS camera timing remain outside this check.
+The native runtime handles 17 standard paths in this room. A separate test checks the Mini pipe in both directions. Other special paths, the third Star Coin and exact DS camera timing remain outside this check.
 
 ### World 7-3 giant Wiggler
 
@@ -2621,7 +2638,7 @@ The replay reaches the flag with all three Star Coins, 21 regular coins, 15 stom
 
 The [native Wiggler](wiggler.cpp) follows the segment spacing, collider and speed tables in [overlay 33](../../src/ov033/wiggler.cpp). Collision and drawing read the same position history. The four body models share a texture bank and select cached poses with a three-update delay between segments.
 
-The clear covers one route. The roulette block, miniature pipe room and some attack reactions remain unsupported. Movement, timing and appearance still need comparison with DS gameplay.
+The clear covers one route. Separate tests check the Mini pipe contacts. The full bonus room route, roulette block and some attack reactions need more work. Movement, timing and appearance still need comparison with DS gameplay.
 
 ### World 4-5 Bob-ombs and drawbridges
 

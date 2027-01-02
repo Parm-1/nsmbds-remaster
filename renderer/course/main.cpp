@@ -1,6 +1,7 @@
 #include "course_session.hpp"
 #include "progress.hpp"
 #include "mini_castle.hpp"
+#include "mini_pipe.hpp"
 #include "frame_clock.hpp"
 #include "g3/vulkan.hpp"
 #include "sdl_window.hpp"
@@ -78,6 +79,7 @@ constexpr Route routes[] = {
     {"barrage", Controls::barrage, Controls::barrageTicks, "2-9"},
     {"barrage-run", Controls::barrageRun, Controls::barrageRunTicks, "1-1", 14},
     {"mummy", Controls::mummy, Controls::mummyTicks, "2-9"},
+    {"mini-pipe", native::miniPipe, native::miniPipeTicks, "1-4"},
     {"mini-castle", native::miniCastle, native::miniCastleTicks, "2-9"},
     {"mummy-run", Controls::mummyRun, Controls::mummyRunTicks, "1-1", 14},
     {"shore", Controls::shore, Controls::shoreTicks, "3-1"},
@@ -302,8 +304,8 @@ struct Options {
                         "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis, "
                         "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
-                        "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-castle, mummy-run, "
-                        "shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
+                        "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-pipe, mini-castle, "
+                        "mummy-run, shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
                         "treetops-run, skyway, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
                         "loft, loft-run, tower3, tower3-run, reef, reef-run, coral, coral-run, surge, surge-run, "
                         "lagoon, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
@@ -506,8 +508,8 @@ struct Options {
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
                        "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|oasis|oasis-run|"
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
-                       "tomb-run|mummy|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|coast|coast-"
-                       "run|"
+                       "tomb-run|mummy|mini-pipe|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|"
+                       "coast|coast-run|"
                        "treetops|treetops-run|skyway|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
                        "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-"
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"

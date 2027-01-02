@@ -448,6 +448,10 @@ struct Course {
         // Index of the starting point and signed number of segments.
         int pathStart = 0, pathSteps = 0;
         Pipe pipe() const;
+        // COURSE_ENTRY_TYPE_EXIT_PIPE_{UP,DOWN,LEFT,RIGHT}_SHORT
+        bool shortPipe() const {
+            return type >= 16 && type <= 19;
+        }
         bool slideEntry() const {
             return type == 9;
         }

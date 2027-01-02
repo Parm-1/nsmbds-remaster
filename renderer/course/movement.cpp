@@ -51,11 +51,15 @@ struct TileContact {
         for (auto index : room.passages) {
             const auto &e = room.entrances[index];
             // FlagEntrance has its own collider, independent of its art.
-            if (door != e.door() || e.timed) {
+            if (door != e.door() || e.timed || (e.shortPipe() && !tiny)) {
                 continue;
             }
             bool side = e.pipe() == Pipe::Left || e.pipe() == Pipe::Right;
-            if (unsigned(px - e.x) < (side ? 16u : 32u) && unsigned(py - e.y) < (side ? 32u : 16u)) {
+            // ResolveEntryAtPositionForSlot uses a single tile in both
+            // directions for short pipes, including horizontal mouths.
+            unsigned width = side || e.shortPipe() ? 16 : 32;
+            unsigned height = side && !e.shortPipe() ? 32 : 16;
+            if (unsigned(px - e.x) < width && unsigned(py - e.y) < height) {
                 source = &e;
                 return e.pathSteps ? 2 : 1;
             }
@@ -1485,6 +1489,7 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
     }
     transit.sceneStep = !source.door();
     transit.aligning = mouth == Pipe::Up || mouth == Pipe::Down;
+    transit.narrow = source.shortPipe();
     transit.edge = source.edge(mouth);
     player.vx = player.vy = 0;
     // On the large door's entry tick the player is already safe,
@@ -2464,21 +2469,25 @@ void Stage::startPipeExit(const Course::Entrance &entry) {
     transit.edge = entry.edge(transit.mouth);
     transit.targetX = player.x;
     transit.targetY = player.y;
+    // StartExitPipeByCode always selects the long exit for a path.
+    const bool shortExit = entry.shortPipe() && !entry.pathSteps;
     switch (transit.mouth) {
         case Pipe::Up:
-            transit.targetY -= 32 * unit;
+            transit.targetY -= (shortExit ? 16 : 32) * unit;
             player.y += 2 * unit; // SetupExitPipeUp offsets the starting position only.
             break;
         case Pipe::Down:
-            transit.targetY += form == Form::Small ? 20 * unit : powerRecord(form).mHeight;
+            transit.targetY += form == Form::Mini    ? 12 * unit
+                               : form == Form::Small ? 20 * unit
+                                                     : powerRecord(form).mHeight;
             player.y -= 2 * unit; // SetupExitPipeDown
             break;
         case Pipe::Left:
-            transit.targetX -= 24 * unit;
+            transit.targetX -= (shortExit ? 12 : 24) * unit;
             facing = -1;
             break;
         case Pipe::Right:
-            transit.targetX += 24 * unit;
+            transit.targetX += (shortExit ? 12 : 24) * unit;
             facing = 1;
             break;
         default:
@@ -2557,7 +2566,8 @@ void Stage::advancePipe() {
     }
     SlotPlayer motion{{player.x, -player.y, 0}, {transit.targetX, -transit.targetY, 0}};
     if (transit.aligning) {
-        transit.aligning = !motion.ApproachTargetPosXWithinRange(unit, SLOT_PLAYER_PIPE_ENTER_HALF_WIDTH);
+        int tolerance = transit.narrow ? 0 : SLOT_PLAYER_PIPE_ENTER_HALF_WIDTH;
+        transit.aligning = !motion.ApproachTargetPosXWithinRange(unit, tolerance);
         player.x = motion.mPos.x;
         return;
     }

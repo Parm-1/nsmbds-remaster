@@ -1,6 +1,7 @@
 #include "test_scene.hpp"
 #include "course_session.hpp"
 #include "mini_castle.hpp"
+#include "mini_pipe.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
 #include "../tests/check.hpp"
@@ -3020,6 +3021,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  mode == "--verify-shore" || mode == "--verify-rectangles";
     bool shoreRun = mode == "--verify-coast-run" || mode == "--verify-jets-run" || mode == "--verify-shoal-run" ||
                     mode == "--verify-shore-run" || mode == "--verify-rectangles-run";
+    bool narrow = mode == "--verify-mini-pipe";
     bool mini = mode == "--verify-mini-castle";
     bool mummy = mode == "--verify-mummy" || mode == "--verify-mummy-run";
     bool tomb = mode == "--verify-tomb" || mode == "--verify-tomb-run";
@@ -3050,12 +3052,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
     bool fire = mode == "--verify-fire";
-    bool isolated = thunderCastle || swingCastle || frameTower || turntableHouse || fingerHouse || skyPipes ||
+    bool isolated = narrow || thunderCastle || swingCastle || frameTower || turntableHouse || fingerHouse || skyPipes ||
                     waveRide || steer || cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine ||
                     swingPath || cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail ||
                     swampRide || sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks ||
-                    striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft ||
-                    fire || reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis ||
+                    striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft || fire ||
+                    reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis ||
                     wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
@@ -3157,7 +3159,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : walls                                  ? 7u
                  : drift                                  ? 6u
                  : blocks                                 ? 5u
-                 : oasis                                  ? 4u
+                 : oasis || narrow                        ? 4u
                  : chute                                  ? 3u
                  : cloud || (treetops && !treetopsRun)    ? 2u
                                                           : 1u,
@@ -3545,7 +3547,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = burner ? Controls::burnerTicks : Controls::mirrorTicks;
         controls = burner ? Controls::burner : Controls::mirror;
     }
-    if (mini) {
+    if (narrow) {
+        ticks = miniPipeTicks;
+        controls = miniPipe;
+    } else if (mini) {
         ticks = miniCastleTicks;
         controls = miniCastle;
     } else if (reserve) {
@@ -4208,6 +4213,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.completedStars == (shoreRun ? 14u : 0u) &&
               stage.coins == (shoreRun ? 78u : 0u) + unsigned(shoal) + 2 * unsigned(jets));
         CHECK(stage.extraLives == (shoreRun ? 3u : 0u));
+    } else if (narrow) {
+        CHECK(stage.cleared() && stage.form == Form::Mini && stage.starCoinMask == 5);
+        CHECK(stage.room().address.area == 1 && stage.transfers == 2 && !stage.deaths);
     } else if (mini) {
         CHECK(stage.cleared() && stage.room().mummyRoom() && stage.form == Form::Mini);
         CHECK(stage.worm.damage == 150 && !stage.worm.stomped && stage.worm.pounded);
@@ -4544,6 +4552,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-barrage-run",
     "--verify-tomb",
     "--verify-tomb-run",
+    "--verify-mini-pipe",
     "--verify-mini-castle",
     "--verify-mummy",
     "--verify-mummy-run",

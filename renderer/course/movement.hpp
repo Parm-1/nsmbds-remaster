@@ -5773,7 +5773,7 @@ class Stage {
         int edge = 0, targetX = 0, targetY = 0;
         Course *destination = nullptr;
         const Course::Entrance *exit = nullptr;
-        bool aligning = false;
+        bool aligning = false, narrow = false;
         int pathIndex = 0, pathSteps = 0;
         int pathTicks = -1, pathDx = 0, pathDy = 0;
         // The two DS displays trade roles during an ordinary cross-screen pipe.
