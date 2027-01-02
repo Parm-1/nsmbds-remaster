@@ -314,7 +314,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`pulse-caps`](renderer/course/README.md#world-5-a-pulsing-mushrooms) | World 5-A normal flag with Star Coins 1 and 3 | 1,901 |
 | [`brick-run`](renderer/course/README.md#world-5-c-brick-bridge) | World 5-C cave bridge and normal flag | 5,120 |
 | [`ice-fields`](renderer/course/README.md#world-5-b-ice-fields) | World 5-B normal flag with all three Star Coins | 3,678 |
-| [`cloud-stars`](renderer/course/README.md#world-2-2) | World 2-2 with Lakitu’s cloud, both cannons and all three Star Coins | 4,392 |
+| [`cloud-stars`](renderer/course/README.md#world-2-2) | World 2-2 with Lakitu’s cloud, both cannons and all three Star Coins | 4,353 |
 | [`spin-river`](renderer/course/README.md#world-2-a-spinning-pads) | World 2-A through the submerged passage | 2,877 |
 | [`spin-river-secret`](renderer/course/README.md#world-2-a-spinning-pads) | World 2-A via the upper pipe with all three Star Coins | 2,943 |
 | [`sharks`](renderer/course/README.md#world-1-a-shark-passage) | World 1-A through the island room with all three Star Coins | 5,518 |

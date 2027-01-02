@@ -618,7 +618,7 @@ void Stage::advanceCloud(CloudRider &r, const Course::SpawnZone &zone, int viewF
         if (shot != shots.end()) {
             shots.erase(shot);
             // Coin::COIN_KIND_RAISED_VERTICAL at the rider's centre.
-            scatterCoins.push_back({{b.x, b.y - 9 * unit, 0, -3 * unit}});
+            scatterCoins.push_back({.body = {b.x, b.y - 9 * unit, 0, -3 * unit}, .entering = true});
             r.phase = CloudRider::Empty;
             r.fall = {b.x, b.y, -unit, r.yaw};
             r.animation = b.vx = b.vy = 0;

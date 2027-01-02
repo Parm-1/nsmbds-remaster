@@ -4602,6 +4602,7 @@ struct ScatterCoin {
     Body body;
     unsigned short age = 0;
     unsigned char landings = 0;
+    bool entering = false;
     bool visible() const;
 };
 
@@ -5812,6 +5813,11 @@ class Stage {
                 if (address.area == 1) {
                     return {65, 75};
                 }
+            }
+            if (target.cloudCourse() && address.area == 1) {
+                // The return from the cannon room holds the closed iris
+                // ten frames longer than the outbound transfer.
+                return {90, 73};
             }
             if (target.reefCourse() && address.area == 2) {
                 // After the two DS display holds, the camera and player

@@ -22,7 +22,7 @@ ROUTE_TICKS = {
     'sky': 19161,
     'castle': 21149, 'castle-clear': 23384,
     'hall': 1988,
-    'castle-stars': 3189, 'bridge': 4223, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-stars': 4392, 'cloud-run': 27637,
+    'castle-stars': 3189, 'bridge': 4223, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-stars': 4353, 'cloud-run': 27637,
     'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061,
     'drain': 5305, 'drain-run': 32942, 'oasis': 3382, 'oasis-run': 36324,
     'wheels': 4575, 'wheels-run': 40899,

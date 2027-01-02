@@ -3,7 +3,7 @@
 #include "movement.hpp"
 
 namespace native {
-constexpr unsigned cloudStarsTicks = 4392;
+constexpr unsigned cloudStarsTicks = 4353;
 inline Controls cloudStars(unsigned tick) {
     static constexpr Controls::Run inputs[] = {
         // Wait for Lakitu to pass the Flower block before hitting it.

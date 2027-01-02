@@ -1242,7 +1242,7 @@ build/linux/course/g3_course_tests --verify-cloud-run "$rom" --scale 1
 |---|---|---:|---:|---:|---:|
 | `cloud` | 2-2 | 1,896 | 6 | 0 | 0 |
 | `cloud-run` | 1-1 | 27,637 | 87 | 14 | 2 |
-| `cloud-stars` | 2-2 | 4,392 | 43 | 3 | 0 |
+| `cloud-stars` | 2-2 | 4,353 | 43 | 3 | 0 |
 
 The two surface routes clear World 2-2 with one stomp, the checkpoint, 100 flagpole points, 18,400 time bonus points and zero deaths. The cartridge test compares fixed-point position, velocity, form, both coin counts and the clock against a clean USA replay for every tick of the surface route (checksum `4bc94868`). It checks Lakitu's movement on both approaches and checks the camera outside the victory zoom. The native view keeps the full 4:3 frame during that zoom.
 
@@ -1250,9 +1250,11 @@ The [cloud encounter](cloud.cpp) runs on fixed simulation ticks. Models, animati
 
 The [three-coin route](cloud_stars.hpp) starts in Small form. Collect the Mushroom. Wait for Lakitu to pass the Flower block before hitting it. Collect the Fire Flower, shoot Lakitu and land on the empty cloud. Steer up and right for the first Star Coin. Jump off before the cloud disappears. Ground pound through both rows of bricks and run right for the second coin. Past the checkpoint, press Down on the cannon rim and hold Up near the top of the launch to enter the ceiling pipe. Use the second cannon to reach the last coin, drift right onto the return pipe and finish in Fire form.
 
-A comparison replayed all 4,392 controller inputs on the native player and the USA cartridge in melonDS, starting the emulator from a World 2-2 entrance save state. Form and Star Coin count matched on every tick. The exact fixed-point player position matched on 3,678 ticks, including ticks 686 through 3,578. The three pickups occurred on ticks 1,469, 2,114 and 3,301 in both runs. The native return pipe changes rooms ten ticks early. Position also differs around the Flower block, the final platforms and the flag sequence.
+The USA cartridge in melonDS and the native player received the same 4,353 inputs from the World 2-2 entrance. On every tick through the clear, both runs agree on player X and Y to 1/4,096 of a pixel, player form, Star Coin count and ordinary coins gained. The melonDS save starts with 81 coins. Subtract that starting balance modulo 100 to compare the 43 coins collected here.
 
-The native test checks both pipe transfers, the three pickups and a deathless clear. The shorter 1,582-tick cartridge comparison covers the first launch and entry to the bonus room. Platform bumps from below, hand positions during throws, shell bounces and some enemy animations differ from the DS. The Vulkan tests compare two native render paths. They do not establish pixel identity with the DS.
+The [cartridge test](core_tests.cpp) checks the full position and coin histories using checksums. It also checks the Star Coin pickups on ticks 1,469, 2,114 and 3,301, the room transfers on ticks 2,930 and 3,589 and a deathless finish. The player checks for coins before the cloud moves. The return pipe holds the closed iris ten ticks longer than the outbound pipe.
+
+The shorter 1,582-tick cartridge comparison covers the first launch and entry to the bonus room. Platform bumps from below, hand positions during throws, shell bounces and some enemy animations differ from the DS. The Vulkan tests compare two native render paths. They do not establish pixel identity with the DS.
 
 On the 1,896-tick replay at 1× and 4×, Vulkan dispatched 677,170 terrain workgroups out of 1,456,128 and reused 136 frames. Across all nine courses at 1×, it dispatched 7,939,143 out of 21,225,216 and reused 2,126 frames. These counts measure the work skipped by the incremental renderer. Device power and frame time require hardware measurements.
 

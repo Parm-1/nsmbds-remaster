@@ -516,7 +516,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.sewer = course->sewerRoom();
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
-    roomRules.pushRight = course->ironHall() || roomRules.battery || course->stairs.event;
+    roomRules.pushRight = roomRules.cloud || course->ironHall() || roomRules.battery || course->stairs.event;
     roomRules.spikeFloor = course->stoneTower() || course->stoneArena() || course->crusherTower() ||
                            course->crusherArena() || course->snakeTower() || course->secondTower() ||
                            course->snakeHall() || course->burnerHall() || course->tiltPlatform.has_value();
@@ -6843,6 +6843,12 @@ void Stage::advanceScatterCoins() {
     if (!scatterCoins.empty()) {
         auto bounds = standingBounds(form);
         advanceAndErase(scatterCoins, [&](ScatterCoin &coin) {
+            // Coin::AdvanceScatter initializes the vertical drop on entry.
+            // Gravity, collection and the lifetime start on the next step.
+            if (coin.entering) {
+                coin.entering = false;
+                return false;
+            }
             auto &b = coin.body;
             if ((coin.landings || b.vy >= 0) && touchesCoin(player, b, bounds)) {
                 addCoin();
@@ -16102,6 +16108,10 @@ void Stage::step(Controls input) {
                 advanceWalker(e);
             }
             recovery = 2;
+        } else if (roomRules.cloud && requested == Form::Fire) {
+            // The Flower leaves two input updates between the model
+            // change and the first movement step on the block.
+            recovery = 2;
         }
         changeForm(requested);
         return;
@@ -16453,7 +16463,9 @@ void Stage::step(Controls input) {
         p.vy = gravity(form, p.vy, input.jump);
     } else if (!controlled && !pounding) {
         if (skidding && (!p.grounded || !input.direction || input.direction * p.vx >= 0)) {
-            if (p.vx) {
+            // Releasing the pad while turning on the ground preserves
+            // the new facing for SlotPlayer::UpdateAccelerationBySpeed.
+            if (p.vx && (!roomRules.cloud || input.direction || !p.grounded)) {
                 facing = p.vx > 0 ? 1 : -1;
             }
             skidding = false;
@@ -16538,8 +16550,8 @@ void Stage::step(Controls input) {
                 turnTicks = 8;
                 turned = 7;
             }
-        } else if ((turnTicks || (roomRules.dune && !input.direction && facing * p.vx < 0)) && p.grounded &&
-                   p.vy >= 0) {
+        } else if ((turnTicks || ((roomRules.dune || roomRules.cloud) && !input.direction && facing * p.vx < 0)) &&
+                   p.grounded && p.vy >= 0) {
             int brake = turnTicks == 3 ? gAccelerationTable.mDefaultAcceleration
                                        : gAccelerationTable.mAgainstFacingAcceleration;
             if (ice) {
@@ -17113,6 +17125,12 @@ void Stage::step(Controls input) {
                 return;
             }
         }
+    }
+    // Jugem::AdvanceCarryRider moves the player after the player's
+    // coin probes. The rest of the scene uses the new position.
+    if (ridingCloud) {
+        contactX = before.x;
+        contactY = before.y;
     }
     // Sprite coins have extra seam probes and are independent of tile edits.
     if (course->pickups.possible(contactX >> 16, contactY >> 16)) {

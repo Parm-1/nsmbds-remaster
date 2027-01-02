@@ -1323,7 +1323,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (mini_pipe, 0x6fae5b0e), (ridge_stars, 0xb6b94521),
                        (sky, 0x837ca492), (castle, 0x4f32eabd), (castle_stars, 0x4f7f951e), (bridge, 0xe7e9d384),
                        (castle_clear, 0x1e8c7e6d), (desert, 0x9ba5e25d), (dunes, 0xe3830705),
-                       (cloud_stars, 0x6a0eeecd),
+                       (cloud_stars, 0xfe3adc1e),
                        (cloud, 0x4d9a89c2), (cloud_run, 0x9f5ebb02),
                        (chute, 0xbec3d3a0), (chute_run, 0x61fbdf41),
                        (sewer, 0xf55ae1a2), (sewer_run, 0xd9bddb81),

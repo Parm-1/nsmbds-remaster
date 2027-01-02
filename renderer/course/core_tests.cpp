@@ -15763,8 +15763,12 @@ static void cloudStarsRoute(const Cartridge &cart) {
     }
     CHECK(s.clouds.front().phase == CloudRider::Falling && s.riddenCloud < 0 && s.scatterCoins.empty());
     s.restart();
+    // USA cartridge replay from the 2-2 entrance, before rounding to pixels.
+    std::uint32_t positions = 2166136261u, coins = positions;
     for (unsigned t = 1; t <= cloudStarsTicks; ++t) {
         s.step(cloudStars(t - 1));
+        coins = (coins ^ s.coins) * 16777619u;
+        positions = ((positions ^ s.player.x) * 16777619u ^ s.player.y) * 16777619u;
         for (const auto &actor : models.draw(s, s.camera())) {
             CHECK(gpu.coverage.valid(actor));
         }
@@ -15774,9 +15778,9 @@ static void cloudStarsRoute(const Cartridge &cart) {
         CHECK((s.riddenCloud >= 0) == (t >= 919 && t < 1889));
         CHECK(s.starCoinMask == (t < 1469 ? 0 : t < 2114 ? 1 : t < 3301 ? 3 : 7));
         CHECK(s.atCheckpoint() == (t >= 2398));
-        bool bonus = t >= 2930 && t < 3579;
+        bool bonus = t >= 2930 && t < 3589;
         CHECK(s.room().address.area == (bonus ? 2u : 1u) && s.room().viewId == unsigned(bonus));
-        CHECK(s.transfers == unsigned((t >= 2930) + (t >= 3579)));
+        CHECK(s.transfers == unsigned((t >= 2930) + (t >= 3589)));
         if (t == 2040) {
             CHECK(!s.player.grounded && s.player.row() == 919 && s.player.vy == 0x3c80);
         }
@@ -15785,10 +15789,16 @@ static void cloudStarsRoute(const Cartridge &cart) {
             CHECK(s.player.column() == 1544 && s.player.row() == 795);
         }
         if (t == 890) {
+            CHECK(s.clouds.front().phase == CloudRider::Following && s.shots.size() == 1);
+        }
+        if (t == 891) {
             CHECK(s.clouds.front().phase == CloudRider::Empty && s.shots.empty());
             CHECK(s.scatterCoins.size() == 1 && !s.scatterCoins.front().age);
         }
     }
+    CHECK(positions == 0x85d3cd91u);
+    // Subtract the entrance save's 81 carried coins modulo 100.
+    CHECK(coins == 0x08e787eau);
     CHECK(s.coins == 43 && !s.stomps && !s.sideExits && s.scatterCoins.empty());
     CHECK(s.room().goal && !s.room().goal->secret && s.player.column() == 5048 && s.player.row() == 944);
 }
