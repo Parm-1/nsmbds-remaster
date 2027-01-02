@@ -2,6 +2,7 @@
 #include "course_session.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "progress.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
 #include "relay_secret.hpp"
@@ -3051,7 +3052,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool wheelBonusMode = mode == "--verify-wheel-bonus";
     bool wheels = wheelBonusMode || mode == "--verify-wheels";
     bool wheelsRun = mode == "--verify-wheels-run";
-    bool oasis = mode == "--verify-oasis";
+    bool tinyOasis = mode == "--verify-mini-oasis";
+    bool oasis = tinyOasis || mode == "--verify-oasis";
     bool oasisRun = mode == "--verify-oasis-run";
     bool drainSecretMode = mode == "--verify-drain-secret";
     bool drain = mode == "--verify-drain";
@@ -3233,6 +3235,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                               : 1);
     }
     Stage stage(level);
+    if (tinyOasis) {
+        CourseProgress{.form = Form::Mini}.restore(stage);
+    }
     auto *room = &stage.room();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
                       g3::ColorBuffering::Shared,
@@ -3585,7 +3590,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = burner ? Controls::burnerTicks : Controls::mirrorTicks;
         controls = burner ? Controls::burner : Controls::mirror;
     }
-    if (narrow) {
+    if (tinyOasis) {
+        ticks = miniOasisTicks;
+        controls = miniOasis;
+    } else if (narrow) {
         ticks = allRidgeStars ? ridgeStarsTicks : miniPipeTicks;
         controls = allRidgeStars ? ridgeStars : miniPipe;
     } else if (mini) {
@@ -4332,6 +4340,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.completedStars == (wheelsRun ? 14u : 0u) && !stage.starCoinMask);
         CHECK(stage.coins == (wheelsRun ? 31u : 23u) && stage.extraLives == (wheelsRun ? 3u : 0u));
         CHECK(stage.stomps == 2 && stage.player.column() == 353 && stage.player.row() == 448);
+    } else if (tinyOasis) {
+        CHECK(stage.cleared() && stage.alternateExit() && stage.form == Form::Mini);
+        CHECK(stage.transfers == 1 && stage.room().viewId == 1 && !stage.deaths && stage.goal.points == 800);
+        auto next = stage.nextAddress();
+        CHECK(next && next->world == 2 && next->course == 6);
     } else if (oasis || oasisRun) {
         CHECK(stage.room().duneCourse() && stage.cleared() && stage.atCheckpoint() && !stage.transfers);
         CHECK(stage.goal.points == 400 && stage.goal.timeBonus == 16750 && !stage.seconds() && stage.ticks == 3381);
@@ -4637,6 +4650,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-drain",
     "--verify-drain-secret",
     "--verify-drain-run",
+    "--verify-mini-oasis",
     "--verify-oasis",
     "--verify-oasis-run",
     "--verify-wheel-bonus",

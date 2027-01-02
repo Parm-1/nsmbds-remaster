@@ -130,6 +130,8 @@ Interactive play loads one course and its connected rooms at a time. Try `--play
 
 Try `--play --route mini-pipe` to see [Mini Mario in World 1-4](renderer/course/README.md#mini-mario-pipes). The replay picks up a Mini Mushroom, enters the narrow pipe, wall jumps to the first Star Coin and finishes the course with two Star Coins. For [all three Star Coins](renderer/course/README.md#all-three-star-coins-in-world-1-4), use `--play --route ridge-stars`. This longer route also opens the second bonus room and crouches through the tunnel in Super form.
 
+Use `--play --route mini-oasis` to watch the [World 2-4 secret exit](renderer/course/README.md#world-2-4-secret-exit). This practice replay starts in Mini form, runs left across the water and takes the short pipe to the red flag. That exit leads to World 2-6.
+
 [Revisiting a course](renderer/course/README.md#revisiting-a-course) shows a different model for Star Coins you already earned. They count once, even if you follow the World 7 loop or press Home after a clear.
 
 For [native course saves](renderer/course/README.md#native-course-saves), run the following command each time you play. After a clear, wait for **Saved** in the window title. The next launch starts at the destination course with your inventory and earned Star Coins.

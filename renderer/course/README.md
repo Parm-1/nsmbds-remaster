@@ -249,7 +249,7 @@ build/linux/course/g3_course_tests --verify-mini-pipe "$rom" --scale 4 --compact
 
 The loader uses a one-tile opening for [short entrances](../../src/main/course_entries.cpp). The [tile probes](../../src/ov000/tile_contact.cpp) select the direction and require Mini form. The [pipe actions](../../src/ov010/slot_player.cpp) center vertical entries and distinguish a short exit from an exit at the end of a path. World 2-4 puts the opening and arrival in different views. World 7-8 lets Mini travel along the same path in both directions.
 
-[Contact tests](selector_tests.cpp) position Small and Mini Mario at 20 openings in 13 courses. They check access and the destination coordinates for all four directions. Only World 1-4 has complete replays through a Mini pipe. The other routes and exact DS timing still need comparison.
+[Contact tests](selector_tests.cpp) position Small and Mini Mario at 20 openings in 13 courses. They check access and the destination coordinates for all four directions. World 1-4 and [World 2-4](#world-2-4-secret-exit) have complete replays through a Mini pipe. The other routes and exact DS timing still need comparison.
 
 ### All three Star Coins in World 1-4
 
@@ -1460,6 +1460,25 @@ The cartridge test checks the linked route against USA frames 48,354–51,735 in
 | 51,735 | `98232fd4` | `bc072539` (native), `05d8b794` (DS) |
 
 Vulkan draws a flat sand surface and its fill with two quads. Once a switch moves the surface, the same textures feed a resident strip mesh. The vertex shader scales the rise at each point using one height parameter per hill. The simulation uses the same [surface profile](../../src/ov097/suna_surface.cpp) for the player's feet. All four pipe orientations share the same plant meshes. Winged sprites are assembled from the cartridge once at load time.
+
+### World 2-4 secret exit
+
+Enter in Mini form. Cross the first two gaps, bounce high over the first pipe plant and run to the high wall. Wait for the plants below to retreat. Turn left just long enough to drop into the gap, then steer right down the steps. Reverse before reaching the water. Keep holding Left and Run across the surface to enter the short pipe. Jump right over the pipe in the next room and jump again for the red flag. The normal flag leads to the Tower. The red flag leads to World 2-6.
+
+The [practice replay](mini_pipe.hpp) starts at the ordinary 2-4 entrance with Mini form and fresh counters. It reaches the flag for 800 points and clears in 1,783 updates with no deaths. It uses the same movement and collision code as live play. The input masks alone assume that initial form.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route mini-oasis --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-mini-oasis "$rom" --scale 1 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route mini-oasis --runs 3
+```
+
+For live play, clear [World 1-4](#mini-mario-pipes) in Mini form using `--progress`. Start 2-4 with the same file to keep that form and the collected Star Coins. The [progress test](selector_tests.cpp) checks the save after each clear and loads 2-6. This uses explicit course selection between 1-4 and 2-4.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 1-4 --progress mini.g3progress
+build/linux/course/g3_course --rom "$rom" --play --course 2-4 --progress mini.g3progress
+```
 
 ### World 2 tower
 

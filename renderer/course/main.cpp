@@ -35,6 +35,7 @@ struct Route {
     unsigned ticks;
     std::string_view start{};
     unsigned exits = 0;
+    native::Form form = native::Form::Small;
 };
 constexpr Route routes[] = {
     {"run", Controls::benchmark, 450},
@@ -78,6 +79,7 @@ constexpr Route routes[] = {
     {"drain", Controls::drain, Controls::drainTicks, "2-3"},
     {"drain-secret", native::drainSecret, native::drainSecretTicks, "2-3"},
     {"drain-run", Controls::drainRun, Controls::drainRunTicks, "1-1", 9},
+    {"mini-oasis", native::miniOasis, native::miniOasisTicks, "2-4", 0, native::Form::Mini},
     {"oasis", Controls::oasis, Controls::oasisTicks, "2-4"},
     {"oasis-run", Controls::oasisRun, Controls::oasisRunTicks, "1-1", 10},
     {"wheel-bonus", native::wheelBonus, native::wheelBonusTicks, "2-8"},
@@ -320,7 +322,7 @@ struct Options {
                         "finish, fire, stars, relay, relay-secret, canopy, summit, tower, ascent, vault, spire, "
                         "walls, tower-passage, duel, ridge, ridge-stars, sky, castle, castle-clear, hall, bridge, "
                         "castle-stars, desert, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
-                        "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, "
+                        "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, mini-oasis, "
                         "oasis-run, wheels, wheel-bonus, wheels-run, blocks, blocks-run, drift, drift-run, "
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-pipe, mini-castle, "
                         "mummy-run, shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
@@ -525,7 +527,7 @@ struct Options {
                        "tower|ascent|vault|"
                        "spire|walls|tower-passage|duel|ridge|ridge-stars|sky|castle|castle-clear|hall|bridge|castle-stars|"
                        "desert|dunes|cloud|cloud-stars|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-secret|drain-run|"
-                       "oasis|oasis-run|"
+                       "oasis|mini-oasis|oasis-run|"
                        "wheels|wheel-bonus|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mini-pipe|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|"
                        "coast|coast-run|"
@@ -817,6 +819,9 @@ int main(int argc, char **argv) try {
     if (progress && progress->saved()) {
         progress->saved()->restore(*stage);
         std::cout << "progress=loaded total_star_coins=" << stage->totalStars() << '\n';
+    }
+    if (opt.route && opt.route->form != native::Form::Small) {
+        native::CourseProgress{.form = opt.route->form}.restore(*stage);
     }
     native::CourseProgress localProgress;
     auto finish = [&]() {

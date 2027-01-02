@@ -24,6 +24,18 @@ inline Controls miniPipe(unsigned tick) {
     return Controls::sprint<inputs>(tick - approach);
 }
 
+// World 2-4 with Mini form carried in. Back into the gap to the
+// left of the high wall. Drop past both plants, reverse in midair
+// and sprint left on the water into the short pipe. Jump back over
+// the pipe in the destination view and take the red flag.
+constexpr unsigned miniOasisTicks = 1783;
+inline Controls miniOasis(unsigned tick) {
+    static constexpr Controls::Run inputs[] = {
+        {132, 1}, {45, 1, true}, {89, 1}, {45, 1, true}, {30, 1}, {58, 1, true}, {270, 1}, {34, -1},
+        {89, 1},  {264, -1},     {100, 1}, {15, 1, true}, {125, 1}, {55, 1, true}, {432, 1}};
+    return Controls::sprint<inputs>(tick);
+}
+
 // Keep the first Star Coin route through the pit. Grow at the next
 // question block, pound through the two bricks and enter the side pipe.
 // Hit the P Switch block, then use the temporary steps on the way back.

@@ -534,6 +534,19 @@ assert len(drain_secret) == 4335 and drain_secret[:3080] == drain[:3080]
 assert route('drain-secret', '--course', '2-3') == drain_secret
 drain_run = route('drain-run')
 assert drain[:len(flood)] == flood and drain_run == cloud_run + drain and len(drain_run) == 32942
+mini_oasis = route('mini-oasis')
+assert mini_oasis == route('mini-oasis', '--course', '2-4')
+secret = dict(player='1656,1504', coins='0', stomps='1', deaths='0', form='mini', bonus_lives='0',
+              final_course='2-4', final_area='1', final_view='1', cleared='1', checkpoint='0', star_mask='0',
+              pipes='1', doors='0', side_exits='0', goal_points='800', goal_one_up='0', seconds='0', time_bonus='18750')
+assert check_course_result('mini-oasis', secret)[-2:] == ('0', '18750')
+for field in secret:
+    try:
+        check_course_result('mini-oasis', dict(secret, **{field: 'wrong'}))
+    except SystemExit as error:
+        assert 'World 2-4 Mini' in str(error)
+    else:
+        raise AssertionError(f'Accepted incorrect {field} for mini-oasis')
 oasis = route('oasis')
 oasis_run = route('oasis-run')
 assert oasis_run == drain_run + oasis and len(oasis_run) == 36324
@@ -1401,7 +1414,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (sewer, 0xf55ae1a2), (sewer_run, 0xd9bddb81),
                        (flood, 0xf807cf66), (flood_run, 0x9ed04601),
                        (drain, 0x221f8463), (drain_secret, 0x401b57a3), (drain_run, 0xb4875442),
-                       (oasis, 0xdd1c386d), (oasis_run, 0xc66b9606),
+                       (mini_oasis, 0xc7c9b57e), (oasis, 0xdd1c386d), (oasis_run, 0xc66b9606),
                        (wheel_bonus, 0x1652a07c),
                        (wheels, 0x7dfa1d8e), (wheels_run, 0x16256707),
                        (blocks, 0x54002e02), (blocks_run, 0x6484ec4c),

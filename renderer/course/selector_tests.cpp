@@ -579,6 +579,38 @@ void miniPipeCourse(const Cartridge &cart) {
     CHECK(resumed.next.world == 1 && resumed.next.course == 5 && resumed.form == Form::Mini);
     CHECK(resumed.courses[3] == (CourseProgress::normal | 5));
     std::cout << "mini_pipe=1-4 first_star=1 returned=1 clear_mask=5 ticks=" << miniPipeTicks << '\n';
+
+    // Select 2-4 with the Mini Mushroom earned in 1-4, as when
+    // combining --course with a saved progress file.
+    Level oasis(cart, {2, 4, 1});
+    resumed.enter(stage, oasis);
+    CHECK(stage.form == Form::Mini && !stage.starCoinMask && stage.totalStars() == 2);
+    for (unsigned t = 0; t < miniOasisTicks; ++t) {
+        stage.step(miniOasis(t));
+        stage.dirty.clear();
+        CHECK(stage.form == Form::Mini && !stage.dying() && !stage.deaths);
+        CHECK(stage.cleared() == (t + 1 == miniOasisTicks));
+        if (t == 930) {
+            CHECK(stage.player.row() == 704 && stage.player.grounded && stage.player.vx < 0);
+        } else if (t == 958) {
+            CHECK(stage.pipe() == Pipe::Right && stage.room().viewId == 0);
+        } else if (t == 1056) {
+            CHECK(stage.pipe() == Pipe::Left && stage.room().viewId == 1 && stage.transfers == 1);
+        } else if (t == 1145) {
+            CHECK(stage.pipe() == Pipe::None && stage.player.column() == 1164 && stage.player.row() == 1504);
+        }
+    }
+    CHECK(stage.alternateExit() && stage.goal.points == 800 && stage.transfers == 1);
+    resumed.clear(stage);
+    auto secret = CourseProgress::decode(resumed.encode());
+    CHECK(secret.next.world == 2 && secret.next.course == 6 && secret.next.area == 1);
+    CHECK(secret.courses[3] == (CourseProgress::normal | 5) && secret.courses[12 + 3] == CourseProgress::secret);
+    CHECK(secret.coins == resumed.coins && secret.earned() == 2 && secret.form == Form::Mini);
+    Level desert(cart, secret.next);
+    secret.enter(stage, desert);
+    stage.step({});
+    CHECK(stage.form == Form::Mini && !stage.dying() && stage.totalStars() == 2);
+    std::cout << "mini_oasis=2-4 secret=1 next=2-6 ticks=" << miniOasisTicks << '\n';
 }
 
 void miniClears(const Cartridge &cart) {
