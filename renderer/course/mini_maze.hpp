@@ -24,4 +24,26 @@ inline Controls miniScuttle(unsigned tick) {
     };
     return Controls::sprint<inputs>(tick - miniScuttleRelease);
 }
+
+// World 7-5. The detour bypasses the checkpoint and rejoins the
+// normal exit route beyond it. The middle Star Coin needs Mega Mario.
+constexpr unsigned miniBatteryRelease = 1000, miniBatteryTicks = 3688;
+inline Controls miniBattery(unsigned tick) {
+    constexpr unsigned fork = 938;
+    if (tick < fork) {
+        return Controls::bombBattery(tick);
+    }
+    static constexpr Controls::Run inputs[] = {
+        // Leave the lit Bob-omb by the cover. Collect the reserve on
+        // the right, wait out the blast and return to the exposed pipe.
+        {26, -1}, {265, 0}, {24, -1}, {240, 0, false, 1},
+        // Scale the left ledge and the bricks, then cross the divider.
+        {40, 1}, {20, 1, true}, {65, 1}, {25, 1, true}, {55, 0}, {23, 1, true}, {57, 0},
+        {28, 1, true}, {403, 1},
+        // Clear the gaps. Wait for the cannon before dropping to coin three.
+        {55, 1, true}, {95, 1}, {50, 1, true}, {213, 1}, {45, 1, true}, {97, 1}, {30, 0},
+        {30, 1, true}, {123, 1}, {16, 1, true}, {68, 1}, {20, 1, true}, {46, 1}, {43, 1, true}, {548, 1},
+    };
+    return Controls::sprint<inputs>(tick - fork);
+}
 } // namespace native

@@ -830,6 +830,68 @@ void iceShellCourse(const Cartridge &cart) {
     std::cout << "ice_shell=5-6 secret=1 next=5-10 ticks=" << iceShellTicks << '\n';
 }
 
+void miniDesertPassage(const Cartridge &cart) {
+    Level level(cart, {2, 1, 1});
+    Stage s(level);
+    CourseProgress{.reserve = Reward::Mini}.restore(s);
+    // Drop beside the tall step instead of wall jumping out. The way
+    // through the maze crosses the bottom row before climbing back up.
+    constexpr unsigned fork = 1209;
+    static constexpr Controls::Run passage[] = {
+        {205, 0}, {230, 0, false, 1}, {130, 1}, {150, -1}, {110, 1},
+        {32, 1, true}, {70, 1}, {32, 1, true}, {100, -1}, {25, 1}, {20, 0, true},
+        {48, -1}, {20, -1, true}, {40, -1}, {18, 1, true}, {142, 1}, {35, 0, true, -1}, {211, 0},
+    };
+    for (unsigned t = 0; t < 2827; ++t) {
+        if (t == fork) {
+            CHECK(s.useReserve());
+        }
+        s.step(t < fork ? Controls::desert(t) : Controls::sprint<passage>(t - fork));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths);
+        CHECK(s.room().miniMaze == (t >= 1516 && t < 2694));
+        if (t == 1643 || t == 2033 || t == 2360) {
+            CHECK(s.player.grounded && s.player.row() == (t == 1643 ? 72 : t == 2033 ? 176 : 104));
+            CHECK(s.coins == (t == 1643 ? 20u : t == 2033 ? 24u : 30u));
+        }
+    }
+    CHECK(s.transfers == 2 && s.pipe() == Pipe::None && s.room().address.area == 1);
+    CHECK(s.player.column() == 3832 && s.player.row() == 416 && s.atCheckpoint());
+    CHECK(s.form == Form::Mini && s.coins == 36 && s.starCoinMask == 1);
+    std::cout << "mini_desert=2-1 returned=1 ticks=2827\n";
+}
+
+void miniBatteryCourse(const Cartridge &cart) {
+    Level level(cart, {7, 5, 1});
+    Stage s(level);
+    CourseProgress saved{.reserve = Reward::Mini};
+    saved.restore(s);
+    for (unsigned t = 0; t < miniBatteryTicks; ++t) {
+        if (t == miniBatteryRelease) {
+            CHECK(s.form == Form::Small && s.starCoinMask == 1 && s.useReserve());
+        }
+        s.step(miniBattery(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && !s.atCheckpoint() && s.cleared() == (t + 1 == miniBatteryTicks));
+        CHECK(s.form == (t < 1138 ? Form::Small : Form::Mini));
+        CHECK(s.starCoinMask == (t < 701 ? 0 : t < 2876 ? 1 : 5));
+        CHECK(s.transfers == unsigned(t >= 1403) + unsigned(t >= 2000));
+        CHECK(s.room().address.area == (t >= 1403 && t < 2000 ? 3u : 1u));
+        if (t == 1221 || t == 1222 || t == 2119) {
+            CHECK(s.room().terrain.cells[29][131] == (t == 1221 ? 0x19 : 0));
+        }
+        if (t == 1296 || t == 1890) {
+            CHECK(s.pipe() == (t == 1296 ? Pipe::Up : Pipe::Left));
+        }
+    }
+    CHECK(s.coins == 18 && s.stomps == 6 && s.goal.points == 100 && s.goal.timeBonus == 16850);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.next.world == 7 && resume.next.course == 6 && resume.form == Form::Mini);
+    CHECK(resume.earned() == 2 && resume.coins == 18 && resume.reserve == Reward::None);
+    std::cout << "mini_battery=7-5 earned=2 next=7-6 ticks=" << miniBatteryTicks << '\n';
+}
+
 void miniScuttleCourse(const Cartridge &cart) {
     Level level(cart, {8, 4, 1});
     Stage s(level);
@@ -899,6 +961,8 @@ void miniEruptionPassage(const Cartridge &cart) {
 void miniPipeCourse(const Cartridge &cart) {
     miniEruptionPassage(cart);
     miniScuttleCourse(cart);
+    miniBatteryCourse(cart);
+    miniDesertPassage(cart);
     shellPassageCourse(cart);
     iceShellCourse(cart);
     sharkShellCourse(cart);

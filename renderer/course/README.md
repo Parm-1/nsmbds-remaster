@@ -1322,6 +1322,8 @@ Both [replays](desert.cpp) cross the checkpoint, collect eight ordinary coins an
 
 ### World 2-1
 
+To explore the Mini maze, use `--play --course 2-1 --mini-reserve`. After the checkpoint, drop beside the tall step and press **R**. Take the Mini Mushroom, hold Down on the small pipe and work your way down the left side of the maze. Cross the bottom and climb back through the middle. Jump while holding Up at the top right pipe. A controller test returns to the desert with 36 coins and one Star Coin.
+
 Use `desert` for the 2,357 ticks from the desert entrance to the clear. Use `dunes` for the 25,741 gameplay ticks from World 1-1. These routes use the same desert inputs. Starting directly earns 24 coins and one Star Coin. The full run finishes with 81 coins, fourteen Star Coins, two bonus lives and zero deaths. Both take one pipe and earn 800 flagpole points and a time bonus of 13,100.
 
 ```sh
@@ -2410,18 +2412,21 @@ The [block simulation](snow.cpp) shares the vertical wave and contact code with 
 
 Start with `--play --course 7-5`. Stomp a Bob-omb and hold Run to carry it. Release Run at the wall by the first Star Coin, then jump clear of the blast. Beyond the checkpoint, the two low cannons fire away from each other even when the player changes sides. The rotating columns guard the third Star Coin.
 
+For the Mini detour, start with `--play --course 7-5 --mini-reserve`. Stomp the Bob-omb by the covered pipe before the checkpoint. Leave it there and press **R** on the ledge to the right. Collect the Mini Mushroom, wait for the blast and hold Down on the exposed pipe. Jump across the bricks and over the divider. Hold Right at the far pipe to return beyond the checkpoint. The block in the side room calls for a Mega Mushroom. The native player still lacks that power and cannot open the way to the middle Star Coin.
+
 For the normal exit, jump across the pile of bricks and pass the giant cannon. For the secret exit, use three more Bob-ombs to clear a path down to the pipe. Press Down to enter, cross the coin room and jump into the right ceiling pipe while holding Up.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route bomb-battery --frames 2511
 build/linux/course/g3_course --rom "$rom" --play --route bomb-battery-secret --frames 3941
-for route in bomb-battery bomb-battery-secret; do
+build/linux/course/g3_course --rom "$rom" --play --route mini-battery --frames 3688
+for route in bomb-battery bomb-battery-secret mini-battery; do
     build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale 1 --compact
     build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale 4 --compact
 done
 ```
 
-Both replays collect the first and third Star Coins. The normal route finishes with 23 regular coins and the secret route with 38. A separate check enters the Mini Mario pipe. The second Star Coin still needs a complete replay. Exact DS spawn and fuse timing remain unverified.
+All three replays collect the first and third Star Coins. The normal route finishes with 23 regular coins, the secret route with 38 and the Mini detour with 18. The Mini replay releases a practice reserve at update 1,000 and clears the normal exit without touching the checkpoint. Exact DS spawn and fuse timing remain unverified.
 
 ### World 7-6 vine and clouds
 

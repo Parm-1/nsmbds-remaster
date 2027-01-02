@@ -1022,6 +1022,19 @@ for key in result:
 
 bomb_battery = route('bomb-battery')
 battery_secret = route('bomb-battery-secret')
+mini_battery = route('mini-battery')
+assert mini_battery[:938] == bomb_battery[:938] and len(mini_battery) == 3688
+assert mini_battery == route('mini-battery', '--course', '7-5')
+mini_exit = dict(maze_exit, player='5128,496', coins='18', stomps='6', final_course='7-5',
+                 checkpoint='0', star_mask='5', total_star_coins='2', time_bonus='16850')
+assert check_course_result('mini-battery', mini_exit)[-2:] == ('0', '16850')
+for field in mini_exit:
+    try:
+        check_course_result('mini-battery', dict(mini_exit, **{field: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {field} for mini-battery')
+
 for name, inputs, position, collected, stomps, view, transfers in (
         ('bomb-battery', bomb_battery, '5128,496', '23', '10', '0', '0'),
         ('bomb-battery-secret', battery_secret, '840,1008', '38', '14', '1', '2')):
@@ -1529,6 +1542,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('crusher-tower', '8-9', 6178, crusher),
                                     ('moray', '8-3', 6854, moray),
                                     ('scuttle', '8-4', 2436, scuttle),
+                                    ('mini-battery', '7-5', 3688, mini_battery),
                                     ('mini-scuttle', '8-4', 4146, mini_scuttle),
                                     ('dry-castle', '8-11', 4361, dry_castle),
                                     ('balance', '8-5', 2370, balance),
@@ -1687,7 +1701,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (volcano, 0xe71ddd86), (volcano_run, 0xa1505a54),
                        (balance, 0xa46c3a0c), (balance_toss, 0xff8a9a0c), (balance_run, 0x2e2b7d03),
                        (dry_castle, 0xb1acd89e), (dry_castle_run, 0x12cfe546),
-                       (mini_scuttle, 0xce02be2c), (scuttle, 0xfd9d243d), (scuttle_run, 0x3779e12d),
+                       (mini_battery, 0x77861a9e), (mini_scuttle, 0xce02be2c), (scuttle, 0xfd9d243d), (scuttle_run, 0x3779e12d),
                        (moray, 0x84a35297), (moray_run, 0x88fe7d55),
                        (crusher, 0x8f0a6201), (crusher_run, 0x7e8d74f3),
                        (cistern, 0x171af910), (cistern_run, 0xb1522927),

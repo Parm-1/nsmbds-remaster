@@ -281,6 +281,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`mini-sky`](renderer/course/README.md#world-7-4-spinning-platforms) | World 7-4 as Mini Mario, all three Star Coins and the secret exit to World 7 Castle | 4,188 |
 | [`sky-spin`](renderer/course/README.md#world-7-4-spinning-platforms) | World 7-4 vertical climb with all three Star Coins and the normal flag | 4,595 |
 | [`bomb-battery`](renderer/course/README.md#world-7-5-bob-ombs-and-cannons) | World 7-5 cannon run and normal flag | 2,511 |
+| [`mini-battery`](renderer/course/README.md#world-7-5-bob-ombs-and-cannons) | World 7-5 with a Mini Mushroom in reserve, the covered pipe and the normal flag | 3,688 |
 | [`bomb-battery-secret`](renderer/course/README.md#world-7-5-bob-ombs-and-cannons) | World 7-5 hidden pipe, coin room and secret flag | 3,941 |
 | [`sky-vine`](renderer/course/README.md#world-7-6-vine-and-clouds) | World 7-6 cloud ride, pipe room and normal flag with all three Star Coins | 4,683 |
 | [`sky-vine-secret`](renderer/course/README.md#world-7-6-vine-and-clouds) | World 7-6 ceiling pipe and secret flag | 3,358 |

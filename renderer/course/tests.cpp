@@ -2916,7 +2916,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloudClimb = mode == "--verify-cloud-climb";
     bool eelCrossing = mode == "--verify-eel-crossing";
     bool batterySecret = mode == "--verify-bomb-battery-secret";
-    bool bombBattery = batterySecret || mode == "--verify-bomb-battery";
+    bool miniBatteryMode = mode == "--verify-mini-battery";
+    bool bombBattery = batterySecret || miniBatteryMode || mode == "--verify-bomb-battery";
     bool thunderCastle = mode == "--verify-thunder-castle";
     bool swingCastle = mode == "--verify-swing-castle";
     bool frameTower = mode == "--verify-frame-tower";
@@ -3261,7 +3262,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (withShell) {
         CourseProgress{.reserve = Reward::Shell}.restore(stage);
     }
-    if (miniScuttleMode) {
+    if (miniScuttleMode || miniBatteryMode) {
         CourseProgress{.reserve = Reward::Mini}.restore(stage);
     }
     if (tinyOasis || tinyHaunt || tinySky) {
@@ -3535,6 +3536,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (eelCrossing) {
         ticks = Controls::eelCrossingTicks;
         controls = Controls::eelCrossing;
+    } else if (miniBatteryMode) {
+        ticks = miniBatteryTicks;
+        controls = miniBattery;
     } else if (bombBattery) {
         ticks = batterySecret ? Controls::bombBatterySecretTicks : Controls::bombBatteryTicks;
         controls = batterySecret ? Controls::bombBatterySecret : Controls::bombBattery;
@@ -3665,7 +3669,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     }
     for (unsigned i = 0; i < ticks; ++i) {
         if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick) ||
-            (iceShellMode && i == iceShellReleaseTick) || (miniScuttleMode && i == miniScuttleRelease)) {
+            (iceShellMode && i == iceShellReleaseTick) || (miniScuttleMode && i == miniScuttleRelease) ||
+            (miniBatteryMode && i == miniBatteryRelease)) {
             CHECK(stage.useReserve());
         }
         // The bonus-room detour in 8-1 runs past the normal flag time.
@@ -3765,7 +3770,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     CHECK(stage.deaths == unsigned(swimHit) && groups < (ticks - skipped) * 768u);
     // Every tick changes the view or a visible actor on these routes.
     // In 4-1 the poison wave keeps moving even when the camera stops.
-    CHECK(((bombBattery && !batterySecret) || (swampRide && !swampSecretMode) || iceGate || (skewers && !skipper && !fenceRun) ||
+    CHECK(((bombBattery && !batterySecret && !miniBatteryMode) || (swampRide && !swampSecretMode) || iceGate || (skewers && !skipper && !fenceRun) ||
            (hall && !stars && !bridge) || (treetops && !fence && !skyway && !treetopsRun))
               ? skipped == 0
               : skipped > 0);
@@ -3791,6 +3796,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 4 && !stage.sideExits);
         CHECK(stage.starCoinMask == 7 && stage.coins == 26 && stage.stomps == 1);
         CHECK(stage.player.column() == 680 && stage.player.row() == 240);
+    } else if (miniBatteryMode) {
+        CHECK(stage.room().bombBattery() && stage.cleared() && !stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.transfers == 2 && stage.starCoinMask == 5 && stage.coins == 18 && stage.stomps == 6);
+        CHECK(stage.form == Form::Mini && stage.storedPower() == Reward::None && stage.goal.timeBonus == 16850);
     } else if (bombBattery) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && stage.room().goal->secret == batterySecret &&
@@ -4852,6 +4861,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-cloud-climb",
     "--verify-eel-crossing",
     "--verify-bomb-battery",
+    "--verify-mini-battery",
     "--verify-bomb-battery-secret",
     "--verify-thunder-castle",
     "--verify-swing-castle",
