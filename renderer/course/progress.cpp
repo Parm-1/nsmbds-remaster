@@ -143,6 +143,7 @@ void CourseProgress::enter(Stage &s, const Level &nextLevel) const {
     // in the previous room before its owning Level is released.
     s.level = &nextLevel;
     s.home = &nextLevel.start();
+    s.reserveRoomStorage();
     restore(s);
 }
 

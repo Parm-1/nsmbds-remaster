@@ -3287,7 +3287,7 @@ build/linux/course/g3_course_tests --verify-turntable-house "$rom" --scale 1 --c
 build/linux/course/g3_course_tests --verify-turntable-house "$rom" --scale 4 --compact
 ```
 
-The replay finishes with 15 coins, the second Star Coin and no deaths. The [turntables](../../src/ov118/w_turntable.cpp) share five arm poses. Vulkan rotates each platform using the current heading. The CPU samples the [Balloon Boo](../../src/ov071/balloon_teresa.cpp) joint heights at load time so headless replays can check collisions without rendering. Star Coin 1, the optional side room and exact DS timing remain unverified.
+The replay finishes with 15 coins, the second Star Coin and no deaths. The [turntables](../../src/ov118/w_turntable.cpp) share five arm poses. Vulkan rotates each platform using the current heading. The CPU samples the [Balloon Boo](../../src/ov071/balloon_teresa.cpp) joint heights at load time so headless replays can check collisions without rendering. The [three-coin route](#world-4-ghost-house-three-star-coins) visits the optional room and collects Star Coin 1. Exact DS timing remains unverified.
 
 #### Lower door round trip
 
@@ -3322,6 +3322,24 @@ python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3
 The [practice replay](mini_haunt.hpp) starts at the entrance with Mini Mario and fresh counters. It clears in 5,475 updates with seven ordinary coins, two Star Coins, no deaths and a 1-Up at the flag. The time bonus adds 15,150 points.
 
 For manual play, use `--play --course 4-8 --progress path/to/save.g3progress` with a save that carries Mini form. The [progress test](selector_tests.cpp) earns Mini form in 1-4, selects 4-8 directly and reloads the cannon with all four Star Coins from the two courses. This skips the map travel between 1-4 and 4-8. The Vulkan checks compare incremental frames with full native redraws.
+
+### World 4 Ghost House three Star Coins
+
+The [`ghost-stars` replay](mini_haunt.hpp) starts as Small Mario with a Mini Mushroom in reserve. For manual practice, start with `--play --course 4-8 --mini-reserve` and a fresh progress file.
+
+1. Enter the lower door and press the switch. Jump under the leftmost hanging block and catch its Super Mushroom. Return through the same door.
+2. Ride the first turntable and climb the platforms. Break a brick above the left platform, then jump through the opening. Cross the gap to the right and jump from the high ledge for the first Star Coin.
+3. Double back and press R to release the Mini Mushroom as you approach the gap. Wait for it on the platform below. Drop down the right side and jump left onto the next turntable.
+4. Follow the [Mini route](#world-4-ghost-house-secret-exit) to the remaining two Star Coins and the red flag.
+
+The replay uses the reserve before update 2,291. `--print-inputs` contains the button masks alone. The built-in replay supplies the reserve and its release automatically. The [progress test](selector_tests.cpp) checks all three pickups, the 1-Up, the secret exit and the reload into cannon slot 4-11. The clear takes 7,560 updates with 15 regular coins, zero deaths and 13,500 time-bonus points.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route ghost-stars --window-height 720
+build/linux/course/g3_course_tests --verify-ghost-stars "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-ghost-stars "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route ghost-stars --runs 3
+```
 
 ### World 4 Tower
 

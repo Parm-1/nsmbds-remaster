@@ -690,6 +690,48 @@ void miniSkyCourse(const Cartridge &cart, CourseProgress saved) {
     std::cout << "mini_sky=7-4 secret=1 next=7-11 ticks=" << miniSkyTicks << '\n';
 }
 
+void ghostStarsCourse(const Cartridge &cart) {
+    Level house(cart, {4, 8, 1});
+    Stage s(house);
+    CourseProgress saved{.reserve = Reward::Mini};
+    saved.restore(s);
+    const auto blocks = s.strips.capacity();
+    const auto coins = s.starCoins.capacity();
+    for (unsigned t = 0; t < ghostStarsTicks; ++t) {
+        if (t == ghostStarsRelease) {
+            CHECK(s.form == Form::Super && s.starCoinMask == 1 && s.storedPower() == Reward::Mini);
+            CHECK(s.useReserve());
+        }
+        s.step(ghostStars(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == ghostStarsTicks));
+        CHECK(s.form == (t < 1006 ? Form::Small : t < 2423 ? Form::Super : Form::Mini));
+        CHECK(s.starCoinMask == (t < 2122 ? 0 : t < 5422 ? 1 : t < 6493 ? 3 : 7));
+        if (t == 925) {
+            CHECK(s.strips.size() == 4 && s.strips.front().used && s.storedPower() == Reward::Mini);
+        } else if (t == 1823 || t == 1824) {
+            CHECK((s.room().terrain.cells[36][78] == 0) == (t == 1824));
+        } else if (t == 1869) {
+            CHECK(s.player.grounded && s.player.row() == 576 && s.player.column() == 1262);
+        } else if (t == 2699) {
+            CHECK(s.ridingTable == 3 && s.storedPower() == Reward::None);
+        }
+    }
+    CHECK(s.alternateExit() && s.goal.oneUp && s.extraLives == 1 && !s.goal.points);
+    CHECK(s.strips.capacity() == blocks && s.starCoins.capacity() == coins);
+    CHECK(s.goal.timeBonus == 13500 && s.coins == 15 && s.doors == 4 && s.transfers == 1);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.earned() == 3 && resume.form == Form::Mini && resume.reserve == Reward::None);
+    CHECK(resume.courses[3 * 12 + 7] == (CourseProgress::secret | 7));
+    CHECK(resume.next.world == 4 && resume.next.course == 11 && resume.next.area == 1);
+    Level cannon(cart, resume.next);
+    resume.enter(s, cannon);
+    s.step({});
+    CHECK(s.totalStars() == 3 && s.form == Form::Mini && !s.dying());
+    std::cout << "ghost_stars=4-8 secret=1 next=4-11 ticks=" << ghostStarsTicks << '\n';
+}
+
 void miniHauntCourse(const Cartridge &cart, CourseProgress saved) {
     Level house(cart, {4, 8, 1});
     Stage s(house);
@@ -1523,6 +1565,7 @@ void miniPipeCourse(const Cartridge &cart) {
     std::cout << "mini_pipe=1-4 first_star=1 returned=1 clear_mask=5 ticks=" << miniPipeTicks << '\n';
 
     miniHauntCourse(cart, resumed);
+    ghostStarsCourse(cart);
     miniSkyCourse(cart, resumed);
 
     // Select 2-4 with the Mini Mushroom earned in 1-4, as when

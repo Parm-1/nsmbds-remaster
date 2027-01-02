@@ -38,6 +38,19 @@ inline Controls ghostSwitch(unsigned tick) {
     return ghostReturn(718 + (tick - 1466));
 }
 
+// Stay left six updates longer than ghost-switch to hit the first
+// hanging block. Chase the Mushroom and let the transformation finish.
+constexpr unsigned ghostMushroomTicks = 1110;
+inline Controls ghostMushroom(unsigned tick) {
+    if (tick < 708) {
+        return ghostSwitch(tick);
+    }
+    static constexpr Controls::Run inputs[] = {
+        {62, -1}, {140, 0}, {20, 0, true}, {20, 1}, {160, 0},
+    };
+    return Controls::sprint<inputs>(tick - 708);
+}
+
 // The right door in the final castle skips the second Star Coin.
 // Climb three steps and rejoin the rescue route at the exit door.
 constexpr unsigned castleStairsTicks = Controls::rescueTicks - (6494 - 6188);

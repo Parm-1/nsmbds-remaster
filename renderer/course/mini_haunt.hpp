@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "movement.hpp"
+#include "door_detours.hpp"
 
 namespace native {
 // World 4 Ghost House. Carry Mini form from a previous clear. All
@@ -28,5 +28,35 @@ inline Controls miniHaunt(unsigned tick) {
         {11, 1}, {53, -1, true}, {60, -1}, {21, 1}, {232, 0, false, -1}, {126, 1}, {56, 1, true},
         {12, 1}, {60, 1, true}, {487, 1}};
     return Controls::sprint<inputs>(tick);
+}
+
+// World 4 Ghost House, all three coins. Keep the Mini Mushroom in
+// reserve until the return trip from the upper passage.
+constexpr unsigned ghostStarsRelease = 2290;
+constexpr unsigned ghostStarsTicks = 2700 + (miniHauntTicks - 615);
+inline Controls ghostStars(unsigned tick) {
+    if (tick < ghostMushroomTicks) {
+        return ghostMushroom(tick);
+    }
+    if (tick < 1170) {
+        return {-1, true};
+    }
+    if (tick < 1682) {
+        return ghostReturn(718 + (tick - 1170));
+    }
+    if (tick < 2700) {
+        static constexpr Controls::Run inputs[] = {
+            // Step up the platforms, break one brick and jump through.
+            {40, 1, true}, {28, -1}, {20, 0}, {24, -1, true}, {20, 1, true}, {4, 1},
+            {10, -1, true}, {10, 1}, {48, 1, true}, {12, 1},
+            // Clear the gap, then jump from the high ledge for coin 1.
+            {30, 1, true}, {126, 1}, {48, 1, true}, {6, 1}, {20, 1, true},
+            // Drop back to the platforms, catch the reserve and jump
+            // left onto the next turntable from the bottom of the shaft.
+            {187, -1}, {31, 1}, {180, 0}, {110, 1}, {13, -1, true}, {51, 0},
+        };
+        return Controls::sprint<inputs>(tick - 1682);
+    }
+    return miniHaunt(615 + (tick - 2700));
 }
 } // namespace native

@@ -7421,11 +7421,8 @@ static void doorDetours(const Cartridge &cart) {
         // Restart restores the switch. Run six more steps to the left
         // and strike the first block instead, then chase the Mushroom.
         s.restart();
-        static constexpr Controls::Run mushroom[] = {
-            {62, -1}, {140, 0}, {20, 0, true}, {20, 1}, {160, 0},
-        };
-        for (unsigned t = 0; t < 708 + 402; ++t) {
-            s.step(t < 708 ? ghostSwitch(t) : Controls::sprint<mushroom>(t - 708));
+        for (unsigned t = 0; t < ghostMushroomTicks; ++t) {
+            s.step(ghostMushroom(t));
             s.dirty.clear();
         }
         CHECK(s.strips.size() == 4 && s.strips[0].used && !s.strips[1].used);

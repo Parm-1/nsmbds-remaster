@@ -1225,6 +1225,21 @@ for field in haunt_exit:
     else:
         raise AssertionError(f'Accepted incorrect {field} for mini-haunt')
 
+ghost_stars = route('ghost-stars')
+assert ghost_stars == route('ghost-stars', '--course', '4-8')
+assert ghost_stars[:708] == ghost_switch[:708]
+assert ghost_stars[1170:1682] == ghost_return[718:1230]
+assert ghost_stars[2700:] == mini_haunt[615:]
+star_exit = dict(haunt_exit, coins='15', doors='4', star_mask='7', time_bonus='13500')
+assert check_course_result('ghost-stars', star_exit)[-2:] == ('0', '13500')
+for field in star_exit:
+    try:
+        check_course_result('ghost-stars', dict(star_exit, **{field: 'wrong'}))
+    except SystemExit as error:
+        assert 'World 4 Ghost House three-coin clear' in str(error)
+    else:
+        raise AssertionError(f'Accepted incorrect {field} for ghost-stars')
+
 
 frame_tower = route('frame-tower')
 assert frame_tower == route('frame-tower', '--course', '4-9')
@@ -1913,6 +1928,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (battery_secret, 0x7e08a5b9),
                        (stone_tower, 0x372f3b52),
                        (turntable_house, 0x2d609327), (mini_haunt, 0x7728d849),
+                       (ghost_stars, 0xa32657a8),
                        (frame_tower, 0x16faf84d),
                        (swing_castle, 0xa0c664a9),
                        (thunder_castle, 0xa4da2fb5),

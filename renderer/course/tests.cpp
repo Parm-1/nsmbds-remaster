@@ -2942,7 +2942,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool thunderCastle = mode == "--verify-thunder-castle";
     bool swingCastle = mode == "--verify-swing-castle";
     bool frameTower = mode == "--verify-frame-tower";
-    bool tinyHaunt = mode == "--verify-mini-haunt";
+    bool ghostStarsMode = mode == "--verify-ghost-stars";
+    bool tinyHaunt = mode == "--verify-mini-haunt" || ghostStarsMode;
     bool ghostSwitchMode = mode == "--verify-ghost-switch";
     bool ghostLoop = mode == "--verify-ghost-return" || ghostSwitchMode;
     bool turntableHouse = ghostLoop || tinyHaunt || mode == "--verify-turntable-house";
@@ -3308,14 +3309,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CourseProgress{.reserve = Reward::Shell}.restore(stage);
     }
     if (miniScuttleMode || miniBatteryMode || miniEruptionMode || miniStridersMode || miniCliffMode ||
-        miniGlideMode || miniCisternMode || cisternStarsMode) {
+        miniGlideMode || miniCisternMode || cisternStarsMode || ghostStarsMode) {
         CourseProgress{.reserve = Reward::Mini}.restore(stage);
     }
     if (coastAll || towerAll || morayAll) {
         CourseProgress{.reserve = Reward::Mushroom}.restore(stage);
     } else if (bonusSky) {
         CourseProgress{.form = Form::Super}.restore(stage);
-    } else if (tinyOasis || tinyHaunt || tinySky) {
+    } else if (tinyOasis || (tinyHaunt && !ghostStarsMode) || tinySky) {
         CourseProgress{.form = Form::Mini}.restore(stage);
     }
     auto *room = &stage.room();
@@ -3631,8 +3632,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = Controls::frameTowerTicks;
         controls = Controls::frameTower;
     } else if (tinyHaunt) {
-        ticks = miniHauntTicks;
-        controls = miniHaunt;
+        ticks = ghostStarsMode ? ghostStarsTicks : miniHauntTicks;
+        controls = ghostStarsMode ? ghostStars : miniHaunt;
     } else if (ghostLoop) {
         ticks = ghostSwitchMode ? native::ghostSwitchTicks : native::ghostReturnTicks;
         controls = ghostSwitchMode ? native::ghostSwitch : native::ghostReturn;
@@ -3773,7 +3774,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
             (towerAll && i == towerStarsRelease) || (morayAll && i == morayStarsRelease) ||
             (coastAll && i == coastStarsRelease) || (cisternStarsMode && i == cisternStarsRelease) ||
             (miniGlideMode && i == miniGlideRelease) || (miniCisternMode && i == miniCisternRelease) ||
-            (miniCliffMode && i == miniCliffRelease) ||
+            (miniCliffMode && i == miniCliffRelease) || (ghostStarsMode && i == ghostStarsRelease) ||
             (miniStridersMode && i == miniStridersRelease) ||
             (miniBatteryMode && i == miniBatteryRelease) || (miniEruptionMode && i == miniEruptionRelease)) {
             CHECK(stage.useReserve());
@@ -3936,9 +3937,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.player.column() == 445 && stage.player.row() == 432 && stage.goal.timeBonus == 21950);
     } else if (tinyHaunt) {
         CHECK(stage.cleared() && stage.alternateExit() && stage.form == Form::Mini && !stage.deaths);
-        CHECK(stage.room().address.area == 3 && stage.room().viewId == 1 && stage.starCoinMask == 6);
-        CHECK(stage.doors == 2 && stage.transfers == 1 && !stage.stomps && stage.coins == 7);
-        CHECK(stage.goal.oneUp && stage.extraLives == 1 && stage.goal.timeBonus == 15150);
+        CHECK(stage.room().address.area == 3 && stage.room().viewId == 1 && !stage.stomps);
+        CHECK(stage.starCoinMask == (ghostStarsMode ? 7 : 6) && stage.coins == (ghostStarsMode ? 15 : 7));
+        CHECK(stage.doors == (ghostStarsMode ? 4u : 2u) && stage.transfers == 1);
+        CHECK(stage.goal.oneUp && stage.extraLives == 1 && stage.goal.timeBonus == (ghostStarsMode ? 13500 : 15150));
         auto next = stage.nextAddress();
         CHECK(next && next->world == 4 && next->course == 11);
     } else if (turntableHouse) {
@@ -5051,6 +5053,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-swing-castle",
     "--verify-frame-tower",
     "--verify-mini-haunt",
+    "--verify-ghost-stars",
     "--verify-turntable-house",
     "--verify-ghost-return",
     "--verify-ghost-switch",

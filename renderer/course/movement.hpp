@@ -5801,6 +5801,8 @@ struct SandWorm {
 
 class Stage {
     friend struct CourseProgress;
+    Stage(Course &room, const Level *rooms);
+    void reserveRoomStorage();
     Course *home;
     Course *course;
     const Level *level = nullptr;

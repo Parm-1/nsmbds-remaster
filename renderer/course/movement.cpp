@@ -351,18 +351,36 @@ void Stage::CueClock::start(const MusicCues &music, unsigned reveal) {
     schedule(music);
 }
 
-Stage::Stage(const Level &rooms) : Stage(rooms.start()) {
-    level = &rooms;
-}
-Stage::Stage(Course &room) : home(&room), course(&room) {
+Stage::Stage(const Level &rooms) : Stage(rooms.start(), &rooms) {}
+Stage::Stage(Course &room) : Stage(room, nullptr) {}
+Stage::Stage(Course &room, const Level *rooms) : home(&room), course(&room), level(rooms) {
     enemies.reserve(course->walkers.size() + (course->walkerPipe || !course->ceilingPipes.empty() ? 8 : 0));
     shots.reserve(2);
     items.reserve(8);
     bumps.reserve(2);
-    changes.reserve(64);
-    dirty.reserve(8);
+    reserveRoomStorage();
     restart();
 }
+
+void Stage::reserveRoomStorage() {
+    // A door replaces the active actors, but undo entries survive transfers.
+    // Leave room for ordinary edits alongside a P Switch activation and expiry.
+    size_t coins = home->starCoins.size();
+    size_t blocks = home->stripBlocks.size();
+    size_t tiles = home->blueTiles.size();
+    if (level) {
+        for (const auto &room : level->areas().subspan(1)) {
+            coins = std::max(coins, room->starCoins.size());
+            blocks = std::max(blocks, room->stripBlocks.size());
+            tiles = std::max(tiles, room->blueTiles.size());
+        }
+    }
+    starCoins.reserve(coins);
+    strips.reserve(blocks);
+    changes.reserve(64 + 2 * tiles);
+    dirty.reserve(8 + tiles);
+}
+
 bool Stage::alternateExit() const {
     // The same exit bit must drive the immediate handoff and later map
     // reconstruction even after the player has changed form.
@@ -401,6 +419,7 @@ bool Stage::advance(const Level &next) {
     entrance = {form, coins, extraLives, reserveBox.power};
     level = &next;
     home = &level->start();
+    reserveRoomStorage();
     // Reuse the simulation buffers. Restart undoes old-room writes before
     // positioning the player and beginning a fresh course clock.
     restart();
@@ -765,7 +784,6 @@ void Stage::place(const Course::Entrance *entry) {
     sandButtons.assign(course->sandSwitches.size(), {});
     strips.clear();
     if (!course->stripBlocks.empty()) {
-        strips.reserve(course->stripBlocks.size());
         sandButtons.front().spent = stripSwitchSpent;
     }
     fingerAngles.assign(course->fingers.size(), 0);
@@ -794,7 +812,6 @@ void Stage::place(const Course::Entrance *entry) {
     // per-frame edits that can share the activation tick.
     if (auto cells = course->blueTiles.size()) {
         changes.reserve(changes.size() + 2 * cells);
-        dirty.reserve(cells + 8);
     }
     // Red outlines toggle as a batch and bypass the permanent undo list.
     if (auto cells = course->redTiles.size()) {
