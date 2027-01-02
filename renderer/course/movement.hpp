@@ -6945,7 +6945,7 @@ public:
         unsigned origin; // zero for a pipe, otherwise a bit in activeBombs
         int yaw;
         bool left;
-        enum Phase : unsigned char { Walk, Emerge, Turn, Lit, Held, Kick, Blast } phase = Walk;
+        enum Phase : unsigned char { Walk, Emerge, Turn, Lit, Held, Kick, Blast, Flight } phase = Walk;
         unsigned char frame = 0, timer = 0, fuse = 0, grace = 0;
     };
     std::vector<BobOmb> bobOmbs;

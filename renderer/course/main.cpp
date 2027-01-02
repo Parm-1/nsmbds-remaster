@@ -176,6 +176,7 @@ constexpr Route routes[] = {
     {"cloud-climb", Controls::cloudClimb, Controls::cloudClimbTicks, "4-2"},
     {"eel-crossing", Controls::eelCrossing, Controls::eelCrossingTicks, "4-3"},
     {"wiggler-trail", Controls::wigglerTrail, Controls::wigglerTrailTicks, "4-4"},
+    {"bomb-stars", native::bombStars, native::bombStarsTicks, "4-5"},
     {"bomb-passage", native::bombPassage, native::bombPassageTicks, "4-5"},
     {"bomb-bridges", Controls::bombBridges, Controls::bombBridgesTicks, "4-5"},
     {"deep-swamp", Controls::deepSwamp, Controls::deepSwampTicks, "4-6"},
@@ -373,7 +374,7 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
-                        "sand-spin, sand-stars, swing-path, swamp-ride, swamp-secret, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, bomb-passage, "
+                        "sand-spin, sand-stars, swing-path, swamp-ride, swamp-secret, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, bomb-passage, bomb-stars, "
                         "deep-swamp, bomb-battery, mini-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, mini-haunt, "
                         "finger-house, "
                         "finger-house-secret, sky-pipes, "
@@ -580,7 +581,7 @@ struct Options {
                        "moray-run|scuttle|mini-scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-toss|balance-run|"
                        "volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"
-                       "eel-crossing|wiggler-trail|bomb-bridges|bomb-passage|deep-swamp|bomb-battery|mini-battery|bomb-battery-secret|stone-"
+                       "eel-crossing|wiggler-trail|bomb-bridges|bomb-passage|bomb-stars|deep-swamp|bomb-battery|mini-battery|bomb-battery-secret|stone-"
                        "thunder-castle|tower|frame-tower|swing-castle|turntable-house|mini-haunt|finger-house|finger-house-secret|"
                        "sky-pipes|wave-"
                        "ride|steer|"

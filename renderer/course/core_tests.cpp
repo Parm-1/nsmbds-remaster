@@ -1363,6 +1363,44 @@ static void booEncounters() {
     CHECK(s.dying());
 }
 
+static void bombBlastContacts() {
+    constexpr int u = Body::unit;
+    using Bomb = Stage::BobOmb;
+    auto room = std::make_unique<Course>();
+    room->width = 256;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 80;
+    Stage s(*room);
+    auto advance = [&] { s.advanceBobOmbs({0, 0}, 6 * u, 6 * u, false); };
+    for (bool reverse : {false, true}) {
+        int sign = reverse ? -1 : 1;
+        Bomb source{{128 * u, 96 * u}, 1, 0, false, Bomb::Lit};
+        source.fuse = 1;
+        Bomb target{{(128 + 25 * sign) * u, 96 * u}, 2, 0, false, Bomb::Lit};
+        target.fuse = 60;
+        s.bobOmbs = {source, target};
+        if (reverse) {
+            std::ranges::reverse(s.bobOmbs);
+        }
+        auto &victim = s.bobOmbs[!reverse];
+        advance();
+        CHECK(s.bobOmbs[reverse].phase == Bomb::Blast && victim.phase == Bomb::Lit);
+        advance();
+        CHECK(victim.phase == Bomb::Flight && !victim.fuse && !victim.timer);
+        CHECK(victim.body.vx == sign * u && victim.body.vy == -0x3000);
+        int y = victim.body.y;
+        advance();
+        CHECK(victim.timer == 1 && victim.body.x == (128 + 26 * sign) * u);
+        CHECK(victim.body.y == y - 0x2d00);
+        target.body.x = (128 + 26 * sign) * u;
+        s.bobOmbs = {source, target};
+        advance();
+        advance();
+        CHECK(s.bobOmbs.back().phase == Bomb::Lit && s.bobOmbs.back().fuse == 58);
+    }
+}
+
 static void reefActors() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -15403,6 +15441,28 @@ static void lagoonStarsRoute(const Cartridge &cart) {
     CHECK(s.coins == 50 && s.goal.points == 200 && s.goal.timeBonus == 18850);
 }
 
+static void bombStarsRoute(const Cartridge &cart) {
+    Level level(cart, {4, 5, 1});
+    Stage s(level);
+    for (unsigned i = 0; i < bombStarsTicks; ++i) {
+        s.step(bombStars(i));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (i + 1 == bombStarsTicks));
+        CHECK(s.starCoinMask == (i < 1639 ? 0 : i < 2505 ? 1 : i < 4465 ? 3 : 7));
+        CHECK(s.transfers == unsigned(i >= 188) + unsigned(i >= 3916) + unsigned(i >= 4944) + unsigned(i >= 5279));
+        if (i == 2346 || i == 2347) {
+            CHECK(s.room().terrain.cells[21][178] == (i == 2346 ? 0x54 : 0));
+        }
+        if (i == 2360) {
+            CHECK(s.bobOmbs.size() == 1);
+            const auto &victim = s.bobOmbs.front();
+            CHECK(victim.phase == Stage::BobOmb::Flight && victim.body.column() == 2802 && victim.body.row() == 340);
+        }
+    }
+    CHECK(s.room().address.area == 1 && !s.room().viewId && s.atCheckpoint());
+    CHECK(s.coins == 1 && s.stomps == 5 && s.goal.points == 800 && s.goal.timeBonus == 14650);
+}
+
 static void bombPassageRoute(const Cartridge &cart) {
     Level level(cart, {4, 5, 1});
     Stage s(level);
@@ -16669,6 +16729,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     lagoonStarsRoute(cart);
     bombPassageRoute(cart);
+    bombStarsRoute(cart);
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
     clears.push_back(thunderCastleRoute(cart));
@@ -18239,6 +18300,7 @@ int main(int argc, char **argv) {
     surfaceFishContacts();
     underwaterUpdates();
     booEncounters();
+    bombBlastContacts();
     reefActors();
     deepWaterSpawns();
     movingCoinTrails();

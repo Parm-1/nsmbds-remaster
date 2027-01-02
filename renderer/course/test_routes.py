@@ -1052,10 +1052,13 @@ for name, inputs, position, collected, stomps, view, transfers in (
 
 lagoon_stars = route('lagoon-stars')
 bomb_passage = route('bomb-passage')
+bomb_stars = route('bomb-stars')
+assert bomb_stars[:1250] == bomb_bridges[:1250] and bomb_stars[3298:] == bomb_passage[2241:]
 assert lagoon_stars[:3450] == lagoon[:3450] and lagoon_stars[6303:] == lagoon[4195:]
 assert bomb_passage[:1922] == bomb_bridges[:1922] and bomb_passage[4327:] == bomb_bridges[2351:]
 for name, course, position, coins, stomps, view, mask, count, points, bonus in (
         ('lagoon-stars', '3-3', '760,224', '50', '0', '1', '7', '3', '200', '18850'),
+        ('bomb-stars', '4-5', '648,736', '1', '5', '0', '7', '3', '800', '14650'),
         ('bomb-passage', '4-5', '648,736', '1', '4', '0', '4', '1', '800', '15850')):
     result = dict(player=position, coins=coins, stomps=stomps, deaths='0', form='small', bonus_lives='0',
                   final_course=course, final_area='1', final_view=view, cleared='1', checkpoint='1',
@@ -1537,6 +1540,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('lagoon', '3-3', 4767, lagoon),
                                     ('lagoon-stars', '3-3', 6875, lagoon_stars),
                                     ('bomb-passage', '4-5', 5071, bomb_passage),
+                                    ('bomb-stars', '4-5', 6128, bomb_stars),
                                     ('foyer', '3-7', 408, foyer),
                                     ('stairs', '3-7', 1047, stairs),
                                     ('parlor', '3-7', 2080, parlor),
@@ -1688,7 +1692,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (cloud_climb, 0xf5477cc6),
                        (eel_crossing, 0xac9f03bb),
                        (wiggler_trail, 0x81077888),
-                       (bomb_bridges, 0x51f9a54f), (bomb_passage, 0x0089f7d2),
+                       (bomb_bridges, 0x51f9a54f), (bomb_passage, 0x0089f7d2), (bomb_stars, 0xc770a5db),
                        (deep_swamp, 0xc25e612d),
                        (sky_vine, 0x9ac708b7),
                        (sky_secret, 0x336ec63),

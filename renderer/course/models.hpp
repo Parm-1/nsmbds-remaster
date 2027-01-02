@@ -293,7 +293,7 @@ class Models {
     };
     std::unique_ptr<ScuttlePoses> web;
     struct BombPoses {
-        g3::Actor body;
+        g3::Actor body, flight;
         std::array<std::vector<g3::Actor>, 3> parts;
     };
     std::unique_ptr<BombPoses> bombs;

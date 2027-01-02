@@ -2963,6 +2963,20 @@ The clear covers one route. Separate tests check the Mini pipe contacts. The ful
 
 ### World 4-5 Bob-ombs and drawbridges
 
+For all three Star Coins, start at the regular entrance with `--play --route bomb-stars`. This controller replay starts in Small form with an empty reserve. It clears in 6,128 updates with five stomps, four pipe transfers, one regular coin and no deaths.
+
+1. Drop a lit Bob-omb to the left of the first Star Coin. Jump above the blast, run through the opening and retrace your steps.
+2. Carry the next Bob-omb across the bridge. Jump and throw it backward just before the fuse expires. The blast opens the ceiling and knocks the Bob-omb above it away. Ride the rising bridge and jump through the opening.
+3. Cross the bridges past the ceiling Spinies. The replay rejoins `bomb-passage` under the last ceiling pipe.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route bomb-stars --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-bomb-stars "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --route bomb-stars --compare-redraw --runs 3
+```
+
+[Blast contacts](bob_omb.cpp) use the 18-pixel half extent from [ResolveExplosionContact](../../src/ov042/bombhei.cpp) and the 8-pixel Bob-omb collider. The contact check runs after movement when a blast is active and another Bob-omb is present. [ReactToEnemyContact](../../src/ov000/reactive_object.cpp) supplies the launch velocity. Vulkan rotates a cached side pose around the six-pixel pivot while the body faces the camera. The falling pose uses fixed limbs. Reactions of other enemy types and chain scoring remain incomplete.
+
 For the third Star Coin, use `--play --route bomb-passage`. Stop on the bridge below the last ceiling pipe. Catch a falling Bob-omb and set it on the bricks above the floor pipe. Jump away from the blast. When the bridge opens, drop through and hold Down. In the side room, drop a second Bob-omb beside the left wall of the brick enclosure. Jump clear and use the opening to reach the Star Coin. Leave through the ceiling pipe on the right.
 
 This replay starts in Small form and clears with four pipe transfers, four stomps, one regular coin and no deaths in 5,071 updates. It skips the first two Star Coins.
@@ -2984,7 +2998,7 @@ The replay clears the normal exit in 3,095 updates with two stomps, one coin and
 
 [Bob-ombs and ceiling Spinies](bob_omb.cpp) use movement tables from [Bombhei](../../src/ov042/bombhei.cpp), [Togezo](../../src/ov042/togezo.cpp) and the [pipe creator](../../src/ov022/goomba_or_bombhei_creator.cpp). The renderer caches the walking, carrying and lit poses when the level loads. Each [drawbridge](drawbridge.cpp) uses the same precomputed angle cycle for collision and drawing. Vulkan rotates and mirrors the two leaves from a single textured mesh.
 
-The replay skips the bonus room and Star Coins. The blast uses an animated flame while the particle effects and fuse warning remain unfinished. Enemy interactions, throwing, bridge collisions and timing still need comparison with DS gameplay.
+The shorter `bomb-bridges` replay skips the bonus room and Star Coins. The blast uses an animated flame while the particle effects and fuse warning remain unfinished. Enemy interactions, throwing, bridge collisions and timing still need comparison with DS gameplay.
 
 ### World 4-6 deep swamp
 

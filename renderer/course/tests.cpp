@@ -2940,7 +2940,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool vineWheels = mode == "--verify-vine-wheels";
     bool deepSwamp = mode == "--verify-deep-swamp";
     bool bombPassageMode = mode == "--verify-bomb-passage";
-    bool bombBridges = bombPassageMode || mode == "--verify-bomb-bridges";
+    bool bombStarsMode = mode == "--verify-bomb-stars";
+    bool bombBridges = bombStarsMode || bombPassageMode || mode == "--verify-bomb-bridges";
     bool wigglerTrail = mode == "--verify-wiggler-trail";
     bool brickRun = mode == "--verify-brick-run";
     bool vineRoom = mode == "--verify-pulse-caps-stars";
@@ -3596,6 +3597,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (lagoonStarsMode) {
         ticks = lagoonStarsTicks;
         controls = lagoonStars;
+    } else if (bombStarsMode) {
+        ticks = bombStarsTicks;
+        controls = bombStars;
     } else if (bombPassageMode) {
         ticks = bombPassageTicks;
         controls = bombPassage;
@@ -3915,6 +3919,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 3 && !stage.sideExits);
         CHECK(stage.starCoinMask == 7 && stage.coins == 27 && stage.stomps == 4);
         CHECK(stage.player.column() == 1560 && stage.player.row() == 240);
+    } else if (bombStarsMode) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && stage.transfers == 4);
+        CHECK(stage.starCoinMask == 7 && stage.coins == 1 && stage.stomps == 5 && stage.goal.timeBonus == 14650);
     } else if (bombPassageMode) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && stage.transfers == 4);
         CHECK(stage.starCoinMask == 4 && stage.coins == 1 && stage.stomps == 4 && stage.goal.timeBonus == 15850);
@@ -4901,6 +4908,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-deep-swamp",
     "--verify-bomb-bridges",
     "--verify-bomb-passage",
+    "--verify-bomb-stars",
     "--verify-wiggler-trail",
     "--verify-brick-run",
     "--verify-pulse-caps-stars",

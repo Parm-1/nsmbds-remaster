@@ -255,6 +255,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`cloud-climb`](renderer/course/README.md#world-4-2-seesaw-mushrooms) | World 4-2 with seesaw mushrooms, two vines and all three Star Coins | 3,450 |
 | [`eel-crossing`](renderer/course/README.md#world-4-3-morays) | World 4-3 with giant morays, a timed current switch and all three Star Coins | 9,034 |
 | [`wiggler-trail`](renderer/course/README.md#world-4-4-wigglers) | World 4-4 with Wigglers, a hidden vine and all three Star Coins | 2,944 |
+| [`bomb-stars`](renderer/course/README.md#world-4-5-bob-ombs-and-drawbridges) | World 4-5 with all three Star Coins | 6,128 |
 | [`bomb-passage`](renderer/course/README.md#world-4-5-bob-ombs-and-drawbridges) | World 4-5 drawbridge pipe and third Star Coin | 5,071 |
 | [`bomb-bridges`](renderer/course/README.md#world-4-5-bob-ombs-and-drawbridges) | World 4-5 through the cave to the flag | 3,095 |
 | [`deep-swamp`](renderer/course/README.md#world-4-6-deep-swamp) | World 4-6 through the bonus pipe with all three Star Coins | 7,014 |

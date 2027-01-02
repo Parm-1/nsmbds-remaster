@@ -2456,6 +2456,25 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                 return mesh;
             });
         }
+        // Bombhei::DrawObject pitches about a pivot six pixels up.
+        // Defeated flight has a fixed side view. Reorient one pose at load
+        // time and reuse its indices with the ordinary rotating actor path.
+        auto &flight = bombs->flight;
+        flight = bombs->parts[1].front();
+        auto mesh = cache.poses[flight.pose];
+        unsigned base = cache.vertices.size();
+        unsigned end = flight.pose + 1 == cache.poses.size() ? base : cache.poses[flight.pose + 1].baseVertex;
+        for (unsigned i = mesh.baseVertex; i < end; ++i) {
+            auto v = cache.vertices[i];
+            auto &p = v.position;
+            p = {p[2], p[1] - 6, -p[0], p[3]};
+            cache.vertices.push_back(v);
+        }
+        mesh.baseVertex = base;
+        flight.pose = cache.poses.size();
+        cache.poses.push_back(mesh);
+        flight.yaw = false;
+        flight.rotateZ = true;
     }
     if (hasRide) {
         // The 45-degree facing is fixed. Bake it before fitting the
@@ -5173,6 +5192,16 @@ void Models::drawBobOmbs(const Stage &stage, g3::Camera view) {
             auto &flame = visible.emplace_back(firebar[(b.timer >> 1) & 3]);
             flame.anchor = {x, y, scale, 0.42f};
             flame.scaleY = scale;
+        } else if (b.phase == Stage::BobOmb::Flight) {
+            auto turn = fixedTurn(-int(b.timer) * 0x300);
+            const auto &centre = bombs->flight.anchor;
+            float side = b.left ? -1.f : 1.f;
+            float dx = (turn[0] * centre[2] - turn[1] * (centre[1] - 6)) / Body::unit;
+            float dy = (turn[1] * centre[2] + turn[0] * (centre[1] - 6)) / Body::unit;
+            visible.emplace_back(bombs->body).anchor = {x + side * dx, y - 6 - dy, 1, 0.45f + centre[0] / 128.f};
+            auto &parts = visible.emplace_back(bombs->flight);
+            parts.anchor = {x, y - 6, side, 0.45f};
+            parts.turn = turn;
         } else {
             unsigned clip = b.phase == Stage::BobOmb::Held ? 0 : b.fuse ? 2 : 1;
             const auto &parts = bombs->parts[clip][b.frame / 2];

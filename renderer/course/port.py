@@ -593,7 +593,7 @@ Path(sys.argv[1]).with_name('scuttlebug.inc').write_text('\n'.join(scuttle) + '\
 
 bomb = (root / 'src/ov042/bombhei.cpp').read_text()
 bomb_pipe = (root / 'src/ov022/goomba_or_bombhei_creator.cpp').read_text()
-bomb_data = [select(reactive, r'^(s16 gFacingAngleY\[2\] = .*?;)')]
+bomb_data = [select(reactive, rf'^(s16 {name}\[2\] = .*?;)') for name in ('gFacingAngleY', 'gSideVelocityX')]
 bomb_data.append(select(reactive, r'^const (s16 gSlideVelocityXHighByFacing\[2\] = .*?;)'))
 for name in ('gMoveVelocityXByFacing', 'gPushVelocityXByFacing', 'gYawPerCallByFacing',
              'gExplosionTileOffsets', 'gStartVelocityYByKind'):

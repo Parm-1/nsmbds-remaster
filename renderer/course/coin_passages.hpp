@@ -82,4 +82,29 @@ inline Controls bombPassage(unsigned tick) {
     };
     return Controls::sprint<inputs>(tick - 1922);
 }
+
+// Rejoin bombPassage just as the next pipe spawn emerges.
+constexpr unsigned bombStarsTicks = 3298 + (bombPassageTicks - 2241);
+inline Controls bombStars(unsigned tick) {
+    if (tick < 1250) {
+        return Controls::bombBridges(tick);
+    }
+    if (tick >= 3298) {
+        return bombPassage(2241 + (tick - 3298));
+    }
+    static constexpr Controls::Run inputs[] = {
+        // Bring the first lit Bob-omb down the left side of the pocket.
+        {21, 1}, {39, 1, true}, {42, -1}, {43, 0}, {67, 1}, {24, -1}, {50, 0}, {1, 1},
+        {6, 0, false, 0, false}, {28, 0, true, 0, false}, {27, 0}, {60, 1}, {54, -1},
+        // Jump out and wait for the bridge before carrying the next bomb.
+        {40, 1, true}, {120, 1}, {192, 0}, {15, 1, true}, {129, 1}, {29, 1, true}, {72, 1},
+        // Throw backwards near the apex, then ride the leaf up to the hole.
+        {24, 1, true}, {12, -1, true, 0, false}, {51, -1}, {92, 0}, {16, 1, true},
+        {20, -1, true}, {3, -1}, {36, 0},
+        // Jump over the ceiling Spinies as they fall onto the bridges.
+        {129, 1}, {25, 1, true}, {34, 1}, {41, 1, true}, {88, 1}, {25, 1, true},
+        {66, 1}, {22, -1}, {305, 0},
+    };
+    return Controls::sprint<inputs>(tick - 1250);
+}
 } // namespace native

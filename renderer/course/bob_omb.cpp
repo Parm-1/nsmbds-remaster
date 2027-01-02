@@ -49,6 +49,7 @@ void Stage::advanceBobOmbs(Course::ViewOrigin view, int halfWidth, int halfHeigh
         }
     }
 
+    bool blastActive = false;
     std::erase_if(bobOmbs, [&](Bomb &b) {
         Body &p = b.body;
         auto remove = [&] {
@@ -57,6 +58,14 @@ void Stage::advanceBobOmbs(Course::ViewOrigin view, int halfWidth, int halfHeigh
         };
         if (p.column() < view.x - 96 || p.column() > view.x + 352 || p.row() > course->top + course->height + 64) {
             return remove();
+        }
+        if (b.phase == Bomb::Flight) {
+            // ReactiveObject::AdvanceDefeatedFlightState ignores terrain.
+            p.vy = std::min(p.vy + 0x300, 4 * unit);
+            p.x += p.vx;
+            p.y += p.vy;
+            ++b.timer;
+            return false;
         }
         if (b.phase == Bomb::Blast) {
             // AdvanceExplodeAndBreakTiles starts the collider one update
@@ -75,7 +84,11 @@ void Stage::advanceBobOmbs(Course::ViewOrigin view, int halfWidth, int halfHeigh
                 std::abs(player.y - halfHeight - p.y) < halfHeight + 18 * unit) {
                 hitHazard();
             }
-            return ++b.timer == 16 && remove();
+            if (++b.timer == 16) {
+                return remove();
+            }
+            blastActive = true;
+            return false;
         }
         auto kick = [&](bool left) {
             b.left = left;
@@ -199,6 +212,32 @@ void Stage::advanceBobOmbs(Course::ViewOrigin view, int halfWidth, int halfHeigh
         }
         return false;
     });
+    // ResolveExplosionContact schedules ReactToEnemyContact. Sample the
+    // surviving colliders after movement so spawn order cannot change the
+    // first step of flight. Newly expired fuses have no collider yet.
+    if (!blastActive || bobOmbs.size() < 2) {
+        return;
+    }
+    for (const auto &blast : bobOmbs) {
+        if (blast.phase != Bomb::Blast || !blast.timer) {
+            continue;
+        }
+        for (auto &other : bobOmbs) {
+            auto &p = other.body;
+            constexpr int reach = (18 + 8) * unit;
+            if (other.phase == Bomb::Blast || other.phase == Bomb::Flight ||
+                std::abs(p.x - blast.body.x) >= reach || std::abs(p.y - 8 * unit - blast.body.y) >= reach) {
+                continue;
+            }
+            other.phase = Bomb::Flight;
+            other.left = p.x < blast.body.x;
+            other.fuse = other.timer = other.grace = 0;
+            p.vx = gSideVelocityX[other.left];
+            p.vy = -0x3000;
+            p.grounded = false;
+            break;
+        }
+    }
 }
 
 // Togezo::AdvanceMoveAlongCeiling and StartSlideFromStriker. Only
