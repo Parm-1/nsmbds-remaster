@@ -1,5 +1,6 @@
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
+#include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
@@ -1403,6 +1404,22 @@ static void reefActors() {
     s.shots.push_back({408 * u, 116 * u});
     s.step({});
     CHECK(s.bloopers.empty() && s.shots.empty());
+
+    // The other single-Blooper variant copies the player's facing,
+    // even when pointing away. It never consumes a random third turn.
+    room->bloopers.front().followFacing = true;
+    for (int direction : {1, -1}) {
+        s.restart();
+        s.facing = direction;
+        auto &mirror = s.bloopers.front();
+        mirror.rises = 2;
+        auto random = s.underwaterRandom.state;
+        for (int tick = 0; tick < 22; ++tick) {
+            s.step({});
+        }
+        CHECK(mirror.motion == Blooper::Rise && mirror.targetX == direction * 0x2400);
+        CHECK(s.underwaterRandom.state == random);
+    }
 }
 
 static void deepWaterSpawns() {
@@ -15361,6 +15378,53 @@ static Address deepSwampRoute(const Cartridge &cart) {
     return room.address;
 }
 
+static void lagoonStarsRoute(const Cartridge &cart) {
+    Level level(cart, {3, 3, 1});
+    Stage s(level);
+    for (unsigned i = 0; i < lagoonStarsTicks; ++i) {
+        s.step(lagoonStars(i));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (i + 1 == lagoonStarsTicks));
+        CHECK(s.starCoinMask == (i < 1700 ? 0 : i < 4450 ? 1 : i < 5763 ? 3 : 7));
+        CHECK(s.transfers == unsigned(i >= 268) + unsigned(i >= 3629) + unsigned(i >= 4953) + unsigned(i >= 6184));
+        if (i == 3731) {
+            const auto &room = s.room();
+            CHECK(room.address.area == 3 && room.underwater && room.bloopers.size() == 7);
+            CHECK(std::ranges::count(room.bloopers, true, &Course::BlooperSpawn::followFacing) == 3);
+        }
+        if (i == 4450) {
+            CHECK(s.room().address.area == 3 && s.player.column() == 689 && s.player.row() == 487);
+        }
+        if (i == 5763) {
+            CHECK(s.room().address.area == 2 && s.player.column() == 2447 && s.player.row() == 454);
+        }
+    }
+    CHECK(s.room().address.area == 1 && s.room().viewId == 1 && s.atCheckpoint());
+    CHECK(s.coins == 50 && s.goal.points == 200 && s.goal.timeBonus == 18850);
+}
+
+static void bombPassageRoute(const Cartridge &cart) {
+    Level level(cart, {4, 5, 1});
+    Stage s(level);
+    for (unsigned i = 0; i < bombPassageTicks; ++i) {
+        s.step(bombPassage(i));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (i + 1 == bombPassageTicks));
+        CHECK(s.starCoinMask == (i < 3408 ? 0 : 4));
+        CHECK(s.transfers == unsigned(i >= 188) + unsigned(i >= 2859) + unsigned(i >= 3887) + unsigned(i >= 4222));
+        if (i == 2438 || i == 2728) {
+            CHECK(s.room().address.area == 2 && s.stomps == 3);
+            CHECK(s.room().terrain.cells[29][236] == (i == 2438 ? 0x1b : 0));
+        }
+        if (i == 3135 || i == 3408) {
+            CHECK(s.room().address.area == 3 && s.stomps == 4);
+            CHECK(s.room().terrain.cells[11][12] == (i == 3135 ? 0x1b : 0));
+        }
+    }
+    CHECK(s.room().address.area == 1 && !s.room().viewId && s.atCheckpoint());
+    CHECK(s.coins == 1 && s.goal.points == 800 && s.goal.timeBonus == 15850);
+}
+
 static Address bombBridgesRoute(const Cartridge &cart) {
     Level level(cart, {4, 5, 1});
     auto &start = level.start();
@@ -16603,6 +16667,8 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(cloudClimbRoute(cart));
     clears.push_back(eelCrossingRoute(cart));
     clears.push_back(wigglerTrailRoute(cart));
+    lagoonStarsRoute(cart);
+    bombPassageRoute(cart);
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
     clears.push_back(thunderCastleRoute(cart));

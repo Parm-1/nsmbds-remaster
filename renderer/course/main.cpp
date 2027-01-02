@@ -2,6 +2,7 @@
 #include "progress.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "mini_haunt.hpp"
 #include "mini_maze.hpp"
@@ -142,6 +143,7 @@ constexpr Route routes[] = {
     {"surge", Controls::surge, Controls::surgeTicks, "3-3"},
     {"surge-run", Controls::surgeRun, Controls::surgeRunTicks, "1-1", 18},
     {"lagoon", Controls::lagoon, Controls::lagoonTicks, "3-3"},
+    {"lagoon-stars", native::lagoonStars, native::lagoonStarsTicks, "3-3"},
     {"lagoon-run", Controls::lagoonRun, Controls::lagoonRunTicks, "1-1", 18},
     {"manor", Controls::manor, Controls::manorTicks, "5-8"},
     {"manor-stars", native::manorStars, native::manorStarsTicks, "5-8"},
@@ -174,6 +176,7 @@ constexpr Route routes[] = {
     {"cloud-climb", Controls::cloudClimb, Controls::cloudClimbTicks, "4-2"},
     {"eel-crossing", Controls::eelCrossing, Controls::eelCrossingTicks, "4-3"},
     {"wiggler-trail", Controls::wigglerTrail, Controls::wigglerTrailTicks, "4-4"},
+    {"bomb-passage", native::bombPassage, native::bombPassageTicks, "4-5"},
     {"bomb-bridges", Controls::bombBridges, Controls::bombBridgesTicks, "4-5"},
     {"deep-swamp", Controls::deepSwamp, Controls::deepSwampTicks, "4-6"},
     {"mini-battery", native::miniBattery, native::miniBatteryTicks, "7-5", 0, native::Form::Small,
@@ -362,7 +365,7 @@ struct Options {
                         "mummy-run, shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
                         "treetops-run, skyway, skyway-secret, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
                         "loft, loft-run, tower3, tower3-run, reef, reef-run, coral, coral-run, surge, surge-run, "
-                        "lagoon, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
+                        "lagoon, lagoon-stars, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
                         "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, skipper, skipper-run, snow, "
                         "snow-run, frost, frost-secret, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-secret, manor-stars, manor-run, caps, "
@@ -370,7 +373,7 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
-                        "sand-spin, sand-stars, swing-path, swamp-ride, swamp-secret, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, "
+                        "sand-spin, sand-stars, swing-path, swamp-ride, swamp-secret, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, bomb-passage, "
                         "deep-swamp, bomb-battery, mini-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, mini-haunt, "
                         "finger-house, "
                         "finger-house-secret, sky-pipes, "
@@ -566,7 +569,7 @@ struct Options {
                        "tomb-run|mummy|mini-pipe|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|"
                        "coast|coast-run|"
                        "treetops|treetops-run|skyway|skyway-secret|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
-                       "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-"
+                       "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-stars|lagoon-"
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
                        "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-secret|frost-run|glide|glide-run|tower5|"
@@ -577,7 +580,7 @@ struct Options {
                        "moray-run|scuttle|mini-scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-toss|balance-run|"
                        "volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"
-                       "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|bomb-battery|mini-battery|bomb-battery-secret|stone-"
+                       "eel-crossing|wiggler-trail|bomb-bridges|bomb-passage|deep-swamp|bomb-battery|mini-battery|bomb-battery-secret|stone-"
                        "thunder-castle|tower|frame-tower|swing-castle|turntable-house|mini-haunt|finger-house|finger-house-secret|"
                        "sky-pipes|wave-"
                        "ride|steer|"

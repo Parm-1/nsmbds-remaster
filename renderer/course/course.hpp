@@ -973,7 +973,12 @@ struct Course {
     };
     std::vector<Balloon> balloons;
     std::vector<Spawn> turntables;
-    std::vector<Spawn> bloopers, kelp, boos, pumpkins, broozers, crows;
+    struct BlooperSpawn {
+        int x, y;
+        bool followFacing = false;
+    };
+    std::vector<BlooperSpawn> bloopers;
+    std::vector<Spawn> kelp, boos, pumpkins, broozers, crows;
     // Local mouth translation at each half frame of the bite clip.
     std::vector<std::array<int, 3>> bitePath;
     static constexpr unsigned fishPerZone = 2;

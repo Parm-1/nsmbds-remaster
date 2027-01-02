@@ -1050,6 +1050,25 @@ for name, inputs, position, collected, stomps, view, transfers in (
             continue
         raise AssertionError(f'Accepted incorrect {key} for {name}')
 
+lagoon_stars = route('lagoon-stars')
+bomb_passage = route('bomb-passage')
+assert lagoon_stars[:3450] == lagoon[:3450] and lagoon_stars[6303:] == lagoon[4195:]
+assert bomb_passage[:1922] == bomb_bridges[:1922] and bomb_passage[4327:] == bomb_bridges[2351:]
+for name, course, position, coins, stomps, view, mask, count, points, bonus in (
+        ('lagoon-stars', '3-3', '760,224', '50', '0', '1', '7', '3', '200', '18850'),
+        ('bomb-passage', '4-5', '648,736', '1', '4', '0', '4', '1', '800', '15850')):
+    result = dict(player=position, coins=coins, stomps=stomps, deaths='0', form='small', bonus_lives='0',
+                  final_course=course, final_area='1', final_view=view, cleared='1', checkpoint='1',
+                  star_mask=mask, total_star_coins=count, pipes='4', doors='0', side_exits='0',
+                  goal_points=points, goal_one_up='0', seconds='0', time_bonus=bonus)
+    assert check_course_result(name, result)[-1] == bonus
+    for field in result:
+        try:
+            check_course_result(name, dict(result, **{field: 'wrong'}))
+        except SystemExit:
+            continue
+        raise AssertionError(f'Accepted incorrect {field} for {name}')
+
 stone_tower = route('stone-tower')
 assert stone_tower == route('stone-tower', '--course', '7-10')
 result = dict(player='416,464', coins='5', stomps='3', deaths='0', form='small', bonus_lives='0',
@@ -1516,6 +1535,8 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('coral', '3-3', 1760, coral),
                                     ('surge', '3-3', 2304, surge),
                                     ('lagoon', '3-3', 4767, lagoon),
+                                    ('lagoon-stars', '3-3', 6875, lagoon_stars),
+                                    ('bomb-passage', '4-5', 5071, bomb_passage),
                                     ('foyer', '3-7', 408, foyer),
                                     ('stairs', '3-7', 1047, stairs),
                                     ('parlor', '3-7', 2080, parlor),
@@ -1634,7 +1655,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (reef, 0x44f9ee69), (reef_run, 0x807b112b),
                        (coral, 0x7566bac8), (coral_run, 0x8b6a80aa),
                        (surge, 0x00802f68), (surge_run, 0x6530278a),
-                       (lagoon, 0x1d65b338), (lagoon_run, 0x7563ed82),
+                       (lagoon_stars, 0x017ca884), (lagoon, 0x1d65b338), (lagoon_run, 0x7563ed82),
                        (foyer, 0x3ce0cae9), (foyer_run, 0x70c82dae),
                        (stairs, 0x02375861), (stairs_run, 0x58c0a070),
                        (parlor, 0xecc8979b), (parlor_run, 0xb93edf6c),
@@ -1667,7 +1688,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (cloud_climb, 0xf5477cc6),
                        (eel_crossing, 0xac9f03bb),
                        (wiggler_trail, 0x81077888),
-                       (bomb_bridges, 0x51f9a54f),
+                       (bomb_bridges, 0x51f9a54f), (bomb_passage, 0x0089f7d2),
                        (deep_swamp, 0xc25e612d),
                        (sky_vine, 0x9ac708b7),
                        (sky_secret, 0x336ec63),

@@ -2963,6 +2963,15 @@ The clear covers one route. Separate tests check the Mini pipe contacts. The ful
 
 ### World 4-5 Bob-ombs and drawbridges
 
+For the third Star Coin, use `--play --route bomb-passage`. Stop on the bridge below the last ceiling pipe. Catch a falling Bob-omb and set it on the bricks above the floor pipe. Jump away from the blast. When the bridge opens, drop through and hold Down. In the side room, drop a second Bob-omb beside the left wall of the brick enclosure. Jump clear and use the opening to reach the Star Coin. Leave through the ceiling pipe on the right.
+
+This replay starts in Small form and clears with four pipe transfers, four stomps, one regular coin and no deaths in 5,071 updates. It skips the first two Star Coins.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route bomb-passage --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-bomb-passage "$rom" --scale 4 --compact
+```
+
 Use `--play --course 4-5` to start outside the cave. Hold Right to enter the pipe. Stomp the Bob-omb coming out of the first ceiling pipe, hold Run to pick it up and stop next to the breakable wall. Release Run while standing still, then get clear before the fuse runs out. Past the checkpoint, cross the six drawbridges and take the right-facing passage back to the flag.
 
 ```sh
@@ -3369,6 +3378,16 @@ build/linux/course/g3_course --rom "$rom" --play --headless --route haunt-run --
 ```
 
 ### World 3-3 underwater entrance
+
+For a three-coin clear, use `--play --route lagoon-stars`. The replay follows `lagoon` through the switch. Hold Down at the pipe just past the lower passage to reach the Blooper room. Stay low, swim over the two ridges and drop to the second Star Coin in the bottom right. Swim left of the overhang and turn back toward the ceiling pipe. In the main reef, dive between the opposing jets for the last coin and return to the beach.
+
+The side room has seven single Bloopers. Three copy the player’s facing when starting a rise. The others aim toward the player and choose a random direction on every third rise. This follows [Gesso::AdvanceRise](../../src/ov025/gesso.cpp). The player’s head height is approximate. Segmented and event-triggered Bloopers remain unsupported. The replay clears with 50 coins, three Star Coins and no deaths in 6,875 updates.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route lagoon-stars --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-lagoon-stars "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --route lagoon-stars --compare-redraw --runs 3
+```
 
 Start at the beach with `--play --course 3-3`. Jump across the pool, stand on the green pipe and hold Down. Tap Jump to swim beneath the first Blooper. The `reef` replay stops at the first sign. The `coral` replay follows the same opening inputs, swims above the Cheep Cheeps and dives into the shaft. Turn left as you sink and swim back under the wall for the first Star Coin. To follow `surge`, walk right along the floor until the Blooper rises. Tap Jump to climb the shaft and swim right above the checkpoint. For `lagoon`, turn back, drop to the blue switch and press it from above. Swim right along the lower passage. Hold Up under the ceiling pipe, then run and jump to the flag. Each `-run` variant starts in World 1-1 and carries your counters through the tower.
 

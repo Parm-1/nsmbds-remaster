@@ -4549,10 +4549,15 @@ void Stage::moveBlooper(Blooper &b) {
                     swimming ? 9 * unit + (player.vy > 0 ? 5 : 1) * unit / 8 : 10 * unit + (player.vx ? 0 : unit / 2);
             }
             if (distance < head + 24 * unit || (!b.riseTimer && std::abs(distance) < 48 * unit)) {
-                bool left = player.x < p.x;
-                if (++b.rises == 3) {
-                    b.rises = 0;
-                    left = underwaterRandom.choose(2);
+                // Gesso::AdvanceRise samples facing at the start of each
+                // ascent. Only the tracking variant draws a random third turn.
+                bool left = facing < 0;
+                if (!course->bloopers[b.source].followFacing) {
+                    left = player.x < p.x;
+                    if (++b.rises == 3) {
+                        b.rises = 0;
+                        left = underwaterRandom.choose(2);
+                    }
                 }
                 b.targetX = left ? -peak : peak;
                 b.motion = Blooper::Rise;

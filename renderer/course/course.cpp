@@ -1445,8 +1445,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Single, initially visible Gesso. Flag-triggered groups and
         // the two segmented variants use different creation rules.
-        if (c.reefCourse() && address.area == 2 && kind == 0xd3 && !word(entry, 6) && !dword(entry, 8)) {
-            c.bloopers.push_back({x + 8, y + 8});
+        if (c.reefCourse() && kind == 0xd3 && !word(entry, 6) && dword(entry, 8) <= 1) {
+            c.bloopers.push_back({x + 8, y + 8, bool(dword(entry, 8))});
         }
         // Placed Pukupuku and BigPukupuku. Chasers, trail fish
         // and schools have different creation parameters.
@@ -2474,7 +2474,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     std::ranges::sort(c.whirlpools, {}, &Course::WhirlpoolSpawn::x);
     std::ranges::sort(c.fish, {}, &Course::FishSpawn::x);
-    std::ranges::sort(c.bloopers, {}, &Course::Spawn::x);
+    std::ranges::sort(c.bloopers, {}, &Course::BlooperSpawn::x);
     std::ranges::sort(c.kelp, {}, &Course::Spawn::x);
     if (!c.chomps.empty()) {
         std::ranges::sort(c.chomps, {}, &Course::Spawn::x);

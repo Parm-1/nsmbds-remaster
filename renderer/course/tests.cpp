@@ -2,6 +2,7 @@
 #include "course_session.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "mini_haunt.hpp"
 #include "mini_maze.hpp"
@@ -2938,7 +2939,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool skyVine = skySecret || mode == "--verify-sky-vine";
     bool vineWheels = mode == "--verify-vine-wheels";
     bool deepSwamp = mode == "--verify-deep-swamp";
-    bool bombBridges = mode == "--verify-bomb-bridges";
+    bool bombPassageMode = mode == "--verify-bomb-passage";
+    bool bombBridges = bombPassageMode || mode == "--verify-bomb-bridges";
     bool wigglerTrail = mode == "--verify-wiggler-trail";
     bool brickRun = mode == "--verify-brick-run";
     bool vineRoom = mode == "--verify-pulse-caps-stars";
@@ -3007,7 +3009,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool parlor = pumpkin || mode == "--verify-parlor" || mode == "--verify-parlor-run";
     bool stairs = parlor || mode == "--verify-stairs" || mode == "--verify-stairs-run";
     bool foyer = stairs || mode == "--verify-foyer" || mode == "--verify-foyer-run";
-    bool lagoon = foyer || mode == "--verify-lagoon" || mode == "--verify-lagoon-run";
+    bool lagoonStarsMode = mode == "--verify-lagoon-stars";
+    bool lagoon = lagoonStarsMode || foyer || mode == "--verify-lagoon" || mode == "--verify-lagoon-run";
     bool surge = lagoon || mode == "--verify-surge" || mode == "--verify-surge-run";
     bool coral = surge || mode == "--verify-coral" || mode == "--verify-coral-run";
     bool reef = coral || mode == "--verify-reef" || mode == "--verify-reef-run";
@@ -3590,6 +3593,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (deepSwamp) {
         ticks = Controls::deepSwampTicks;
         controls = Controls::deepSwamp;
+    } else if (lagoonStarsMode) {
+        ticks = lagoonStarsTicks;
+        controls = lagoonStars;
+    } else if (bombPassageMode) {
+        ticks = bombPassageTicks;
+        controls = bombPassage;
     } else if (bombBridges) {
         ticks = Controls::bombBridgesTicks;
         controls = Controls::bombBridges;
@@ -3906,6 +3915,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 3 && !stage.sideExits);
         CHECK(stage.starCoinMask == 7 && stage.coins == 27 && stage.stomps == 4);
         CHECK(stage.player.column() == 1560 && stage.player.row() == 240);
+    } else if (bombPassageMode) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && stage.transfers == 4);
+        CHECK(stage.starCoinMask == 4 && stage.coins == 1 && stage.stomps == 4 && stage.goal.timeBonus == 15850);
     } else if (bombBridges) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 2 && !stage.sideExits);
@@ -4289,6 +4301,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.ticks == 407 && stage.remainingFixed() == 1600956 && !stage.deaths && !stage.starCoinMask);
         CHECK(stage.coins == (fenceRun ? 9u : 0u) && stage.extraLives == (fenceRun ? 4u : 0u));
         CHECK(stage.completedStars == (fenceRun ? 16u : 0u) && stage.sandButtons.front().remaining == 364);
+    } else if (lagoonStarsMode) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && stage.transfers == 4);
+        CHECK(stage.starCoinMask == 7 && stage.coins == 50 && !stage.stomps && stage.goal.timeBonus == 18850);
     } else if (lagoon) {
         CHECK(stage.cleared() && stage.room().reefCourse() && stage.room().address.area == 1 && stage.atCheckpoint());
         CHECK(stage.player.x == 760 * Body::unit && stage.player.y == 224 * Body::unit && !stage.swimming);
@@ -4831,6 +4846,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-surge",
     "--verify-surge-run",
     "--verify-lagoon",
+    "--verify-lagoon-stars",
     "--verify-lagoon-run",
     "--verify-foyer",
     "--verify-foyer-run",
@@ -4884,6 +4900,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-vine-wheels",
     "--verify-deep-swamp",
     "--verify-bomb-bridges",
+    "--verify-bomb-passage",
     "--verify-wiggler-trail",
     "--verify-brick-run",
     "--verify-pulse-caps-stars",
