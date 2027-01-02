@@ -757,6 +757,8 @@ void Stage::place(const Course::Entrance *entry) {
     ledge = {};
     jumpStage = jumpChain = turnTicks = turned = 0;
     dunes.assign(course->dunes.size(), Dune{roomRules.battery});
+    dipFloor.assign(course->dippingSurface ? course->dippingSurface->count : 0, {});
+    dip = {};
     sandButtons.assign(course->sandSwitches.size(), {});
     fingerAngles.assign(course->fingers.size(), 0);
     if (course->mirrorChamber() || course->burnerHall()) {
@@ -1051,7 +1053,7 @@ void Stage::place(const Course::Entrance *entry) {
                               !course->wigglers.empty() || course->hasBombs() || !ceilingSpinies.empty() ||
                               !drawbridges.empty();
     roomRules.lavaOrSwitches = course->lava || course->ring || !toggles.empty();
-    roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
+    roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty() || !dipFloor.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse() || course->dryHall());
     roomRules.chute = roomRules.sewer || course->redSwitch;
     roomRules.sewerActors = !barrels.empty() || roomRules.chute || !course->beetles.empty() || !swoopers.empty() ||
@@ -1781,6 +1783,63 @@ void Stage::advanceStairs(bool raised) {
         setStairs(raised, stairs.step);
     } else if (stairs.step != (raised ? 0u : 3u) && ++stairs.age >= course->stairs.duration[stairs.step]) {
         setStairs(raised, raised ? stairs.step - 1 : stairs.step + 1);
+    }
+}
+
+// ov118 DippingSurface. A pound drives the nearest pair of segments
+// down together. Their rebound clocks continue independently thereafter.
+void Stage::advanceDippingSurface(const Body &before, bool diving) {
+    const auto &surface = *course->dippingSurface;
+    const int left = surface.x * unit, top = surface.y * unit;
+    const int count = int(dipFloor.size());
+    const int previous = (before.x - left) >> 16;
+    auto inside = [count](int i) { return unsigned(i) < unsigned(count); };
+    int oldFloor = inside(previous) ? top + dipFloor[previous].depth : top;
+    int gap = dip.target - dip.depth;
+    if (gap > 0) {
+        // Mirror the arithmetic shift of the negative gap in Dip::AdvanceEaseToLowestY.
+        dip.depth += std::min({gap, 0x2000, ((gap + 7) >> 3) + 0x200});
+    }
+    for (int i = 0; i < count; ++i) {
+        auto &s = dipFloor[i];
+        if (s.hold) {
+            --s.hold;
+            s.depth = std::max(0, s.depth - 0x200);
+        } else if (s.depth) {
+            s.rise = std::min(0x2800, s.rise + 0x500);
+            s.depth = std::max(0, s.depth - std::min(s.rise, (s.depth >> 4) + 0x200));
+        }
+        if (gap > 0 && (i == dip.first || i == dip.first + 1)) {
+            s = {std::max(s.depth, dip.depth), 0x200, 0x60};
+        }
+    }
+
+    auto &p = player;
+    int index = (p.x - left) >> 16;
+    if (!inside(index)) {
+        return;
+    }
+    // Keep a rider in the trough until a jump clears the adjacent wall.
+    // Walking off a higher lip still starts a normal fall.
+    if (previous != index && inside(previous) && before.y > top + dipFloor[index].depth) {
+        p.x = left + (index > previous ? index * tileSize - 1 : previous * tileSize);
+        p.vx = 0;
+        index = previous;
+    }
+    int floor = top + dipFloor[index].depth;
+    bool carried = before.grounded && before.y == oldFloor && previous == index;
+    // The room can have a solid tile floor above the maximum dip depth.
+    if (before.vy < 0 || (p.grounded && p.y < floor) ||
+        (!carried && (before.y > std::max(oldFloor, floor) || p.y < floor))) {
+        return;
+    }
+    p.y = floor;
+    p.vy = 2 * unit;
+    p.grounded = true;
+    if (diving && gap <= 0) {
+        dip.first = (p.x - left - 0x8800) >> 16;
+        dip.depth = floor - top;
+        dip.target = std::min(dip.depth + 32 * unit, (int(surface.depth) - 8) * unit);
     }
 }
 
@@ -17171,6 +17230,9 @@ void Stage::step(Controls input) {
         startFall = true;
     }
     if (roomRules.timedTerrain) {
+        if (!dipFloor.empty()) {
+            advanceDippingSurface(before, diving);
+        }
         if ((diving || spin.diving) && p.grounded && !course->blueTiles.empty()) {
             for (size_t i = 0; i < sandButtons.size(); ++i) {
                 auto at = course->sandSwitches[i];

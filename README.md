@@ -92,7 +92,7 @@ To play the tower, use `--play --course 3-8`. Launch from the middle pipe, hold 
 
 In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The route collects four coins and takes the overhead pipe back to dry land. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
 
-Starting from area 1 loads all 268 views. Native gameplay tests exercise 258 of them. The remaining ten are in cartridge slots 3-1, 3-2, 3-8, 4-8, 7-4, 7-9 and 8-12. Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
+Starting from area 1 loads all 268 views. Native gameplay tests exercise 259 of them. The remaining nine are in cartridge slots 3-1, 3-2, 3-8, 4-8, 7-4, 7-9 and 8-12. Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
 
 ### Required ROM
 
@@ -294,6 +294,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`sky-vine`](renderer/course/README.md#world-7-6-vine-and-clouds) | World 7-6 cloud ride, pipe room and normal flag with all three Star Coins | 4,683 |
 | [`sky-vine-secret`](renderer/course/README.md#world-7-6-vine-and-clouds) | World 7-6 ceiling pipe and secret flag | 3,358 |
 | [`finger-house`](renderer/course/README.md#world-7-ghost-house) | World 7 Ghost House, normal exit and third Star Coin | 3,339 |
+| [`finger-dip`](renderer/course/README.md#upper-door-and-dipping-floor) | World 7 Ghost House, upper door and second and third Star Coins | 4,931 |
 | [`finger-house-secret`](renderer/course/README.md#world-7-ghost-house) | World 7 Ghost House, vine and secret exit | 2,896 |
 | [`sky-pipes`](renderer/course/README.md#world-7-a-pipe-maze) | World 7-A pipe paths, vertical cannon and growing block | 4,985 |
 | [`wave-ride`](renderer/course/README.md#world-7-3-giant-wiggler) | World 7-3 giant Wiggler, ceiling pipes and first two Star Coins | 6,614 |

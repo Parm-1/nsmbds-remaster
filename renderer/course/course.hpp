@@ -507,6 +507,11 @@ struct Course {
     }
     std::vector<Entrance> entrances;
     std::vector<Spawn> pipePoints;
+    struct DippingSurface {
+        int x, y;
+        unsigned count, depth;
+    };
+    std::optional<DippingSurface> dippingSurface;
     std::vector<Spawn> fingers;
     std::optional<Spawn> flyingSwitch;
     struct FlyingCoin : Spawn {

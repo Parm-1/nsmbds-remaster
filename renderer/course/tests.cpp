@@ -10,6 +10,7 @@
 #include "mini_striders.hpp"
 #include "cliff_routes.hpp"
 #include "mini_detours.hpp"
+#include "finger_dip.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
 #include "progress.hpp"
@@ -2930,7 +2931,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool tinyHaunt = mode == "--verify-mini-haunt";
     bool turntableHouse = tinyHaunt || mode == "--verify-turntable-house";
     bool fingerSecret = mode == "--verify-finger-house-secret";
-    bool fingerHouse = fingerSecret || mode == "--verify-finger-house";
+    bool dipRoom = mode == "--verify-finger-dip";
+    bool fingerHouse = dipRoom || fingerSecret || mode == "--verify-finger-house";
     bool skyPipes = mode == "--verify-sky-pipes";
     bool waveRide = mode == "--verify-wave-ride";
     bool steer = mode == "--verify-steer";
@@ -3588,8 +3590,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = Controls::turntableHouseTicks;
         controls = Controls::turntableHouse;
     } else if (fingerHouse) {
-        ticks = fingerSecret ? Controls::fingerSecretTicks : Controls::fingerHouseTicks;
-        controls = fingerSecret ? Controls::fingerSecret : Controls::fingerHouse;
+        ticks = dipRoom ? native::fingerDipTicks : fingerSecret ? Controls::fingerSecretTicks : Controls::fingerHouseTicks;
+        controls = dipRoom ? native::fingerDip : fingerSecret ? Controls::fingerSecret : Controls::fingerHouse;
     } else if (skyPipes) {
         ticks = Controls::skyPipesTicks;
         controls = Controls::skyPipes;
@@ -3889,11 +3891,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.player.column() == 1576 && stage.player.row() == 224 && stage.goal.timeBonus == 15300);
     } else if (fingerHouse) {
         CHECK(stage.cleared() && !stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
-        CHECK(stage.doors == 3 && !stage.transfers && !stage.stomps && stage.room().address.area == 3);
+        CHECK(stage.doors == (dipRoom ? 5u : 3u) && !stage.transfers && !stage.stomps && stage.room().address.area == 3);
         CHECK(stage.room().viewId == unsigned(fingerSecret) && stage.room().goal->secret == fingerSecret);
-        CHECK(stage.starCoinMask == (fingerSecret ? 0u : 4u) && stage.coins == (fingerSecret ? 1u : 8u));
+        CHECK(stage.starCoinMask == (dipRoom ? 6u : fingerSecret ? 0u : 4u));
+        CHECK(stage.coins == (dipRoom ? 14u : fingerSecret ? 1u : 8u));
         CHECK(stage.player.column() == (fingerSecret ? 1992 : 728) && stage.player.row() == 224);
-        CHECK(stage.goal.timeBonus == (fingerSecret ? 18050u : 17550u));
+        CHECK(stage.goal.timeBonus == (dipRoom ? 16150u : fingerSecret ? 18050u : 17550u));
     } else if (skyPipes) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
         CHECK(stage.room().viewId == 1 && stage.transfers == 10 && stage.starCoinMask == 3);
@@ -4965,6 +4968,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-mini-haunt",
     "--verify-turntable-house",
     "--verify-finger-house",
+    "--verify-finger-dip",
     "--verify-finger-house-secret",
     "--verify-sky-pipes",
     "--verify-wave-ride",

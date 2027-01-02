@@ -925,6 +925,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.stairs = {};
     c.doorBackgrounds.clear();
     c.fingers.clear();
+    c.dippingSurface.reset();
     c.flyingSwitch.reset();
     c.flyingCoin.reset();
     c.flyingRow.clear();
@@ -1096,6 +1097,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             } else if (kind == 0x122 && event == 1 && param == 0x10110004) {
                 c.flyingSwitch = {x + 8, y + 16};
                 c.sandSwitches.push_back({{x, y - 16, event}, false, true});
+            } else if (kind == 0x116 && !event && param < 256) {
+                // DippingSurface::TryInitOnCreate packs dimensions minus one.
+                c.dippingSurface = {x, y, (param & 15) + 1, ((param >> 4) + 1) * 16};
             } else if (kind == 0x109 && param == 1 && !event) {
                 c.fingers.push_back({x + 16, y + 16});
             } else if (kind == 0x44 && event == 1 && param == 0x10000602) {

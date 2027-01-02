@@ -1,6 +1,7 @@
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
 #include "mini_detours.hpp"
+#include "finger_dip.hpp"
 #include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "cloud_stars.hpp"
@@ -14796,6 +14797,58 @@ static Address fingerHouseRoute(const Cartridge &cart) {
         CHECK(s.player.column() == (secret ? 1992 : 728) && s.player.row() == 224);
         CHECK(s.goal.timeBonus == (secret ? 18050u : 17550u));
     }
+    // Enter the upper door from the hub without setting the player's position.
+    // The floor and its switch are local to the room, the Star Coin persists.
+    s.restart();
+    for (unsigned t = 0; t < fingerDipTicks; ++t) {
+        s.step(fingerDip(t));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == fingerDipTicks));
+        CHECK(s.starCoinMask == (t < 800 ? 0u : t < 3682 ? 2u : 6u));
+        auto actors = models.draw(s, s.camera());
+        for (const auto &actor : actors) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        if (t == 485) {
+            CHECK(s.room().viewId == 1 && s.dipFloor.size() == 14 && s.room().dippingSurface->depth == 144);
+            CHECK(s.player.row() == 896 && s.player.grounded);
+            CHECK(!actors.empty() && actors.back().translucent && !actors.back().curved && actors.back().anchor[2] == 224);
+        } else if (t == 623 || t == 624 || t == 653 || t == 654) {
+            int depth = t == 623 ? 0 : t == 624 ? 0x2000 : t == 653 ? 0x20000 : 0x1fe00;
+            CHECK(s.player.grounded && s.player.y == 896 * Body::unit + depth);
+            CHECK(s.dipFloor[0].depth == depth && s.dipFloor[1].depth == depth && !s.dipFloor[2].depth);
+            if (depth) {
+                CHECK(s.dipFloor[1].hold == (t == 654 ? 95 : 96));
+                CHECK(std::ranges::count_if(actors, [](auto &a) { return a.curved && a.translucent; }) == 3);
+                CHECK(actors.back().translucent && actors.back().anchor[2] == 184);
+            }
+        } else if (t == 970) {
+            CHECK(s.player.row() == 896 && std::ranges::all_of(s.dipFloor, [](auto &v) { return !v.depth; }));
+        } else if (t == 1350 || t == 1351) {
+            CHECK(s.sandButtons.front().remaining == 1890 - t && s.timedDoors == (t == 1351));
+        } else if (t == 1747) {
+            CHECK(&s.room() == &hub && s.dipFloor.empty() && !s.dip.target && s.doors == 2);
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.doors == 5 && s.coins == 14 && !s.alternateExit() && s.goal.timeBonus == 16150);
+
+    // A fifth pound can carry the surface below the solid tiles. Keep the
+    // player on the tiles until the rising floor picks them up again.
+    s.restart();
+    for (unsigned t = 0; t < 585; ++t) {
+        s.step(fingerDip(t));
+    }
+    for (unsigned t = 0; t < 375; ++t) {
+        bool jump = t % 75 < 10;
+        s.step({0, true, jump, jump ? 0 : 1});
+        CHECK(s.player.y <= 1008 * Body::unit && !s.dying());
+    }
+    CHECK(s.dipFloor[1].depth > 112 * Body::unit && s.player.row() == 1008);
+    for (unsigned t = 0; t < 180; ++t) {
+        s.step({});
+    }
+    CHECK(s.player.row() == 896 && !s.dying());
+
     // Take the lower return door instead of starting the lifts.
     s.restart();
     for (unsigned t = 0; t < 455; ++t) {

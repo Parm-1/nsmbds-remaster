@@ -962,6 +962,32 @@ struct Cache {
         return result;
     }
 
+    // DrawVertexStrip uses duplicate control points at every boundary.
+    // Bake the two half curves once. The vertex shader needs only the
+    // two depths meeting here, including the fixed zero at either wall.
+    g3::Actor dipStrip(unsigned depth, int first, int last, bool flat = false) {
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {}};
+        a.translucent = true;
+        if (!flat) {
+            a.curved = true;
+            a.effect = g3::Actor::Effect::Rope;
+        }
+        for (int i = first; i <= last; ++i) {
+            if (i != first) {
+                for (int offset : {-2, -1, 0, 0, -1, 1}) {
+                    indices.push_back(g3::Index(2 * (i - first) + offset));
+                }
+            }
+            float t = (i < 0 ? 4 + i : i) * 0.25f, u = 1 - t;
+            float x = flat ? float(i) : i * std::abs(i) * 0.5f;
+            vertices.push_back({{x, 0, 0, 0.5f * t * t}, 0.5f * u * u, 0.5f + u * t,
+                                WaveTexture::rgba5(0x3ff, 16), 0, 0});
+            vertices.push_back({{x, -float(depth), 0, 1}, 0, 0, WaveTexture::rgba5(0x210, 16), 0, 0});
+        }
+        return finish(a, base);
+    }
+
     g3::Actor surfaceStrip(Material material, unsigned length, bool bend = false, bool cloud = false) {
         unsigned base = vertices.size();
         g3::Actor actor{unsigned(indices.size()), 0, {}};
@@ -1679,7 +1705,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     bool hasPokeys = false, hasSpinies = false, cloudActors = false, pipeActors = false, chute = false, stairs = false,
          groundPlants = false;
     unsigned warpWorld = 0;
-    unsigned dunes = 0;
+    unsigned dunes = 0, dipDepth = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool railFrames = false;
     bool hasFlyingCoin = false, hasFingers = false, hasTurntables = false, hasBalloons = false;
@@ -1747,6 +1773,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             hasWeb |= bool(room->webs);
             hasBombs |= room->hasBombs();
             hasMega |= room->bombBattery() && room->address.area == 3;
+            if (room->dippingSurface) {
+                dipDepth = room->dippingSurface->depth;
+            }
             hasCeilingSpinies |= !room->ceilingSpinies.empty();
             hasDrawbridge |= !room->drawbridges.empty();
             hasRide |= !room->wavePath.empty();
@@ -1948,6 +1977,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                     room->turntables.size() + room->balloons.size() + room->fingers.size() + bool(room->flyingSwitch || room->flyingCoin) +
                     std::min<std::size_t>(room->flyingRow.size(), 23) +
                     3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    (room->dippingSurface ? room->dippingSurface->count + 1 : 0) +
                     bool(room->waterSwitch || room->redSwitch) + bool(room->upperWaterSwitch));
         }
     }
@@ -1965,6 +1995,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     auto headBank = Model::upload(gpu, headData, 0x8000, 0x2000);
     Model enemy(gpu, cart.file(FILE_ENEMY_KURIBO_NSBMD), 0, 0x10000, 0x4000);
     Cache cache;
+    if (dipDepth) {
+        dipArt = std::make_unique<DipArt>(DipArt{
+            cache.dipStrip(dipDepth, 0, 1, true), cache.dipStrip(dipDepth, 0, 4),
+            cache.dipStrip(dipDepth, -4, 4), cache.dipStrip(dipDepth, -4, 0)});
+    }
     // The seesaw ends at 0x17400. Use at most two 16x16 textures
     // from the gap so long linked runs still fit below the flags.
     if (roulette) {
@@ -7780,6 +7815,31 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             auto &draw = visible.emplace_back(whirlpool[(w.age / 2) % whirlpool.size()]);
             draw.anchor = {x, y, scale, 0.12f};
             draw.scaleY = scale;
+        }
+    }
+    // Adjacent untouched spans share one flat quad. Only the moving
+    // shoulders need the curved mesh and fixed-point instance values.
+    if (auto &floor = stage.room().dippingSurface) {
+        const auto &segments = stage.dipFloor;
+        float x = float(floor->x) - view.x, y = float(floor->y) - view.y;
+        const int n = int(segments.size());
+        auto depth = [&](int i) { return i < 0 || i >= n ? 0 : segments[i].depth; };
+        for (int i = 0; i <= n;) {
+            int left = depth(i - 1), right = depth(i);
+            if (!left && !right) {
+                int start = std::max(0, 16 * i - 8);
+                do {
+                    ++i;
+                } while (i <= n && !depth(i));
+                int end = std::min(16 * n, 16 * i - 8);
+                visible.emplace_back(dipArt->flat).anchor = {x + start, y, float(end - start), 0.08f};
+            } else {
+                auto &a = visible.emplace_back(i == 0 ? dipArt->left : i == n ? dipArt->right : dipArt->middle);
+                a.anchor = {x + 16 * i, y, 1, 0.08f};
+                a.scaleY = float(left);
+                a.paletteShift = unsigned(right);
+                ++i;
+            }
         }
     }
     // Blend last so the surface covers the player and submerged sprites.

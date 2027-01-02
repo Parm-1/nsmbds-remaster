@@ -6022,6 +6022,7 @@ class Stage {
     void swim(Controls input, bool pressed);
     void advanceWater(const Body &before);
     void advanceSand(const Body &before, bool lowering);
+    void advanceDippingSurface(const Body &before, bool diving);
     bool advanceChute(const Body &before, bool diving);
     void followChute(int oldY, const Body &before, bool gateContact);
     void crossSideExit(const Body &before);
@@ -6698,6 +6699,15 @@ public:
         int line(int localX, int *angle = nullptr, bool carried = false) const;
     };
     std::vector<Dune> dunes;
+    struct DipSegment {
+        int depth = 0, rise = 0x200;
+        unsigned hold = 0;
+    };
+    // Only the active room owns segment storage. Positive Y points down.
+    std::vector<DipSegment> dipFloor;
+    struct Dip {
+        int first = 0, depth = 0, target = 0;
+    } dip;
     struct Button {
         unsigned contacts = 0, remaining = 0;
         bool revealed = false, spent = false;

@@ -2546,16 +2546,26 @@ Both replays finish without a death. The CPU checks cover brick and vine changes
 
 Start with `--play --course 7-9`. Hit the switch brick under the middle door and step on the cap. Take the lower right door. Follow the pointing hands and jump under the invisible moving block to release another switch. Step on it, ride the platforms on the right and enter the upper door.
 
-Both replays press the P Switch on update 1,493. For the normal exit, run right across the temporary bricks and go past the door for the third Star Coin. Double back on the lower floor to leave. For the secret exit, turn left, hit the vine brick and climb to the high door.
+The two direct replays press the P Switch on update 1,493. For the normal exit, run right across the temporary bricks and go past the door for the third Star Coin. Double back on the lower floor to leave. For the secret exit, turn left, hit the vine brick and climb to the high door.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route finger-house --frames 3339 --window-height 720 --scale 4
 build/linux/course/g3_course --rom "$rom" --play --route finger-house-secret --frames 2896 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route finger-dip --frames 4931 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-finger-dip "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-finger-house "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-finger-house-secret "$rom" --scale 4 --compact
 ```
 
-The loader resolves the five entrances from their actor records. The first switch stays pressed on return to the hall. The P Switch changes only the affected cells when it turns on or off. Both routes clear without a death. The optional rooms with dipping and wave platforms, the first two Star Coins, animation blending and exact DS timing still need work.
+The loader resolves the five entrances from their actor records. The first switch stays pressed on return to the hall. The P Switch changes only the affected cells when it turns on or off. All three routes clear without a death. The wave platform room, first Star Coin, animation blending and exact DS timing still need work.
+
+#### Upper door and dipping floor
+
+Take the upper middle door after pressing the switch in the hall. The yellow floor holds the player above the second Star Coin. Jump and press Down three times in succession near the left edge. Ride the floor back up and cross to the buried switch on the right. Four more ground pounds expose it. Return through the door on the left before the timer expires. The `finger-dip` replay then joins the normal route and takes the second and third Star Coins through five doors to the flag.
+
+The [dipping floor](../../src/ov118/dipping_surface.cpp) has fourteen 16-pixel sections in this room. A ground pound depresses two adjacent sections by up to 32 pixels. Their slow rebound lasts 96 updates before accelerating. Collision uses fixed-point heights and keeps the player above solid tiles. The port approximates horizontal contact with the player's foot position.
+
+The [Vulkan vertex shader](../shaders/actor.vert) reconstructs the [curved strip](../../src/ov118/w_turntable.cpp) from pairs of heights. The mesh stores the quadratic weights, bottom edge and two vertex colors. Contiguous untouched portions use a single quad. This keeps the vertices resident and updates only the instances for moving sections.
 
 ### World 7-A pipe maze
 
