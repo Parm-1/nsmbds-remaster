@@ -4,6 +4,7 @@
 #include "mini_pipe.hpp"
 #include "mini_haunt.hpp"
 #include "mini_sky.hpp"
+#include "shell_passage.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
@@ -40,6 +41,7 @@ struct Route {
     std::string_view start{};
     unsigned exits = 0;
     native::Form form = native::Form::Small;
+    unsigned releaseShell = ~0u;
 };
 constexpr Route routes[] = {
     {"run", Controls::benchmark, 450},
@@ -60,6 +62,8 @@ constexpr Route routes[] = {
     {"ascent", Controls::ascent, Controls::ascentTicks, "1-1", 3},
     {"vault", Controls::vault, Controls::vaultTicks, "1-1", 3},
     {"spire", Controls::spire, Controls::spireTicks, "1-1", 3},
+    {"shell-passage", native::shellPassage, native::shellPassageTicks, "1-7", 0, native::Form::Small,
+     native::shellReleaseTick},
     {"tower-passage", native::towerPassage, native::towerPassageTicks, "1-7"},
     {"walls", Controls::walls, Controls::wallsTicks, "1-7"},
     {"duel", Controls::duel, Controls::duelTicks, "1-1", 3},
@@ -294,7 +298,7 @@ struct Options {
     std::optional<unsigned> entrance;
     unsigned frames = 0, scale = 1;
     bool play = false, collision = false, fullscreen = false, headless = false, timestamps = false;
-    bool courseSelected = false;
+    bool courseSelected = false, shellReserve = false;
     Options(int argc, char **argv) {
         for (int i = 1; i < argc; ++i) {
             std::string_view key = argv[i];
@@ -306,6 +310,8 @@ struct Options {
             };
             if (key == "--rom") {
                 rom = value();
+            } else if (key == "--shell-reserve") {
+                shellReserve = true;
             } else if (key == "--progress") {
                 if (progress) {
                     throw std::invalid_argument("Choose one --progress file");
@@ -328,7 +334,7 @@ struct Options {
                     throw std::invalid_argument(
                         "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
                         "finish, fire, stars, relay, relay-secret, canopy, summit, tower, ascent, vault, spire, "
-                        "walls, tower-passage, duel, ridge, ridge-stars, sky, castle, castle-clear, hall, bridge, "
+                        "walls, tower-passage, shell-passage, duel, ridge, ridge-stars, sky, castle, castle-clear, hall, bridge, "
                         "castle-stars, desert, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, mini-oasis, "
                         "oasis-run, wheels, wheel-bonus, wheels-run, blocks, blocks-run, drift, drift-run, "
@@ -520,7 +526,7 @@ struct Options {
                 }
             } else if (key == "--help") {
                 std::cout
-                    << "g3_course --rom GAME.nds [--play] [--progress FILE] [--scale N] [--course WORLD-COURSE-AREA] "
+                    << "g3_course --rom GAME.nds [--play] [--shell-reserve] [--progress FILE] [--scale N] [--course WORLD-COURSE-AREA] "
                        "[--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|joined|split|off] "
@@ -533,7 +539,7 @@ struct Options {
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|relay-secret|canopy|summit|"
                        "tower|ascent|vault|"
-                       "spire|walls|tower-passage|duel|ridge|ridge-stars|sky|castle|castle-clear|hall|bridge|castle-stars|"
+                       "spire|walls|tower-passage|shell-passage|duel|ridge|ridge-stars|sky|castle|castle-clear|hall|bridge|castle-stars|"
                        "desert|dunes|cloud|cloud-stars|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-secret|drain-run|"
                        "oasis|mini-oasis|oasis-run|"
                        "wheels|wheel-bonus|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
@@ -586,6 +592,7 @@ struct Options {
                        "g3_course --print-inputs --route NAME [--frames N]\n"
                        "Press M to choose a course. Tab switches between the list and route map.\n"
                        "--progress FILE saves clears and Star Coin purchases. --course overrides the start.\n"
+                       "--shell-reserve starts practice with a Blue Shell in stock. Use a fresh progress file.\n"
                        "During interactive play press R to release the item between the counters.\n";
                 std::exit(0);
             } else {
@@ -595,6 +602,9 @@ struct Options {
         if (progress && (!*progress || !play || headless || route || printInputs || frames || entrance ||
                          address.area != 1)) {
             throw std::invalid_argument("--progress FILE requires interactive --play at a course entrance");
+        }
+        if (shellReserve && (!play || headless || route || frames || entrance || address.area != 1)) {
+            throw std::invalid_argument("--shell-reserve requires interactive --play at a course entrance");
         }
         if (printInputs && !route) {
             throw std::invalid_argument("--print-inputs requires --route");
@@ -795,6 +805,10 @@ int main(int argc, char **argv) try {
             opt.address = progress->saved()->next;
         }
     }
+    bool practice = opt.shellReserve || (opt.route && opt.route->releaseShell != ~0u);
+    if (practice && progress && progress->saved()) {
+        throw std::invalid_argument("--shell-reserve needs a fresh start. Omit it to resume saved progress");
+    }
     auto level = std::make_unique<native::Level>(*cart, opt.address, opt.entrance, opt.play);
     if (opt.play && opt.route) {
         level->preloadNext(*cart, opt.route->exits);
@@ -821,12 +835,18 @@ int main(int argc, char **argv) try {
     renderer.loadTerrain(course->terrain, opt.atlas);
     std::unique_ptr<native::CourseSession> session;
     if (opt.play) {
-        session = std::make_unique<native::CourseSession>(*cart, renderer, std::move(level), live);
+        bool shell = practice || (progress && progress->saved() &&
+                                  (progress->saved()->form == native::Form::Shell ||
+                                   progress->saved()->reserve == native::Reward::Shell));
+        session = std::make_unique<native::CourseSession>(*cart, renderer, std::move(level), live, shell);
     }
     auto *stage = session ? &session->stage : nullptr;
     if (progress && progress->saved()) {
         progress->saved()->restore(*stage);
         std::cout << "progress=loaded total_star_coins=" << stage->totalStars() << '\n';
+    }
+    if (practice) {
+        native::CourseProgress{.reserve = native::Reward::Shell}.restore(*stage);
     }
     if (opt.route && opt.route->form != native::Form::Small) {
         native::CourseProgress{.form = opt.route->form}.restore(*stage);
@@ -1028,6 +1048,9 @@ int main(int argc, char **argv) try {
                 stage->advance();
             }
             bool wasClear = stage->cleared();
+            if (opt.route && frames == opt.route->releaseShell && !stage->useReserve()) {
+                throw std::logic_error("Cannot release the Blue Shell in the passage");
+            }
             stage->step(input);
             if (window && !wasClear && stage->cleared() && !opt.frames) {
                 finish();
@@ -1185,6 +1208,7 @@ int main(int argc, char **argv) try {
         }
         if (stage) {
             auto form = stage->form == native::Form::Mini    ? "mini"
+                        : stage->form == native::Form::Shell ? "shell"
                         : stage->form == native::Form::Fire  ? "fire"
                         : stage->form == native::Form::Super ? "super"
                                                              : "small";

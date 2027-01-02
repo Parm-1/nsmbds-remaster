@@ -4,6 +4,7 @@
 #include "mini_pipe.hpp"
 #include "mini_haunt.hpp"
 #include "mini_sky.hpp"
+#include "shell_passage.hpp"
 #include "../tests/check.hpp"
 #include <iostream>
 #include <memory>
@@ -649,7 +650,50 @@ void miniHauntCourse(const Cartridge &cart, CourseProgress saved) {
     std::cout << "mini_haunt=4-8 secret=1 next=4-11 ticks=" << miniHauntTicks << '\n';
 }
 
+void shellPassageCourse(const Cartridge &cart) {
+    Level tower(cart, {1, 7, 1});
+    Stage s(tower);
+    CourseProgress saved{.reserve = Reward::Shell};
+    saved.restore(s);
+    for (unsigned t = 0; t < shellPassageTicks; ++t) {
+        if (t == shellReleaseTick) {
+            CHECK(s.room().viewId == 2 && s.storedPower() == Reward::Shell);
+            CHECK(s.useReserve() && !s.useReserve());
+        }
+        s.step(shellPassage(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == shellPassageTicks));
+        CHECK(s.form == (t < 3211 ? Form::Small : Form::Shell));
+        if (t == 3350) {
+            CHECK(s.blueShell.active && s.crouched && s.player.vx == Stage::BlueShell::speed);
+            auto release = s;
+            release.step({1, false});
+            CHECK(!release.blueShell.active && !release.crouched);
+        } else if (t == 3361 || t == 3415 || t == 3481 || t == 3623) {
+            CHECK(s.blueShell.active && s.player.vx == -Stage::BlueShell::speed);
+            CHECK(s.player.column() == (t == 3361 ? 1016 : t == 3415 ? 1032 : t == 3481 ? 1048 : 1240));
+        } else if (t == 3888) {
+            CHECK(s.blueShell.active && s.player.grounded && s.player.row() == 1968);
+        } else if (t == 3900) {
+            CHECK(!s.blueShell.active && s.pipe() == Pipe::Left);
+        }
+    }
+    CHECK(s.alternateExit() && s.goal.points == 800 && s.goal.timeBonus == 20700);
+    CHECK(!s.blueShell.active && s.storedPower() == Reward::None);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.next.world == 1 && resume.next.course == 9 && resume.next.area == 1);
+    CHECK(resume.courses[6] == (CourseProgress::secret | 3));
+    CHECK(resume.earned() == 2 && resume.form == Form::Shell && resume.reserve == Reward::None);
+    Level cannon(cart, resume.next);
+    resume.enter(s, cannon);
+    s.step({});
+    CHECK(s.totalStars() == 2 && s.form == Form::Shell && !s.dying());
+    std::cout << "shell_passage=1-7 secret=1 next=1-9 ticks=" << shellPassageTicks << '\n';
+}
+
 void miniPipeCourse(const Cartridge &cart) {
+    shellPassageCourse(cart);
     Level level(cart, {1, 4, 1});
     Stage stage(level);
     CHECK(stage.form == Form::Small && stage.storedPower() == Reward::None);

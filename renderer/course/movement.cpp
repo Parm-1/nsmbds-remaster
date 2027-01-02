@@ -605,6 +605,7 @@ void Stage::place(const Course::Entrance *entry) {
     cannon = {};
     warp = {};
     downHeld = slipping = slideFall = crouched = false;
+    blueShell = {};
     starChainCount = slipChainCount = 0;
     slipDelay = 0;
     slideDrop = 0;
@@ -1472,6 +1473,7 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
     if (!destination) {
         return false;
     }
+    exitShell();
     fireMotion = {};
     transit.mouth = mouth;
     transit.destination = destination;
@@ -5750,7 +5752,14 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             int column = trial & -unit;
             x = dx < 0 ? std::min(x, column + limit) : std::max(x, column + unit - 1 - limit);
         }
-        b.vx = controlled ? 0 : -b.vx;
+        if (controlled && blueShell.active && std::abs(b.vx) > 0x400) {
+            if (contact & (brick | block)) {
+                strike(edge, lowerWall ? lowerY : upperY, contact);
+            }
+            b.vx = -b.vx;
+        } else {
+            b.vx = controlled ? 0 : -b.vx;
+        }
     }
     if (course->wrapMask != -1) {
         x &= course->wrapMask;
@@ -6079,7 +6088,12 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
         bool sameWall = clearSide && (edge >> shift) == (sensor >> shift) && (lowerY >> 16) == ((y - 4 * unit) >> 16) &&
                         (upperY >> 16) == ((y - upper) >> 16);
         if (b.vx && !sameWall && ((flags(sensor, y - 4 * unit) | flags(sensor, y - upper)) & solid)) {
-            b.vx = 0;
+            // The wider sensor can touch a wall one update before the
+            // correction probe. A shell keeps its speed until that probe
+            // resolves the strike and reversal. Never cancel a rebound.
+            if (!blueShell.active) {
+                b.vx = 0;
+            }
         }
         if (wall || b.vy < 0) {
             if (wall && !b.grounded && b.vy > 0 && groundTimer && course->stairs.event) {
@@ -14699,10 +14713,56 @@ void Stage::updateRing() {
     }
 }
 
+// SlotPlayer::AdvanceGroundMoving enters the shell at running speed.
+// Down can also retract a stationary player. Never stand up inside a
+// low passage, even when the player releases both buttons.
+void Stage::updateShell(Controls input, bool available) {
+    auto &p = player;
+    if (!blueShell.active) {
+        if (!available || !p.grounded || (input.vertical <= 0 && (!input.run || std::abs(p.vx) < BlueShell::speed))) {
+            return;
+        }
+        blueShell.active = crouched = true;
+        slipping = skidding = wallRising = wallLaunch = false;
+        slideSide = wallGrace = turnTicks = 0;
+        landing = -1;
+        jumpChain = jumpStage = 0;
+        if (std::abs(p.vx) >= BlueShell::speed) {
+            p.vx = p.vx < 0 ? -BlueShell::speed : BlueShell::speed;
+        }
+    } else if (!available || (input.vertical <= 0 && (!input.run || !p.vx))) {
+        int head = p.y - standingBounds(form)[1].mThirdValues[0];
+        if (!available || !((flags(p.x - 7 * unit, head) | flags(p.x + 7 * unit, head)) & solid)) {
+            exitShell();
+        }
+    }
+}
+
+void Stage::moveShell(bool pressed, bool heldJump) {
+    auto &p = player;
+    if (p.grounded && pressed) {
+        int speed = std::abs(p.vx);
+        p.vy = -(stats.mJumpSpeed + gJumpSpeedAddBySpeedRow[(speed >> 11) & 15]);
+        jumping = true;
+        groundTimer = 0;
+    }
+    if (p.grounded && floorShape != flat && std::abs(p.vx) < BlueShell::speed / 2) {
+        int target = slopeSteps[floorShape].sine < 0 ? BlueShell::speed : -BlueShell::speed;
+        int step = gAccelerationTable.mInAirBrakeAcceleration;
+        p.vx += std::clamp(target - p.vx, -step, step);
+    }
+    if (std::abs(p.vx) > 0x400) {
+        blueShell.angle += p.vx >> 1;
+        facing = p.vx < 0 ? -1 : 1;
+    }
+    p.vy = gravity(form, p.vy, heldJump);
+}
+
 void Stage::changeForm(Form target) {
     if (target == form) {
         return;
     }
+    exitShell();
     previous = form;
     requested = form = target;
     miniSurfaceTicks = 0;
@@ -14916,6 +14976,13 @@ void Stage::updateRewards() {
             return false;
         }
         switch (item.kind) {
+            case Reward::Shell:
+                if (form == Form::Shell) {
+                    storePower(item.kind);
+                } else {
+                    requested = Form::Shell;
+                }
+                break;
             case Reward::Mini:
                 if (form == Form::Mini) {
                     storePower(item.kind);
@@ -15293,6 +15360,7 @@ bool Stage::tryGoal() {
     pound = {};
     // An angled shot can intersect the pole before landing.
     cannon = {};
+    exitShell();
     goal.phase = Finish::Grab;
     player.grounded = false;
     facing = 1;
@@ -16426,7 +16494,11 @@ void Stage::step(Controls input) {
         roomRules.climbable && !guided && pound.phase == GroundPound::Phase::None && advanceNet(input, pressed);
     bool ridingCloud = riddenCloud >= 0 && steerCloud(input, pressed);
     bool controlled = climbing || guided || ridingCloud || ledge.phase != Ledge::Free;
-    if (roomRules.icy) {
+    if (form == Form::Shell) {
+        updateShell(input, !controlled && !submerged && !spinning && !hanging && !pendulum.grip &&
+                               !jumpBoard.timer && !carryingShell && pound.phase == GroundPound::Phase::None);
+    }
+    if (roomRules.icy && !blueShell.active) {
         // TryStartSlipOnSlideSlope enters the attack from Down. Ice
         // alone does not force it. Keep the downhill direction until
         // the player jumps or releases into a turn.
@@ -16438,7 +16510,7 @@ void Stage::step(Controls input) {
             skidding = false;
         }
     }
-    if (roomRules.canCrouch) {
+    if (roomRules.canCrouch && form != Form::Shell) {
         // Probe pipe entrances first. Once inside a low passage the
         // standing side and head probes must clear before rising.
         if (crouched && input.vertical <= 0) {
@@ -16525,6 +16597,8 @@ void Stage::step(Controls input) {
         } else {
             p.vy = gravity(form, p.vy, false);
         }
+    } else if (blueShell.active) {
+        moveShell(pressed, input.jump);
     } else if (crouched && p.grounded && !pressed) {
         // AdvanceSquat coasts toward rest, including ice friction.
         bool ice = (flags(p.x, p.y) & 0xf000) == 0x1000;
@@ -16923,7 +16997,7 @@ void Stage::step(Controls input) {
         // the next step, which decrements the timer before gravity.
         bool heldWall = wallCooldown == 1 && p.x == before.x && !p.vx && before.vx * input.direction > 0 &&
                         course->wheelRoom();
-        bool towardWall = (!wallCooldown || heldWall) && input.direction;
+        bool towardWall = !blueShell.active && (!wallCooldown || heldWall) && input.direction;
         // The one-way landings in the vertical sewer shafts break a
         // wall slide within one tile, just as the solid floor does.
         bool landingBelow = roomRules.lowLanding && (flags(p.x, p.y + tileSize) & 0x80000000u);

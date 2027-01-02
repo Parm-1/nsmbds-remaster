@@ -13,8 +13,9 @@ public:
     Stage stage;
     std::unique_ptr<Models> models;
 
-    CourseSession(const Cartridge &cart, g3::ActorUpload &gpu, std::unique_ptr<Level> start, bool live = true)
-        : level(std::move(start)), stage(*level), models(std::make_unique<Models>(cart, gpu, *level, live)) {}
+    CourseSession(const Cartridge &cart, g3::ActorUpload &gpu, std::unique_ptr<Level> start, bool live = true,
+                  bool withShell = false)
+        : level(std::move(start)), stage(*level), models(std::make_unique<Models>(cart, gpu, *level, live, withShell)) {}
 
     // Only called at a clear. The caller synchronizes outstanding draws
     // before replacing the resident textures and geometry.
@@ -47,7 +48,8 @@ private:
         // Restart restores edited cells in the old course. The tracker
         // compares immutable masks while both courses are still alive.
         FrameChanges::enter(changes, next->start().terrain, nearMask);
-        models = std::make_unique<Models>(cart, gpu, *next, true);
+        bool withShell = stage.form == Form::Shell || stage.storedPower() == Reward::Shell;
+        models = std::make_unique<Models>(cart, gpu, *next, true, withShell);
         level = std::move(next);
     }
 };

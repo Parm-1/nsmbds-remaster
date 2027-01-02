@@ -4,6 +4,7 @@
 #include "mini_pipe.hpp"
 #include "mini_haunt.hpp"
 #include "mini_sky.hpp"
+#include "shell_passage.hpp"
 #include "progress.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
@@ -3075,7 +3076,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool clear = mode == "--verify-castle-clear";
     bool bridge = mode == "--verify-bridge";
     bool hall = mode == "--verify-hall" || stars || bridge;
-    bool towerPassageMode = mode == "--verify-tower-passage";
+    bool shellPassageMode = mode == "--verify-shell-passage";
+    bool towerPassageMode = shellPassageMode || mode == "--verify-tower-passage";
     bool walls = towerPassageMode || mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
     bool fire = mode == "--verify-fire";
@@ -3243,6 +3245,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                               : 1);
     }
     Stage stage(level);
+    if (shellPassageMode) {
+        CourseProgress{.reserve = Reward::Shell}.restore(stage);
+    }
     if (tinyOasis || tinyHaunt || tinySky) {
         CourseProgress{.form = Form::Mini}.restore(stage);
     }
@@ -3264,7 +3269,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     CHECK(sparse.terrainStats().terrainThreads == 32 && full.terrainStats().terrainThreads == 64);
     CHECK(sparse.terrainStats().colorBytes && full.terrainStats().colorBytes == 3 * sparse.terrainStats().colorBytes);
     CHECK(full.terrainStats().actorBatchLimit == 0);
-    Models models(cart, sparse, level), reference(cart, full, level);
+    Models models(cart, sparse, level, false, shellPassageMode);
+    Models reference(cart, full, level, false, shellPassageMode);
     auto sharedMesh = sparse.terrainStats(), directMesh = full.terrainStats();
     CHECK(sharedMesh.actorTableBytes && !directMesh.actorTableBytes);
     CHECK(sharedMesh.actorIndexBytes == directMesh.actorIndexBytes &&
@@ -3484,8 +3490,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         controls = wheelBonus;
     }
     if (towerPassageMode) {
-        ticks = towerPassageTicks;
-        controls = towerPassage;
+        ticks = shellPassageMode ? shellPassageTicks : towerPassageTicks;
+        controls = shellPassageMode ? shellPassage : towerPassage;
     } else if (relaySecretMode) {
         ticks = relaySecretTicks;
         controls = relaySecret;
@@ -3624,7 +3630,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         controls = Controls::fireRoute;
     }
     for (unsigned i = 0; i < ticks; ++i) {
-        if (reserve && ReserveRoute::release(i)) {
+        if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick)) {
             CHECK(stage.useReserve());
         }
         // The bonus-room detour in 8-1 runs past the normal flag time.
@@ -4477,6 +4483,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.cleared() && stage.starCoinMask == 7 && stage.completedStars == 7 && stage.coins == 17 &&
               stage.doors == 3 && stage.room().address.area == 2 && stage.boss.phase == TowerBoss::Gone &&
               stage.stomps == 4 && stage.goal.timeBonus == 19600);
+    } else if (shellPassageMode) {
+        CHECK(stage.cleared() && stage.alternateExit() && stage.atCheckpoint() && stage.starCoinMask == 3);
+        CHECK(stage.coins == 29 && stage.doors == 1 && stage.transfers == 1 && stage.sideExits == 1);
+        CHECK(stage.form == Form::Shell && stage.stomps == 1 && stage.goal.timeBonus == 20700);
     } else if (towerPassageMode) {
         CHECK(stage.cleared() && !stage.alternateExit() && stage.atCheckpoint() && stage.starCoinMask == 3);
         CHECK(stage.coins == 29 && stage.doors == 2 && stage.transfers == 1 && stage.sideExits == 1);
@@ -4669,6 +4679,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-vault",
     "--verify-spire",
     "--verify-walls",
+    "--verify-shell-passage",
     "--verify-tower-passage",
     "--verify-duel",
     "--verify-ridge",

@@ -76,6 +76,11 @@ class Models {
     };
     std::unique_ptr<Winter> winter;
     std::array<std::vector<g3::Actor>, 2> finger;
+    struct ShellArt {
+        std::vector<g3::Actor> attachments;
+        g3::Actor slide, item;
+    };
+    std::unique_ptr<ShellArt> shell;
     std::vector<g3::Actor> flyingBlock;
     g3::Actor revealedBlock;
     void drawFlyingCoin(const Snowfield::FlyingCoin &, g3::Camera);
@@ -308,7 +313,8 @@ class Models {
     void drawScuttlebugs(const Stage &, g3::Camera);
 
 public:
-    Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, bool replayable = false);
+    Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, bool replayable = false,
+           bool withShell = false);
     std::span<const g3::Actor> draw(const Stage &stage, g3::Camera camera);
 };
 } // namespace native

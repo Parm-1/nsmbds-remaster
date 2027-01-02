@@ -32,7 +32,7 @@ The [World 1-2 secret exit](renderer/course/README.md#world-1-2-secret-exit) lea
 
 The [World 2 Tower bonus room](renderer/course/README.md#world-2-tower-rail-frames) is playable from the course entrance. Use `--play --course 2-8` for manual control or `--play --route wheel-bonus` to see the second Star Coin route through the boss.
 
-In the [World 1 Tower](renderer/course/README.md#world-1-tower-hidden-passage), jump through the upper gap in the moving-block room. The ceiling pipe returns to the upper shaft. The `tower-passage` replay takes this shortcut, beats Bowser Jr. and continues toward World 1-4. The Blue Shell path to the red flag remains unfinished.
+In the [World 1 Tower](renderer/course/README.md#world-1-tower-hidden-passage), jump through the upper gap in the moving-block room. The ceiling pipe returns to the upper shaft. The `tower-passage` replay takes this shortcut, beats Bowser Jr. and continues toward World 1-4. For the red flag, start with `--play --course 1-7 --shell-reserve`. Release the Blue Shell in the hidden room and break through to the right pipe to unlock the World 1 cannon. The practice option supplies the item.
 
 [World 2-3](renderer/course/README.md#world-2-3-secret-exit) has two verified exits. Hit the ceiling switch while the sewer is flooded to reach the high passage. The red flag opens World 2-A (slot 2-7). The normal exit continues to World 2-4.
 
@@ -266,6 +266,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`sand-stars`](renderer/course/README.md#world-6-a-sand-tornadoes) | World 6-A with both bonus rooms and all three Star Coins | 5,313 |
 | [`sand-spin`](renderer/course/README.md#world-6-a-sand-tornadoes) | World 6-A with both tornado launches and the first Star Coin | 2,971 |
 | [`swing-path`](renderer/course/README.md#world-6-b-swinging-rods) | World 6-B through the checkpoint and across the moving rods to the flag | 3,771 |
+| [`shell-passage`](renderer/course/README.md#world-1-tower-hidden-passage) | World 1 Tower secret exit with a Blue Shell in reserve, two Star Coins and the route to the cannon | 4,754 |
 | [`mini-sky`](renderer/course/README.md#world-7-4-spinning-platforms) | World 7-4 as Mini Mario, all three Star Coins and the secret exit to World 7 Castle | 4,188 |
 | [`sky-spin`](renderer/course/README.md#world-7-4-spinning-platforms) | World 7-4 vertical climb with all three Star Coins and the normal flag | 4,595 |
 | [`bomb-battery`](renderer/course/README.md#world-7-5-bob-ombs-and-cannons) | World 7-5 cannon run and normal flag | 2,511 |

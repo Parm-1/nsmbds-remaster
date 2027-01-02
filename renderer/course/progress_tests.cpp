@@ -35,6 +35,13 @@ void format() {
     // Fixed wire order and independently computed CRC-32 of the first 120 bytes.
     CHECK(bytes[120] == 0xd4 && bytes[121] == 0xe0 && bytes[122] == 0x18 && bytes[123] == 0x35);
     CHECK(CourseProgress::decode(bytes).encode() == bytes);
+    auto shell = state;
+    shell.form = Form::Shell;
+    shell.reserve = Reward::Shell;
+    auto stock = shell.encode();
+    CHECK(stock[12] == 4 && stock[13] == 4);
+    auto restored = CourseProgress::decode(stock);
+    CHECK(restored.form == Form::Shell && restored.reserve == Reward::Shell);
     for (auto &byte : bytes) {
         byte ^= 1;
         expectError<std::runtime_error>([&] { CourseProgress::decode(bytes); });

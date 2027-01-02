@@ -1646,7 +1646,7 @@ void Cartridge::sampleMorays(Course::MorayRoom &room) const {
     }
 }
 
-Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, bool replayable) {
+Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, bool replayable, bool withShell) {
     bool hasStarCoins = false;
     unsigned palettes = 0;
     bool hasBurners = false, crouch = false, icy = false;
@@ -1964,6 +1964,15 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     size_t vertexBlocks = 64 + (carry ? 96 : 0) + (swimming ? 48 : 0) + (swimCarry ? 32 : 0);
     vertexBlocks += (ledges ? 64 : 0) + (warpWorld ? 96 : 0) + 32 * linkedCourses;
     cache.vertices.reserve(1024 * vertexBlocks);
+    std::vector<std::uint8_t> shellData;
+    std::optional<Model> shellModel;
+    if (withShell) {
+        // ShellModel::TryInitModelRenderObject uses the player's own shell
+        // bank. Leave it and the extra joint keys out of ordinary loads.
+        shellData = unpack(cart.file(0x6dd));
+        shellModel.emplace(gpu, shellData, 0, 0x4c00, 0x1d00);
+        shell = std::make_unique<ShellArt>();
+    }
     // The two models share their TEX0 banks. Only the larger body
     // uses joint 8 as the initial matrix for its display list.
     auto poses = [&](Character &character, bool big, bool squatOnly = false) {
@@ -1977,8 +1986,34 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             head.shape(p, 15, big, 0);
             head.shape(p, 15, !big, 4);
             // Body and head keep the same texture coordinates across poses.
-            return cache.append<true>(p, big ? 2.f : 1.125f);
+            auto actor = cache.append<true>(p, big ? 2.f : 1.125f);
+            if (big && shell) {
+                // CharacterModel saves joint 8 in matrix slot 30 for the
+                // shell. Keep the attachment separate for changes of power.
+                Pose back(view);
+                back.animate(Resource{data}.at(20).item(clip), tick, parent);
+                // The shell material mirrors both axes. Plain wrapping
+                // would repeat the belly across the top of the shell.
+                shellModel->shape(back, 8, 0, 0, 0xf0000);
+                if (shell->attachments.size() <= actor.pose) {
+                    shell->attachments.resize(actor.pose + 1);
+                }
+                shell->attachments[actor.pose] = cache.append(back, 2.f);
+            }
+            return actor;
         };
+        if (big && shell && !squatOnly) {
+            // gStartAnimationTable[PLAYER_ANIMATION_SHELL_IN].
+            auto bank = unpack(cart.file(FILE_PLAYER_PL2_LZ_BIN));
+            auto clip = Resource{bank}.at(20).item(30);
+            shell->slide = player(bank, 30, clip.u16(4) - 1, Pose::View::Front);
+            // Reuse the retracted shell without the player for the
+            // reserve and dropped item. The rim faces the camera.
+            shell->item = shell->attachments.at(shell->slide.pose);
+            shell->item.yaw = true;
+            shell->item.turn = fixedTurn(0x4000);
+            shell->item.scaleY = 0.75f;
+        }
         if (squatOnly) {
             character.stoop = player(motion, 14, 0);
             return;
@@ -6515,6 +6550,11 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             pose = character.shoot;
         }
     }
+    if (stage.blueShell.active && shell) {
+        pose = shell->slide;
+        pose.yaw = true;
+        pose.turn = fixedTurn(stage.blueShell.angle);
+    }
     pose.scaleY = stage.verticalScale();
     bool fire = stage.transform ? stage.firePalette() : stage.form == Form::Fire;
     pose.paletteShift = (stage.star ? (stage.star / 4) % 2 : unsigned(fire)) * 32;
@@ -6549,6 +6589,10 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             add(swimDeath.at(key), p, 1, 0.25f);
         } else {
             float sign = pose.yaw ? 1 : playerFacing;
+            if (stage.blueShell.active) {
+                // AdvanceBlueShellSlide sets mDrawScaleFactor to 0xf00.
+                sign = pose.scaleY = 0xf00 / 4096.f;
+            }
             if (stage.net.turning && stage.room().frameTower()) {
                 // KaitenWaku::GetPerspectiveScale uses the panel's
                 // absolute angle, including any previous half turn.
@@ -6558,7 +6602,19 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 int scale = depth >> 8;
                 sign = pose.scaleY = 1.f + (scale > 0 ? depth >> 7 : scale) / float(Body::unit);
             }
-            add(pose, p, stage.form == Form::Mini ? sign * (10.f / 18) : sign, stage.net.behind ? 0.65f : 0.25f);
+            float depth = stage.net.behind ? 0.65f : 0.25f;
+            if (stage.form == Form::Shell && shell && pose.pose < shell->attachments.size()) {
+                auto attachment = shell->attachments[pose.pose];
+                if (attachment.count) {
+                    attachment.turn = pose.turn;
+                    attachment.yaw = pose.yaw;
+                    attachment.rotateZ = pose.rotateZ;
+                    attachment.clip = pose.clip;
+                    attachment.scaleY = pose.scaleY;
+                    add(attachment, p, sign, depth);
+                }
+            }
+            add(pose, p, stage.form == Form::Mini ? sign * (10.f / 18) : sign, depth);
         }
     }
     if (auto &goal = stage.room().goal; goal && goal->x - int(view.x) < 288) {
@@ -7233,6 +7289,14 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         if (!rows) {
             continue;
         }
+        if (item.kind == Reward::Shell && shell) {
+            auto [sx, sy] = item.scale();
+            auto draw = shell->item;
+            sx *= draw.scaleY;
+            draw.scaleY *= sy;
+            add(draw, item.body, sx, 0.5f);
+            continue;
+        }
         const auto &sequence = item.kind == Reward::Mini       ? mini
                                : item.kind == Reward::Mushroom ? mushroom
                                : item.kind == Reward::Flower   ? flower
@@ -7252,11 +7316,17 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     // The single gameplay view places stock between the counters.
     // Reuse the full sprite and room palette, with no new texture upload.
     if (stage.storedPower() != Reward::None && stage.goal.phase == Finish::Playing && !stage.dying()) {
-        auto &icon = visible.emplace_back(stage.storedPower() == Reward::Mini     ? mini.back()
-                                          : stage.storedPower() == Reward::Flower ? flower.back()
-                                                                                  : mushroom.back());
-        icon.anchor = {128, 16, 1, 0.01f};
-        icon.paletteShift += shift;
+        bool blue = stage.storedPower() == Reward::Shell && shell;
+        if (blue) {
+            auto &icon = visible.emplace_back(shell->item);
+            icon.anchor = {128, 16, icon.scaleY, 0.01f};
+        } else {
+            auto &icon = visible.emplace_back(stage.storedPower() == Reward::Mini     ? mini.back()
+                                              : stage.storedPower() == Reward::Flower ? flower.back()
+                                                                                      : mushroom.back());
+            icon.anchor = {128, 16, 1, 0.01f};
+            icon.paletteShift += shift;
+        }
     }
     // Player fireballs can enter this draw group in any room.
     if (stage.hasShotSourcesOrSigns() || !stage.shots.empty()) {

@@ -487,6 +487,21 @@ summit = route('summit')
 tower = route('tower')
 ascent = route('ascent')
 tower_passage = route('tower-passage')
+shell_passage = route('shell-passage')
+assert shell_passage == route('shell-passage', '--course', '1-7')
+assert shell_passage[:3070] == tower_passage[:3070]
+shell_exit = dict(player='1000,496', coins='29', stomps='1', deaths='0', form='shell', bonus_lives='0',
+                  final_course='1-7', final_area='3', final_view='0', cleared='1', checkpoint='1', star_mask='3',
+                  pipes='1', doors='1', side_exits='1', goal_points='800', goal_one_up='0', seconds='0', time_bonus='20700')
+assert check_course_result('shell-passage', shell_exit)[-2:] == ('0', '20700')
+for field in shell_exit:
+    try:
+        check_course_result('shell-passage', dict(shell_exit, **{field: 'wrong'}))
+    except SystemExit as error:
+        assert 'World 1 Tower Blue Shell' in str(error)
+    else:
+        raise AssertionError(f'Accepted incorrect {field} for shell-passage')
+
 vault = route('vault')
 spire = route('spire')
 duel = route('duel')

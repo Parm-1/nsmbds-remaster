@@ -4374,11 +4374,11 @@ struct Body {
     }
 };
 
-enum class Form { Small, Super, Fire, Mini = 4 };
+enum class Form { Small, Super, Fire, Mini = 4, Shell = 5 };
 constexpr bool largeBody(Form form) {
-    return form == Form::Super || form == Form::Fire;
+    return form == Form::Super || form == Form::Fire || form == Form::Shell;
 }
-enum class Reward { None, Mushroom, Flower, Star, Life, Coin, Boo, Mini };
+enum class Reward { None, Mushroom, Flower, Star, Life, Coin, Boo, Mini, Shell };
 
 // A_jiku rotates about one pivot. The four platform centres are
 // quarter turns of a single radius vector, all in fixed12 pixels.
@@ -6185,6 +6185,14 @@ class Stage {
     void updateStarCoins();
     void updateRing();
     void changeForm(Form target);
+    void exitShell() {
+        if (blueShell.active) {
+            crouched = false;
+            blueShell = {};
+        }
+    }
+    void updateShell(Controls, bool available);
+    void moveShell(bool pressed, bool held);
     int height() const;
     unsigned deathTicks = 0, groundTimer = 0, exitProtection = 0, recovery = 0;
     bool submergedDeath = false;
@@ -6825,6 +6833,11 @@ public:
     WorldCannon warp;
     std::array<std::int16_t, 2> slideTurn() const;
     bool slipping = false, crouched = false;
+    struct BlueShell {
+        static constexpr int speed = 0x2c00;
+        bool active = false;
+        std::uint16_t angle = 0;
+    } blueShell;
     unsigned slideHits = 0;
     std::vector<bool> openManholes;
     // One byte per gate. 1 is contact, 2..17 open the flap, 18 holds it.

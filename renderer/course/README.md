@@ -1211,7 +1211,18 @@ python3 renderer/course/benchmark.py --rom "$rom" --route tower-passage --runs 3
 
 The [5,601-input replay](tower_passage.hpp) starts with fresh counters and uses the first 2,924 inputs of `walls`. It clears the Tower with the first two Star Coins, 29 coins and a 20,200-point time bonus. The third Star Coin is on the staircase this route skips. Press Enter after the boss in live play to continue to 1-4.
 
-The loader follows both pipes from the hidden room. Breaking through to the right pipe still needs Blue Shell gameplay. The red flag and its path to the cannon remain unverified from the Tower entrance.
+For the secret exit, start with a Blue Shell in reserve. In the hidden room press **R** and wait under the item. Hold Run and Right, jump over the step and keep Run held while the shell rebounds through the three bricks. Jump to hit the lowest brick above the ledge, then jump into the opening on the next approach. The wall pipe leads to the red flag. Jump over the step at the flag and clear the course to open the World 1 cannon in slot `1-9`.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 1-7 --shell-reserve
+build/linux/course/g3_course --rom "$rom" --play --route shell-passage
+build/linux/course/g3_course_tests --verify-shell-passage "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --route shell-passage --runs 3
+```
+
+The [Blue Shell replay](shell_passage.hpp) follows the first 3,070 updates of `tower-passage`. It releases the reserve before update 3,070 (counting from zero) and clears in 4,754 updates with two Star Coins, 29 coins and a 20,700-point time bonus. `--print-inputs` exports buttons only. Replaying those inputs interactively also needs the reserve and the R press.
+
+`--shell-reserve` supplies a practice item at a fresh course entrance. Use a new file with `--progress` to save the clear, then omit `--shell-reserve` when resuming. Older builds cannot read a save containing the new form or reserve. Ordinary item acquisition, enemy interactions and slope behavior still need work. The replay checks the native passage and unlock. Original DS timing and appearance remain unverified.
 
 ### World 1-A shark passage
 

@@ -14,8 +14,8 @@ namespace fs = std::filesystem;
 using Record = CourseProgress::Record;
 constexpr std::uint8_t header[]{'G', '3', 'C', 'P', 'A', '2', 'D', 'E'};
 constexpr size_t checksum = 120;
-constexpr Form forms[]{Form::Small, Form::Super, Form::Fire, Form::Mini};
-constexpr Reward reserves[]{Reward::None, Reward::Mushroom, Reward::Flower, Reward::Mini};
+constexpr Form forms[]{Form::Small, Form::Super, Form::Fire, Form::Mini, Form::Shell};
+constexpr Reward reserves[]{Reward::None, Reward::Mushroom, Reward::Flower, Reward::Mini, Reward::Shell};
 
 template <class T, size_t N> std::uint8_t code(const T (&supported)[N], T value) {
     auto it = std::find(std::begin(supported), std::end(supported), value);
