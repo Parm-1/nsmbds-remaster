@@ -5953,6 +5953,9 @@ class Stage {
     void advanceWarp();
     unsigned wallGrace = 0, wallCooldown = 0;
     bool wallLaunch = false, wallRising = false;
+    // A wall jump can outlive contact with the moving wall.
+    std::int8_t frameSide = 0;
+    std::uint8_t frameGrace = 0;
     int slideSide = 0;
     void startPipeExit(const Course::Entrance &entry);
     void startPipeSegment();
@@ -6060,7 +6063,7 @@ class Stage {
     void advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     bool touchBellows(int oldY, bool diving);
     void advanceLifts(int viewX, int oldY);
-    void contactFrames(const Body &before, int wallDirection);
+    int contactFrames(const Body &before, int wallDirection, int reach);
     void advanceWheels(int viewX, int viewY, int oldY);
     void advanceSquares(int viewX, int viewY);
     void advanceRails(int viewX);

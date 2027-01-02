@@ -1505,11 +1505,13 @@ build/linux/course/g3_course_tests --verify-wheel-bonus "$rom" --scale 1 --compa
 python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route wheel-bonus --runs 3 --scale 1
 ```
 
-The [rail follower](../../src/ov088/w_negi.cpp) starts on contact. The native loader traces each rail once. Collision and drawing read the same fixed-point position. The two lifts share a three-quad frame and one rotating hub mesh. The eight-update pause at a reversal includes the first blocked update.
+The [rail follower](../../src/ov088/w_negi.cpp) starts on contact. Each rail is traced once when the level loads. The two lifts share a three-quad frame and a rotating hub mesh. The eight-update pause at a reversal includes the first blocked update.
 
-A separate clean-boot melonDS run tested the approach, lower door and an idle wait in the bonus room. Counting the first Tower update as zero, the player changes rooms at 2,246 and the countdown resumes at 2,410. Both agree with the native trace. Position, velocity, countdown and pickups agree through update 2,410 after accounting for the eight coins carried into the Tower. In the wheel room, the wall contact check includes the last tick of the jump cooldown because the next movement step decrements that timer before applying slide gravity.
+The player tests the previous frame bounds, as in `WNegi::AdvanceNormalState`. A side hit moves the player by the horizontal rail step before the renderer draws the new position. The side probe comes from the current power-up's collision table. For Small Mario the left and right limits differ by one pixel. The wall-jump timer can outlast contact without slowing the fall.
 
-**Known replay difference.** A second fresh boot used the full 5,466-update `wheel-bonus` input sequence. The first 2,462 updates match on the same fields. On zero-based update 2,462 the player touches the first moving frame. Native X is 375 pixels and the DS reports 377, with matching Y and velocity. By the end of the recording the DS player is still in the bonus room without the Star Coin. The native clear verifies the port's own route. Matching the moving frame collisions is still open.
+**DS comparison.** The original input recording from [f430485](https://github.com/Parm-1/nsmbds-remaster/tree/f430485/renderer/course) used to diverge by two pixels on first contact. With those same inputs, position, velocity, countdown and pickups now agree for the first 3,029 Tower updates in a USA A2DE melonDS run. At update 2,462 both players reach X = 377. At 2,700 both jump away after five ticks of steering right. The first difference is a ground turn at 3,029. The timer and pickups agree for all 5,466 updates. Both players miss the second Star Coin on that recording. Counts exclude the eight coins already held when entering the Tower from the map.
+
+The revised `wheel-bonus` replay changes the climb while keeping the same length, upper door transition and boss finish. With these inputs, vertical speed first differs at update 2,701. The players line up again by 2,946. At 3,087 the native player hits the returning frame. On DS the frame drops through the gap onto the lower rail and passes below the player. The same inputs miss the Star Coin and leave the DS player in the bonus room. This replay currently tests a native clear only.
 
 ### World 2-5
 

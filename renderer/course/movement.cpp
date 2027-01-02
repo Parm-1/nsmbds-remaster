@@ -734,6 +734,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     slideSide = 0;
     stompChainCount = 0;
+    frameSide = frameGrace = 0;
     wallGrace = wallCooldown = doorStartup = 0;
     wallLaunch = wallRising = false;
     wasGrounded = false;
@@ -16406,6 +16407,12 @@ void Stage::step(Controls input) {
     if (wallCooldown) {
         --wallCooldown;
     }
+    // The jump timer survives a gap in contact. It must not apply
+    // wall-slide gravity once the frame has moved away.
+    if (frameGrace && (--frameGrace == 0 || p.grounded || spinning || guided || pounding)) {
+        frameSide = frameGrace = 0;
+    }
+    const bool frameJump = pressed && frameSide && !wallCooldown;
     // AdvanceWallJump turns the player around for one step. The
     // takeoff speed then stays fixed until the last part of the rise.
     if (wallRising && p.vy > -0xc00) {
@@ -16500,8 +16507,16 @@ void Stage::step(Controls input) {
         p.vx = accelerate(0, input, false, flat, 0);
         p.vy = 0;
         jumpChain = groundTimer = 0;
-    } else if (wallLaunch || wallRising) {
+    } else if (wallLaunch || wallRising || frameJump) {
+        if (frameJump && !wallLaunch) {
+            // TryStartWallSlideOrJump can launch directly from a
+            // buffered contact without the slide's turnaround step.
+            facing = -frameSide;
+            stompChainCount = jumpChain = groundTimer = 0;
+            wallLaunch = true;
+        }
         if (wallLaunch) {
+            frameSide = frameGrace = 0;
             wallLaunch = false;
             wallRising = true;
             wallCooldown = SLOT_PLAYER_WALL_JUMP_REPEAT_FRAMES;
@@ -17009,7 +17024,16 @@ void Stage::step(Controls input) {
         if (platforms & hasLift) {
             advanceLifts(old.x, before.y);
             if (course->wheelBonus()) {
-                contactFrames(before, !wallCooldown && !pounding && !guided ? input.direction : 0);
+                const int reach = standingBounds(form)[2].mThirdValues[0];
+                const int direction = pounding || guided ? 0 : input.direction;
+                if (int side = contactFrames(before, direction, reach)) {
+                    frameSide = side;
+                    frameGrace = SLOT_PLAYER_WALL_JUMP_FRAMES;
+                    if (wallCooldown <= 1) {
+                        slideSide = side;
+                        wallGrace = 1;
+                    }
+                }
                 if (deathTicks) {
                     return;
                 }

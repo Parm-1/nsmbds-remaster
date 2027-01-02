@@ -6393,12 +6393,36 @@ static void wheelBonusRoute(const Cartridge &cart) {
             }
             CHECK(back.doors == 2 && back.room().wheelRoom() && back.lifts.empty());
             CHECK(back.player.column() == 288 && back.player.row() == 432 && back.player.grounded);
+        } else if (i == 2462) {
+            // First side contact in the USA replay. The player is
+            // rising and still moving away from the left upright.
+            CHECK(s.lifts[0].started && s.player.x == 377 * Body::unit && s.player.vx == 5152);
+        } else if (i == 2474) {
+            CHECK(s.lifts[0].left() == 363 * Body::unit && s.player.x == 388 * Body::unit);
+        } else if (i == 2475) {
+            // No carry on the next step, despite the frame moving right.
+            CHECK(s.player.x == 388 * Body::unit + 1408);
         } else if (i == 2535) {
             CHECK(s.lifts[0].started && !s.lifts[1].started && s.lifts[0].top() == 1288 * Body::unit);
+        } else if (i == 2547) {
+            CHECK(s.player.x == 448 * Body::unit && s.player.vy == 4224);
+        } else if (i == 2580) {
+            CHECK(s.player.y == 1275 * Body::unit && !s.player.vy);
+        } else if (i == 2694) {
+            // The old replay steers away for five ticks and jumps
+            // from a remembered contact after losing the wall slide.
+            auto away = s;
+            for (int t = 0; t < 5; ++t) {
+                away.step({1, true});
+            }
+            CHECK(away.player.x == 1852832 && away.player.vy == 9984);
+            away.step({-1, true, true});
+            CHECK(away.player.x == 1862048 && away.player.y == 4914176);
+            CHECK(away.player.vx == 9216 && away.player.vy == -14080);
         } else if (i == 3105) {
             CHECK(s.lifts[0].returning && s.lifts[0].top() == 1066 * Body::unit);
         } else if (i == 3338) {
-            CHECK(s.lifts[1].started && s.player.column() == 416 && s.player.row() == 1012);
+            CHECK(s.lifts[1].started && s.player.column() == 419 && s.player.row() == 1012);
         } else if (i == 3681) {
             CHECK(&s.room() == upper && !s.door.paired && s.doors == 2 && s.lifts.empty());
             CHECK(s.player.column() == 2280 && s.player.row() == 336);

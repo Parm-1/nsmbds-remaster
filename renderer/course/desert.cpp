@@ -435,26 +435,32 @@ void Stage::advanceLifts(int viewX, int oldY) {
 
 // WNegi::TryInitOnCreate uses a full-width top and two side bounds
 // with no top contact. landOnLift already handles the top surface.
-void Stage::contactFrames(const Body &before, int wallDirection) {
+int Stage::contactFrames(const Body &before, int wallDirection, int reach) {
+    // The right edge is inclusive. The player's centre must clear
+    // that last pixel on a push to the right.
+    const int clearance = reach + unit;
+    int wall = 0;
     auto &p = player;
     const int h = height();
     for (auto &lift : lifts) {
         if (!lift.active) {
             continue;
         }
-        const int x = lift.left(), y = lift.top();
+        // WNegi::AdvanceNormalState carries the contacting player
+        // before refreshing the bounds. Probe the old position and
+        // apply horizontal movement once, after resolving the side.
+        const int x = lift.left() - lift.carry, y = lift.previousTop;
         const int right = x + lift.origin.width * unit;
         const int bottom = y + (16 + lift.origin.range) * unit;
-        if (p.y < y || p.y - h > bottom || p.x + 9 * unit < x || p.x - 9 * unit > right) {
+        if (p.y < y || p.y - h > bottom || p.x + reach < x || p.x - clearance > right) {
             continue;
         }
         bool contact = false;
         auto resolve = [&](int left, int edge, int top, int base) {
-            if (p.x + 7 * unit < left || p.x - 7 * unit > edge || p.y - h > base || p.y <= top) {
+            if (p.x + reach < left || p.x - clearance > edge || p.y - h > base || p.y <= top) {
                 return;
             }
-            if (before.y - h >= base + lift.previousTop - y && p.y - h <= base &&
-                p.x + 5 * unit > left && p.x - 5 * unit < edge) {
+            if (before.y - h >= base && p.y - h <= base && p.x + 5 * unit > left && p.x - 5 * unit < edge) {
                 p.y = base + h;
                 p.vy = std::max(0, p.vy);
                 contact = true;
@@ -467,12 +473,12 @@ void Stage::contactFrames(const Body &before, int wallDirection) {
                 return;
             }
             int side;
-            if (before.x + lift.carry <= left) {
-                p.x = left - 7 * unit;
+            if (before.x <= left) {
+                p.x = left - reach + lift.carry;
                 p.vx = std::min(0, p.vx);
                 side = 1;
-            } else if (before.x + lift.carry >= edge) {
-                p.x = edge + 7 * unit;
+            } else if (before.x >= edge) {
+                p.x = edge + clearance + lift.carry;
                 p.vx = std::max(0, p.vx);
                 side = -1;
             } else {
@@ -480,8 +486,7 @@ void Stage::contactFrames(const Body &before, int wallDirection) {
             }
             contact = true;
             if (!p.grounded && p.vy > 0 && wallDirection == side) {
-                slideSide = side;
-                wallGrace = 1;
+                wall = side;
             }
         };
         resolve(x, right, y, y + 15 * unit);
@@ -492,6 +497,7 @@ void Stage::contactFrames(const Body &before, int wallDirection) {
             lift.pause = 1;
         }
     }
+    return wall;
 }
 
 bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
