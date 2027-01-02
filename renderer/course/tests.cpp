@@ -2,6 +2,7 @@
 #include "course_session.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "mini_haunt.hpp"
 #include "progress.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
@@ -2914,7 +2915,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool thunderCastle = mode == "--verify-thunder-castle";
     bool swingCastle = mode == "--verify-swing-castle";
     bool frameTower = mode == "--verify-frame-tower";
-    bool turntableHouse = mode == "--verify-turntable-house";
+    bool tinyHaunt = mode == "--verify-mini-haunt";
+    bool turntableHouse = tinyHaunt || mode == "--verify-turntable-house";
     bool fingerSecret = mode == "--verify-finger-house-secret";
     bool fingerHouse = fingerSecret || mode == "--verify-finger-house";
     bool skyPipes = mode == "--verify-sky-pipes";
@@ -3239,7 +3241,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                               : 1);
     }
     Stage stage(level);
-    if (tinyOasis) {
+    if (tinyOasis || tinyHaunt) {
         CourseProgress{.form = Form::Mini}.restore(stage);
     }
     auto *room = &stage.room();
@@ -3506,6 +3508,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (frameTower) {
         ticks = Controls::frameTowerTicks;
         controls = Controls::frameTower;
+    } else if (tinyHaunt) {
+        ticks = miniHauntTicks;
+        controls = miniHaunt;
     } else if (turntableHouse) {
         ticks = Controls::turntableHouseTicks;
         controls = Controls::turntableHouse;
@@ -3768,6 +3773,13 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().frameArena() && stage.boss.phase == TowerBoss::Gone && stage.boss.damage == 0x90);
         CHECK(stage.doors == 2 && !stage.transfers && stage.stomps == 4 && stage.starCoinMask == 1 && stage.coins == 9);
         CHECK(stage.player.column() == 445 && stage.player.row() == 432 && stage.goal.timeBonus == 21950);
+    } else if (tinyHaunt) {
+        CHECK(stage.cleared() && stage.alternateExit() && stage.form == Form::Mini && !stage.deaths);
+        CHECK(stage.room().address.area == 3 && stage.room().viewId == 1 && stage.starCoinMask == 6);
+        CHECK(stage.doors == 2 && stage.transfers == 1 && !stage.stomps && stage.coins == 7);
+        CHECK(stage.goal.oneUp && stage.extraLives == 1 && stage.goal.timeBonus == 15150);
+        auto next = stage.nextAddress();
+        CHECK(next && next->world == 4 && next->course == 11);
     } else if (turntableHouse) {
         CHECK(stage.cleared() && !stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
         CHECK(stage.doors == 2 && stage.transfers == 2 && !stage.stomps && stage.room().address.area == 3);
@@ -4757,6 +4769,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-thunder-castle",
     "--verify-swing-castle",
     "--verify-frame-tower",
+    "--verify-mini-haunt",
     "--verify-turntable-house",
     "--verify-finger-house",
     "--verify-finger-house-secret",

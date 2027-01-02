@@ -2,6 +2,7 @@
 #include "selector.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "mini_haunt.hpp"
 #include "../tests/check.hpp"
 #include <iostream>
 #include <memory>
@@ -553,6 +554,48 @@ void miniPipeContacts(const Cartridge &cart) {
     }
 }
 
+// Use a copy of the 1-4 save, so this route and 2-4 both start with
+// the earned Mini Mushroom and neither depends on the other's clear.
+void miniHauntCourse(const Cartridge &cart, CourseProgress saved) {
+    Level house(cart, {4, 8, 1});
+    Stage s(house);
+    saved.restore(s);
+    CHECK(s.form == Form::Mini && s.totalStars() == 2 && !s.starCoinMask);
+    for (unsigned t = 0; t < miniHauntTicks; ++t) {
+        s.step(miniHaunt(t));
+        s.dirty.clear();
+        CHECK(s.form == Form::Mini && !s.dying() && !s.deaths);
+        CHECK(s.cleared() == (t + 1 == miniHauntTicks));
+        CHECK(s.blueActive == (t >= 1768 && t < 2442));
+        CHECK(s.transfers == unsigned(t >= 2042));
+        CHECK(s.doors == unsigned(t >= 2816) + unsigned(t >= 4665));
+        CHECK(s.starCoinMask == (t < 3337 ? 0 : t < 4408 ? 2 : 6));
+        if (t == 1955) {
+            CHECK(s.pipe() == Pipe::Right);
+        } else if (t == 2448 || t == 3034 || t == 3673) {
+            CHECK(s.redTicks == 540);
+        } else if (t == 2816) {
+            CHECK(s.room().address.area == 2 && s.room().viewId == 3 && !s.redTicks);
+        } else if (t == 4218) {
+            CHECK(!s.redTicks && s.player.column() == 591 && s.player.row() == 382);
+        } else if (t == 4665) {
+            CHECK(s.room().address.area == 3 && s.room().viewId == 1);
+        }
+    }
+    CHECK(s.alternateExit() && s.goal.oneUp && !s.goal.points && s.goal.timeBonus == 15150);
+    CHECK(s.extraLives == saved.extraLives + 1 && s.coins == saved.coins + 7);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.next.world == 4 && resume.next.course == 11 && resume.next.area == 1);
+    CHECK(resume.courses[3 * 12 + 7] == (CourseProgress::secret | 6));
+    CHECK(resume.earned() == 4 && resume.form == Form::Mini && resume.extraLives == s.extraLives);
+    Level cannon(cart, resume.next);
+    resume.enter(s, cannon);
+    s.step({});
+    CHECK(s.totalStars() == 4 && s.form == Form::Mini && !s.dying());
+    std::cout << "mini_haunt=4-8 secret=1 next=4-11 ticks=" << miniHauntTicks << '\n';
+}
+
 void miniPipeCourse(const Cartridge &cart) {
     Level level(cart, {1, 4, 1});
     Stage stage(level);
@@ -579,6 +622,8 @@ void miniPipeCourse(const Cartridge &cart) {
     CHECK(resumed.next.world == 1 && resumed.next.course == 5 && resumed.form == Form::Mini);
     CHECK(resumed.courses[3] == (CourseProgress::normal | 5));
     std::cout << "mini_pipe=1-4 first_star=1 returned=1 clear_mask=5 ticks=" << miniPipeTicks << '\n';
+
+    miniHauntCourse(cart, resumed);
 
     // Select 2-4 with the Mini Mushroom earned in 1-4, as when
     // combining --course with a saved progress file.

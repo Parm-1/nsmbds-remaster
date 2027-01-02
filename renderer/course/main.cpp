@@ -2,6 +2,7 @@
 #include "progress.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "mini_haunt.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
@@ -163,6 +164,7 @@ constexpr Route routes[] = {
     {"deep-swamp", Controls::deepSwamp, Controls::deepSwampTicks, "4-6"},
     {"bomb-battery", Controls::bombBattery, Controls::bombBatteryTicks, "7-5"},
     {"bomb-battery-secret", Controls::bombBatterySecret, Controls::bombBatterySecretTicks, "7-5"},
+    {"mini-haunt", native::miniHaunt, native::miniHauntTicks, "4-8", 0, native::Form::Mini},
     {"turntable-house", Controls::turntableHouse, Controls::turntableHouseTicks, "4-8"},
     {"frame-tower", Controls::frameTower, Controls::frameTowerTicks, "4-9"},
     {"swing-castle", Controls::swingCastle, Controls::swingCastleTicks, "4-10"},
@@ -341,7 +343,7 @@ struct Options {
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
                         "sand-spin, sand-stars, swing-path, swamp-ride, swamp-secret, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, "
-                        "deep-swamp, bomb-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, "
+                        "deep-swamp, bomb-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, mini-haunt, "
                         "finger-house, "
                         "finger-house-secret, sky-pipes, "
                         "wave-ride, steer, cloud-rails, "
@@ -548,7 +550,7 @@ struct Options {
                        "volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|bomb-battery|bomb-battery-secret|stone-"
-                       "thunder-castle|tower|frame-tower|swing-castle|turntable-house|finger-house|finger-house-secret|"
+                       "thunder-castle|tower|frame-tower|swing-castle|turntable-house|mini-haunt|finger-house|finger-house-secret|"
                        "sky-pipes|wave-"
                        "ride|steer|"
                        "cloud-rails|"

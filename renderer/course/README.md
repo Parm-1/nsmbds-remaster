@@ -2895,7 +2895,25 @@ build/linux/course/g3_course_tests --verify-turntable-house "$rom" --scale 1 --c
 build/linux/course/g3_course_tests --verify-turntable-house "$rom" --scale 4 --compact
 ```
 
-The replay finishes with 15 coins, the second Star Coin and no deaths. The [turntables](../../src/ov118/w_turntable.cpp) share five arm poses. Vulkan rotates each platform using the current heading. The CPU samples the [Balloon Boo](../../src/ov071/balloon_teresa.cpp) joint heights at load time so headless replays can check collisions without rendering. The secret exit, the other two Star Coins, the optional side room and exact DS timing remain unverified.
+The replay finishes with 15 coins, the second Star Coin and no deaths. The [turntables](../../src/ov118/w_turntable.cpp) share five arm poses. Vulkan rotates each platform using the current heading. The CPU samples the [Balloon Boo](../../src/ov071/balloon_teresa.cpp) joint heights at load time so headless replays can check collisions without rendering. Star Coin 1, the optional side room and exact DS timing remain unverified.
+
+### World 4 Ghost House secret exit
+
+Start in Mini form. Ride the three turntables and turn away from the Balloon Boos to draw them out of the way. Hit the P Switch and enter the pipe from the right. Wall jump up the right wall and cross left to the red switch. Use the high door on the right.
+
+In the second room, press the red switch at the bottom left. Wall jump up the red blocks and jump for Star Coin 2. Drop down the left edge and press the switch again. Run right and jump from the row of red blocks. Kick off the right wall, then the left wall, to land on the upper ledge. Jump up the narrow shaft on the right and wall jump left through the gap. Climb the next shaft, collect Star Coin 3 and enter the door below it. The red flag opens the World 4 cannon (slot `4-11`).
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route mini-haunt --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-mini-haunt "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-mini-haunt "$rom" --scale 4 --compact
+build/linux/course/g3_course_selector_tests "$rom"
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route mini-haunt --runs 3
+```
+
+The [practice replay](mini_haunt.hpp) starts at the entrance with Mini Mario and fresh counters. It clears in 5,475 updates with seven ordinary coins, two Star Coins, no deaths and a 1-Up at the flag. The time bonus adds 15,150 points.
+
+For manual play, use `--play --course 4-8 --progress path/to/save.g3progress` with a save that carries Mini form. The [progress test](selector_tests.cpp) earns Mini form in 1-4, selects 4-8 directly and reloads the cannon with all four Star Coins from the two courses. This skips the map travel between 1-4 and 4-8. The Vulkan checks compare incremental frames with full native redraws.
 
 ### World 4 Tower
 

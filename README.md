@@ -247,6 +247,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`bomb-bridges`](renderer/course/README.md#world-4-5-bob-ombs-and-drawbridges) | World 4-5 through the cave to the flag | 3,095 |
 | [`deep-swamp`](renderer/course/README.md#world-4-6-deep-swamp) | World 4-6 through the bonus pipe with all three Star Coins | 7,014 |
 | [`turntable-house`](renderer/course/README.md#world-4-ghost-house) | World 4 Ghost House, normal exit and second Star Coin | 5,488 |
+| [`mini-haunt`](renderer/course/README.md#world-4-ghost-house-secret-exit) | World 4 Ghost House in Mini form, Star Coins 2 and 3 and the red flag to the cannon | 5,475 |
 | [`frame-tower`](renderer/course/README.md#world-4-tower) | World 4 Tower, first Star Coin and boss clear | 3,867 |
 | [`swing-castle`](renderer/course/README.md#world-4-castle) | World 4 Castle, switch, boss and key | 5,189 |
 | [`vine-wheels`](renderer/course/README.md#world-4-a-vines-and-wheels) | World 4-A swinging vines, rolling wheels and all three Star Coins | 4,159 |

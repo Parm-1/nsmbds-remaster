@@ -973,6 +973,21 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for turntable-house')
 
+mini_haunt = route('mini-haunt')
+assert mini_haunt == route('mini-haunt', '--course', '4-8')
+haunt_exit = dict(player='744,224', coins='7', stomps='0', deaths='0', form='mini', bonus_lives='1',
+                  final_course='4-8', final_area='3', final_view='1', cleared='1', checkpoint='0', star_mask='6',
+                  pipes='1', doors='2', side_exits='0', goal_points='0', goal_one_up='1', seconds='0', time_bonus='15150')
+assert check_course_result('mini-haunt', haunt_exit)[-2:] == ('0', '15150')
+for field in haunt_exit:
+    try:
+        check_course_result('mini-haunt', dict(haunt_exit, **{field: 'wrong'}))
+    except SystemExit as error:
+        assert 'World 4 Ghost House Mini' in str(error)
+    else:
+        raise AssertionError(f'Accepted incorrect {field} for mini-haunt')
+
+
 frame_tower = route('frame-tower')
 assert frame_tower == route('frame-tower', '--course', '4-9')
 result = dict(player='445,432', coins='9', stomps='4', deaths='0', form='small', bonus_lives='0',
@@ -1509,7 +1524,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (bomb_battery, 0xd172bb1c),
                        (battery_secret, 0x88574a44),
                        (stone_tower, 0x372f3b52),
-                       (turntable_house, 0x2d609327),
+                       (turntable_house, 0x2d609327), (mini_haunt, 0x7728d849),
                        (frame_tower, 0x16faf84d),
                        (swing_castle, 0xa0c664a9),
                        (thunder_castle, 0xa4da2fb5),
