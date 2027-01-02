@@ -4493,6 +4493,7 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
     unsigned transfers = 0, revisits = 0;
     auto play = [&](Address start, std::initializer_list<Exit> exits) {
         CourseSession session(cart, live, std::make_unique<Level>(cart, start));
+        CourseProgress progress;
         auto &s = session.stage;
         auto *room = &s.room();
         std::optional<FrameChanges> changes(std::in_place, room->terrain);
@@ -4520,6 +4521,7 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
             auto coins = s.coins, lives = s.extraLives;
             auto stars = s.totalStars();
             auto reserve = s.storedPower();
+            progress.clear(s);
             CHECK(!s.canAdvance() && session.advance(cart, live, changes, true));
             room = &s.room();
             CHECK(room->address.world == exit.world && room->address.course == exit.slot && room->address.area == 1);
@@ -4527,7 +4529,12 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
             CHECK(s.form == form && s.coins == coins && s.extraLives == lives && s.storedPower() == reserve);
             live.loadTerrain(room->terrain);
             g3::Vulkan fresh(scale);
-            Level target(cart, room->address);
+            // Room-specific poses (including the Tower's sliding stones)
+            // are keyed by room address in memory. The fresh renderer needs
+            // a player in its own level, with the same carried inventory.
+            Level target(cart, progress.next);
+            Stage restored(target);
+            progress.restore(restored);
             Models reference(cart, fresh, target, true);
             fresh.loadTerrain(target.start().terrain, g3::AtlasUpdate::Full);
             camera = s.camera();
@@ -4535,20 +4542,22 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
             CHECK(frame.changed);
             live.submitTerrain(camera, true, frame.actors, changes->sceneryDamage(), changes->emptyForeground(),
                                changes->projection());
-            fresh.submitTerrain(camera, true, reference.draw(s, camera));
+            auto initial = restored.camera();
+            fresh.submitTerrain(initial, true, reference.draw(restored, initial));
             CHECK(std::ranges::equal(live.pixels(), fresh.pixels()));
             if (s.rememberedStars()) {
                 // Re-entering 7-4 must show the alternate model. Compare
                 // the two renderers, then vary only this coin's model.
                 CHECK(s.rememberedStars() == 7 && s.totalStars() == 8 && s.starCoins.size() == 3);
-                auto &coin = s.starCoins.front();
+                CHECK(restored.starCoins.size() == 3 && s.starCoins.front().remembered);
+                auto &coin = restored.starCoins.front();
                 CHECK(coin.remembered);
                 auto close = room->camera(coin.spawn.x - 128, coin.spawn.y - 96);
                 live.submitTerrain(close, true, session.models->draw(s, close));
-                fresh.submitTerrain(close, true, reference.draw(s, close));
+                fresh.submitTerrain(close, true, reference.draw(restored, close));
                 CHECK(std::ranges::equal(live.pixels(), fresh.pixels()));
                 coin.remembered = false;
-                fresh.submitTerrain(close, true, reference.draw(s, close));
+                fresh.submitTerrain(close, true, reference.draw(restored, close));
                 CHECK(!std::ranges::equal(live.pixels(), fresh.pixels()));
                 coin.remembered = true;
                 ++revisits;
