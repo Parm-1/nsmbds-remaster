@@ -459,8 +459,19 @@ void checkActors(unsigned height, unsigned scale, g3::WindowTileMode mode,
     // Removing the overlay must restore even the previously hidden edit.
     gpu.presentTerrain({}, {}, g3::TerrainDamage{});
     gpu.wait();
+    CHECK(gpu.terrainStats().windowSnapshotReadBytes == after.windowSnapshotReadBytes);
     Square revealed[] = {{0, 64, 0x0000fb}};
     verify(window.handle(), width, height, 0, revealed);
+    // Leave the edit visible on each image before undoing it. A full
+    // restore without reseeding history would miss the change back.
+    for (unsigned i = 0; i < 12; ++i) {
+        gpu.presentTerrain({}, {}, g3::TerrainDamage{});
+    }
+    gpu.wait();
+    gpu.updateCell(0, 4, 0);
+    gpu.presentTerrain({}, {}, covered);
+    gpu.wait();
+    verify(window.handle(), width, height, 0);
     bool restore = height >= 1080 && mode == g3::WindowTileMode::Auto;
     if (restore) {
         // Frame 13 would normally shift the first boundary left. The
@@ -478,7 +489,7 @@ void checkActors(unsigned height, unsigned scale, g3::WindowTileMode mode,
         verify(window.handle(), width, height, 13);
     }
     std::printf("actors_verified=%ux%u scale=%u pixels=%u partial=%llu retained=%llu actor_only=%llu\n", width, height,
-                scale, width * height * (restore ? 15 : 13), static_cast<unsigned long long>(stats.partialActorPasses),
+                scale, width * height * (restore ? 16 : 14), static_cast<unsigned long long>(stats.partialActorPasses),
                 static_cast<unsigned long long>(stats.retainedActors), static_cast<unsigned long long>(fast));
 }
 } // namespace

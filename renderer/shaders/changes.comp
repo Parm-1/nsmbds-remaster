@@ -146,12 +146,16 @@ uint sceneryKey(uint x,uint y) {
 
 // Each lane owns four vertical pairs. Adjacent lanes still access
 // adjacent words. A pair never crosses an 8x8 ownership boundary.
-uint comparePairs(uint x,uint y) {
+uint comparePairs(uint x,uint y,bool seed) {
     uint delta=0u;
     for (uint i=0u;i<8u;i+=2u) {
         uint index=((y+i)>>1)*256u+x;
         uint pair=sceneryKey(x,y+i)|(sceneryKey(x,y+i+1u)<<16);
-        uint diff=mode.reset!=0u ? ~0u : pair^prev.pixels[index];
+        if (seed) {
+            prev.pixels[index]=pair;
+            continue;
+        }
+        uint diff=pair^prev.pixels[index];
         if (diff!=0u) prev.pixels[index]=pair;
         diff|=pair&0x80008000u;
         uint changed=uint((diff&65535u)!=0u)|(uint((diff>>16)!=0u)<<1);
@@ -194,8 +198,9 @@ void main() {
     // One owner per group. Keep the overlay state of undamaged tiles
     // until this particular swapchain image needs them again.
     if (lane==0u) {
+        uint old=0u;
         if (pairedHistory) {
-            uint old=mode.reset!=0u ? 0u : prev.overlaid[group];
+            old=mode.reset!=0u ? 0u : prev.overlaid[group];
             former=old;
             uint next=(old&~bits)|covered;
             if (mode.reset!=0u || old!=next) prev.overlaid[group]=next;
@@ -203,23 +208,29 @@ void main() {
         if (mode.pitch!=0u) {
             // At most 768 overlay tiles, 768 snapshot reads in tile
             // units and 96 actor-only groups. A reset needs no reads.
-            uint reads=mode.reset!=0u ? 0u : uint(bitCount(bits&~covered));
+            uint reads=mode.reset!=0u ? 0u : uint(bitCount(bits&~(covered|old)));
             atomicAdd(prev.actorStats,uint(bitCount(covered))|(reads<<10)|(uint(actorOnly)<<20));
         }
     }
-    // A uniform exit before both workgroup barriers. New snapshots
-    // still seed the entire LCD, including the area behind actors.
+    // Uniform exit before any workgroup barrier.
     if (actorOnly) {
         if (lane<8u && (covered&(1u<<lane))!=0u) actorRun(row*32u+first+lane,activeRow);
         return;
     }
     uint y=row*8u;
     uint delta=0u;
-    // Seed the entire snapshot on reset. Later, covered tiles can
-    // leave the old background in place until it is visible again.
-    if (mode.reset!=0u || ((bits & ~covered) & (1u<<(lane>>3)))!=0u) {
+    // This image will redraw every newly exposed tile in full. Seed
+    // those pairs directly, even if the actor hid them during reset.
+    // Only incremental paired groups need the previous coverage here.
+    uint tile=1u<<(lane>>3);
+    bool seed=mode.reset!=0u;
+    if (pairedHistory && !seed) {
+        barrier();
+        seed=(former&tile)!=0u;
+    }
+    if ((bits & ~covered & tile)!=0u) {
         if (pairedHistory) {
-            delta=comparePairs(x,y);
+            delta=comparePairs(x,y,seed);
         } else {
             for (uint i=0u;i<8u;i++) {
                 uint index=(y+i)*256u+x;
