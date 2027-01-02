@@ -8,6 +8,7 @@
 #include "mini_haunt.hpp"
 #include "mini_maze.hpp"
 #include "mini_striders.hpp"
+#include "cliff_routes.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
 #include "progress.hpp"
@@ -2990,7 +2991,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool tower6 = mode == "--verify-tower6" || mode == "--verify-tower6-run";
     bool tideCloudsMode = mode == "--verify-tide-clouds";
     bool tide = tideCloudsMode || mode == "--verify-tide" || mode == "--verify-tide-run";
-    bool cliff = mode == "--verify-cliff" || mode == "--verify-cliff-run";
+    bool miniCliffMode = mode == "--verify-mini-cliff";
+    bool cliffHangMode = mode == "--verify-cliff-hang";
+    bool cliff = miniCliffMode || cliffHangMode || mode == "--verify-cliff" || mode == "--verify-cliff-run";
     bool petey = mode == "--verify-petey" || mode == "--verify-petey-run";
     bool iceGate = mode == "--verify-ice-gate";
     bool shaft = mode == "--verify-shaft";
@@ -3272,7 +3275,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (withShell) {
         CourseProgress{.reserve = Reward::Shell}.restore(stage);
     }
-    if (miniScuttleMode || miniBatteryMode || miniEruptionMode || miniStridersMode) {
+    if (miniScuttleMode || miniBatteryMode || miniEruptionMode || miniStridersMode || miniCliffMode) {
         CourseProgress{.reserve = Reward::Mini}.restore(stage);
     }
     if (tinyOasis || tinyHaunt || tinySky) {
@@ -3549,6 +3552,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (eelCrossing) {
         ticks = Controls::eelCrossingTicks;
         controls = Controls::eelCrossing;
+    } else if (miniCliffMode || cliffHangMode) {
+        ticks = miniCliffMode ? miniCliffTicks : cliffHangTicks;
+        controls = miniCliffMode ? miniCliff : cliffHang;
     } else if (miniBatteryMode) {
         ticks = megaBatteryMode ? megaBatteryTicks : miniBatteryTicks;
         controls = megaBatteryMode ? megaBattery : miniBattery;
@@ -3695,6 +3701,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     for (unsigned i = 0; i < ticks; ++i) {
         if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick) ||
             (iceShellMode && i == iceShellReleaseTick) || (miniScuttleMode && i == miniScuttleRelease) ||
+            (miniCliffMode && i == miniCliffRelease) ||
             (miniStridersMode && i == miniStridersRelease) ||
             (miniBatteryMode && i == miniBatteryRelease) || (miniEruptionMode && i == miniEruptionRelease)) {
             CHECK(stage.useReserve());
@@ -4198,6 +4205,13 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.form == (fenceRun ? Form::Super : Form::Small));
         CHECK(stage.coins == (fenceRun ? 90u : 28u) && stage.completedStars == (fenceRun ? 22u : 0u));
         CHECK(!stage.starCoinMask && !stage.remainingFixed() && stage.goal.timeBonus == (fenceRun ? 20750 : 20800));
+    } else if (miniCliffMode || cliffHangMode) {
+        CHECK(stage.room().cliffCourse() && stage.cleared() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.player.column() == 4296 && stage.player.row() == 480 && !stage.remainingFixed());
+        CHECK(stage.form == (miniCliffMode ? Form::Mini : Form::Small));
+        CHECK(stage.transfers == (miniCliffMode ? 2u : 0u) && stage.starCoinMask == (miniCliffMode ? 0u : 4u));
+        CHECK(stage.coins == (miniCliffMode ? 12u : 10u) && stage.stomps == (miniCliffMode ? 2u : 3u));
+        CHECK(stage.goal.timeBonus == (miniCliffMode ? 12300 : 12850));
     } else if (cliff) {
         CHECK(stage.room().cliffCourse() && stage.cleared() && !stage.deaths && stage.atCheckpoint());
         CHECK(stage.player.column() == 4296 && stage.player.row() == 480 && stage.stomps == 3);
@@ -5008,6 +5022,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-tide-clouds",
     "--verify-tide-run",
     "--verify-cliff",
+    "--verify-mini-cliff",
+    "--verify-cliff-hang",
     "--verify-cliff-run",
     "--verify-petey",
     "--verify-petey-run",

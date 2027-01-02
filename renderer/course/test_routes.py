@@ -733,6 +733,9 @@ assert len(petey) == 5890 and petey[:1750] == ice_gate
 assert len(petey_run) == 120259 and petey_run[:114351] == caps_run
 assert petey_run[114351 + 1768:] == petey[1750:]
 cliff = route('cliff')
+cliff_hang = route('cliff-hang')
+mini_cliff = route('mini-cliff')
+assert cliff_hang[:1684] == cliff[:1684] and mini_cliff[:1300] == cliff[:1300]
 cliff_run = route('cliff-run')
 assert len(cliff) == 2302 and len(cliff_run) == 122545
 assert cliff_run[:120259] == petey_run
@@ -1383,6 +1386,19 @@ for key in result:
 
 striders = route('striders')
 assert striders == route('striders', '--course', '3-4')
+cliff_exit = dict(maze_exit, player='4296,480', final_course='6-1', coins='12', stomps='2', star_mask='0',
+                  total_star_coins='0', goal_points='400', time_bonus='12300')
+hang_exit = dict(cliff_exit, coins='10', stomps='3', form='small', star_mask='4', total_star_coins='1',
+                 goal_points='100', pipes='0', time_bonus='12850')
+for name, result in (('mini-cliff', cliff_exit), ('cliff-hang', hang_exit)):
+    assert check_course_result(name, result)[-2:] == ('0', result['time_bonus'])
+    for field in result:
+        try:
+            check_course_result(name, dict(result, **{field: 'wrong'}))
+        except SystemExit:
+            continue
+        raise AssertionError(f'Accepted incorrect {field} for {name}')
+
 mini_striders = route('mini-striders')
 assert mini_striders[:1060] == striders[:1060] and mini_striders[1883:2110] == striders[1413:1640]
 strider_exit = dict(maze_exit, player='792,224', coins='20', stomps='9', final_course='3-4', final_area='2',
@@ -1602,6 +1618,8 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('caps', '5-4', 8848, caps),
                                     ('petey', '5-10', 5890, petey),
                                     ('cliff', '6-1', 2302, cliff),
+                                    ('mini-cliff', '6-1', 3224, mini_cliff),
+                                    ('cliff-hang', '6-1', 2382, cliff_hang),
                                     ('tide', '6-2', 4641, tide),
                                     ('tide-clouds', '6-2', 8112, tide_clouds),
                                     ('tower6', '6-9', 4097, tower6),
@@ -1723,6 +1741,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (manor, 0x7d31d55f), (manor_run, 0x26db8e4c),
                        (caps, 0x28a73df5), (caps_run, 0x7d80afab), (ice_gate, 0xdd4e7d45),
                        (petey, 0xbf67e489), (petey_run, 0x8563558d),
+                       (mini_cliff, 0xbe90221d), (cliff_hang, 0x760e34a1),
                        (cliff, 0x55cba55a), (cliff_run, 0xfb9d80e2),
                        (tide_clouds, 0x31b1f468), (tide, 0x1db531c4), (tide_run, 0xe2ba8fc8),
                        (tower6, 0x2bab0628), (tower6_run, 0xd51ca04b),

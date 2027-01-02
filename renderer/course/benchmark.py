@@ -44,7 +44,7 @@ ROUTE_TICKS = {
     'haunt': 7426, 'haunt-run': 81047,
     'snow': 2073, 'snow-run': 88509,
     'manor': 4945, 'manor-secret': 5727, 'manor-stars': 7801, 'manor-run': 105504, 'caps': 8848, 'caps-run': 114351, 'petey': 5890, 'petey-run': 120259,
-    'cliff': 2302, 'cliff-run': 122545, 'tide': 4641, 'tide-clouds': 8112, 'tide-run': 127212,
+    'cliff': 2302, 'cliff-hang': 2382, 'mini-cliff': 3224, 'cliff-run': 122545, 'tide': 4641, 'tide-clouds': 8112, 'tide-run': 127212,
     'tower6': 4097, 'tower6-run': 131747,
     'forest': 4141, 'forest-run': 135394,
     'firebars': 5572, 'firebars-run': 140100,
@@ -117,7 +117,7 @@ ROUTE_TICKS = {
 }
 WARP_STARTS = {name: start for name, (start, _, _) in WARP_ROUTES.items()}
 STARTS = {'sky-stars': '1-5', 'ice-shell': '5-6', 'shell-passage': '1-7', 'mini-sky': '7-4', 'mini-haunt': '4-8', 'swamp-secret': '4-1', 'frost-secret': '5-2', 'mini-oasis': '2-4', 'oasis-stars': '2-4', 'wheel-bonus': '2-8', 'tower-passage': '1-7', 'drain-secret': '2-3', 'skyway-secret': '3-2', 'manor-stars': '5-8', 'manor-secret': '5-8', 'mini-pipe': '1-4', 'ridge-stars': '1-4',
-          'pulse-caps-stars': '5-5', 'brick-run': '5-7', 'sand-spin': '6-7', 'sand-stars': '6-7', 'swing-path': '6-8', 'swamp-ride': '4-1', 'cloud-climb': '4-2', 'eel-crossing': '4-3', 'wiggler-trail': '4-4', 'bomb-bridges': '4-5', 'bomb-passage': '4-5', 'bomb-stars': '4-5', 'deep-swamp': '4-6', 'sky-vine': '7-6', 'sky-vine-secret': '7-6', 'vine-wheels': '4-7', 'bomb-battery': '7-5', 'mini-battery': '7-5', 'mega-battery': '7-5', 'bomb-battery-secret': '7-5', 'stone-tower': '7-10', 'turntable-house': '4-8', 'frame-tower': '4-9', 'swing-castle': '4-10', 'thunder-castle': '7-11', 'finger-house': '7-9', 'finger-house-secret': '7-9', 'sky-pipes': '7-8', 'wave-ride': '7-3', 'steer': '7-2', 'cloud-rails': '7-1', 'cloud-rails-bonus': '7-1', 'sky-rails': '7-7', 'sky-spin': '7-4', 'pulse-caps': '5-5', 'ice-fields': '5-6', 'spin-river': '2-7', 'spin-river-secret': '2-7', 'sharks': '1-6', 'shark-shell': '1-6', 'striders': '3-4', 'mini-striders': '3-4', 'jumping-fish': '3-6', 'pipe-maze': '3-5', **WARP_STARTS, 'mirror': '8-12', 'burner': '8-12', 'maze': '8-12', 'rescue': '8-12', 'snake': '8-10', 'eruption': '8-8', 'mini-eruption': '8-8', 'brigade': '8-7', 'volcano': '8-6', 'balance': '8-5', 'balance-toss': '8-5', 'dry-castle': '8-11', 'scuttle': '8-4', 'mini-scuttle': '8-4', 'moray': '8-3', 'crusher-tower': '8-9', 'cistern': '8-2', 'graveyard-stars': '8-1', 'graveyard': '8-1', 'tank-castle': '6-11', 'spin-cliffs': '6-6', 'whirlpool': '6-5', 'lava-tower': '6-10', 'firebars': '6-4', 'forest': '6-3', 'tower6': '6-9', 'tide': '6-2', 'tide-clouds': '6-2', 'cliff': '6-1', 'petey': '5-10', 'ice-gate': '5-10', 'caps': '5-4', 'manor': '5-8', 'shaft': '5-8-2', 'tower5': '5-9', 'glide': '5-3', 'frost': '5-2', 'snow': '5-1', 'skipper': '3-9', 'castle-gate': '3-9', 'whomps': '3-9', 'skewers': '3-9', 'hall': '1-8', 'castle-stars': '1-8', 'castle-stars-clear': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'cloud-stars': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'mini-castle': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8', 'reef': '3-3', 'coral': '3-3', 'surge': '3-3', 'lagoon': '3-3', 'lagoon-stars': '3-3', 'foyer': '3-7', 'stairs': '3-7', 'parlor': '3-7', 'pumpkin': '3-7', 'gallery': '3-7', 'stairwell': '3-7', 'haunt': '3-7', 'shortcut': '3-7'}
+          'pulse-caps-stars': '5-5', 'brick-run': '5-7', 'sand-spin': '6-7', 'sand-stars': '6-7', 'swing-path': '6-8', 'swamp-ride': '4-1', 'cloud-climb': '4-2', 'eel-crossing': '4-3', 'wiggler-trail': '4-4', 'bomb-bridges': '4-5', 'bomb-passage': '4-5', 'bomb-stars': '4-5', 'deep-swamp': '4-6', 'sky-vine': '7-6', 'sky-vine-secret': '7-6', 'vine-wheels': '4-7', 'bomb-battery': '7-5', 'mini-battery': '7-5', 'mega-battery': '7-5', 'bomb-battery-secret': '7-5', 'stone-tower': '7-10', 'turntable-house': '4-8', 'frame-tower': '4-9', 'swing-castle': '4-10', 'thunder-castle': '7-11', 'finger-house': '7-9', 'finger-house-secret': '7-9', 'sky-pipes': '7-8', 'wave-ride': '7-3', 'steer': '7-2', 'cloud-rails': '7-1', 'cloud-rails-bonus': '7-1', 'sky-rails': '7-7', 'sky-spin': '7-4', 'pulse-caps': '5-5', 'ice-fields': '5-6', 'spin-river': '2-7', 'spin-river-secret': '2-7', 'sharks': '1-6', 'shark-shell': '1-6', 'striders': '3-4', 'mini-striders': '3-4', 'jumping-fish': '3-6', 'pipe-maze': '3-5', **WARP_STARTS, 'mirror': '8-12', 'burner': '8-12', 'maze': '8-12', 'rescue': '8-12', 'snake': '8-10', 'eruption': '8-8', 'mini-eruption': '8-8', 'brigade': '8-7', 'volcano': '8-6', 'balance': '8-5', 'balance-toss': '8-5', 'dry-castle': '8-11', 'scuttle': '8-4', 'mini-scuttle': '8-4', 'moray': '8-3', 'crusher-tower': '8-9', 'cistern': '8-2', 'graveyard-stars': '8-1', 'graveyard': '8-1', 'tank-castle': '6-11', 'spin-cliffs': '6-6', 'whirlpool': '6-5', 'lava-tower': '6-10', 'firebars': '6-4', 'forest': '6-3', 'tower6': '6-9', 'tide': '6-2', 'tide-clouds': '6-2', 'cliff': '6-1', 'cliff-hang': '6-1', 'mini-cliff': '6-1', 'petey': '5-10', 'ice-gate': '5-10', 'caps': '5-4', 'manor': '5-8', 'shaft': '5-8-2', 'tower5': '5-9', 'glide': '5-3', 'frost': '5-2', 'snow': '5-1', 'skipper': '3-9', 'castle-gate': '3-9', 'whomps': '3-9', 'skewers': '3-9', 'hall': '1-8', 'castle-stars': '1-8', 'castle-stars-clear': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'cloud-stars': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'mini-castle': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8', 'reef': '3-3', 'coral': '3-3', 'surge': '3-3', 'lagoon': '3-3', 'lagoon-stars': '3-3', 'foyer': '3-7', 'stairs': '3-7', 'parlor': '3-7', 'pumpkin': '3-7', 'gallery': '3-7', 'stairwell': '3-7', 'haunt': '3-7', 'shortcut': '3-7'}
 
 
 RECTANGLE_CLEARS = ('rectangles', 'retained-rectangles')
@@ -520,11 +520,16 @@ def check_course_result(route, fields):
         if state != expected:
             raise SystemExit(f'Unexpected Star Coin detour result for {route}')
         return state
-    if route in ('mini-scuttle', 'mini-battery', 'mega-battery', 'mini-eruption', 'mini-striders'):
+    if route in ('mini-scuttle', 'mini-battery', 'mega-battery', 'mini-eruption', 'mini-striders',
+                 'mini-cliff', 'cliff-hang'):
         state += tuple(fields[k] for k in ('final_course', 'final_area', 'final_view', 'cleared', 'checkpoint',
                                            'star_mask', 'total_star_coins', 'pipes', 'doors', 'side_exits',
                                            'goal_points', 'goal_one_up', 'seconds', 'time_bonus'))
-        expected = (('792,224', '20', '9', '0', 'mini', '0', '3-4', '2', '0', '1', '1', '7', '3', '6', '0',
+        expected = (('4296,480', '12', '2', '0', 'mini', '0', '6-1', '1', '0', '1', '1', '0', '0', '2', '0',
+                     '0', '400', '0', '0', '12300') if route == 'mini-cliff' else
+                    ('4296,480', '10', '3', '0', 'small', '0', '6-1', '1', '0', '1', '1', '4', '1', '0', '0',
+                     '0', '100', '0', '0', '12850') if route == 'cliff-hang' else
+                    ('792,224', '20', '9', '0', 'mini', '0', '3-4', '2', '0', '1', '1', '7', '3', '6', '0',
                      '0', '100', '0', '0', '15700') if route == 'mini-striders' else
                     ('3880,464', '21', '2', '0', 'mini', '0', '8-8', '1', '0', '1', '1', '7', '3', '2', '0',
                      '0', '800', '0', '0', '14900') if route == 'mini-eruption' else
@@ -535,7 +540,7 @@ def check_course_result(route, fields):
                     ('4472,752', '25', '4', '0', 'mini', '0', '8-4', '1', '0', '1', '1', '7', '3', '2', '0',
                      '0', '100', '0', '0', '11300'))
         if state != expected:
-            raise SystemExit(f'Unexpected Mini pipe result for {route}')
+            raise SystemExit(f'Unexpected detour result for {route}')
         return state
     if route == 'tide-clouds':
         state += tuple(fields[k] for k in ('final_course', 'final_area', 'final_view', 'cleared', 'checkpoint',

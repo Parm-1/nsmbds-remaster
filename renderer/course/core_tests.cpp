@@ -3431,6 +3431,35 @@ static void rememberedStarContacts() {
     CHECK(s.starCoinMask == 1 && s.starCoins.size() == 1 && !s.movingCoins && s.totalStars() == 2);
 }
 
+static void hangingStarContacts() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    // A synthetic track moves joint 5 across the x=128 pickup band
+    // boundary. Small uses a scale of 0x1200, giving (+36, +18).
+    auto tracks = std::make_shared<Course::HangTracks>();
+    tracks->wait[0] = {32 * u, 16 * u};
+    room->hangTracks = tracks;
+    room->terrain.flags[25] = 0x9400;
+    room->terrain.cells[6][7] = 25;
+    room->starCoins = {{160, 128, 0, false}, {124, 80, 1, false}};
+    for (bool hang : {false, true}) {
+        Stage s(*room);
+        s.player = {124 * u, 96 * u, 0, 0, true};
+        s.ledge = {hang ? Stage::Ledge::Hang : Stage::Ledge::Walk};
+        s.step({});
+        CHECK(s.starCoinMask == (hang ? 1u : 2u));
+    }
+    room->starCoins.resize(1);
+    Stage s(*room);
+    s.player = {124 * u, 96 * u, 0, 0, true};
+    CHECK(!(s.starCoinBands & Stage::pickupBand(s.player.column())));
+    s.ledge = {Stage::Ledge::Hang};
+    s.step({});
+    CHECK(s.starCoinMask == 1);
+}
+
 static void starContacts() {
     auto room = std::make_unique<Course>();
     room->width = 512;
@@ -18378,6 +18407,7 @@ int main(int argc, char **argv) {
     shellChains();
     starContacts();
     rememberedStarContacts();
+    hangingStarContacts();
     groundPound();
     counters();
     panelDamage();

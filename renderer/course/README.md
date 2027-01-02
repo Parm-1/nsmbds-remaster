@@ -2683,7 +2683,25 @@ Both routes cross the checkpoint, stomp three enemies and finish with a 12,950 t
 
 The [movement code](movement.cpp) follows [SlotPlayer](../../src/ov010/slot_player.cpp) for ledge transitions and [ObjRotCannon](../../src/ov042/obj_rot_cannon.cpp) for the seven rotating towers. The loader resolves which barrel each support follows and samples the hanging collision offsets from joint 5. The [renderer](models.cpp) shares one texture bank between the two segment meshes and supplies yaw to the vertex shader. Collision uses fixed-point coordinates regardless of rendering scale.
 
-This verifies the main path to the flag. The optional pipe room, Star Coin routes, map-dependent encounters, Giant Mario interactions and frame-by-frame agreement with the DS remain open.
+Two [detours](cliff_routes.hpp) start from the regular entrance. Both cross the checkpoint and reach the normal flag without a death. Updates are numbered from zero.
+
+| Replay | Action | Regular coins | Star Coins | Time bonus |
+|---|---|---:|---:|---:|
+| `cliff-hang` | Turn back in the air, hang under the last ledge and climb up | 10 | Third | 12,850 |
+| `mini-cliff` | Take the upper ridge and cross the hidden room | 12 | None | 12,300 |
+
+For the third Star Coin, the player's feet stay at the ledge while the body swings below it. The native pickup check follows [RefreshCollidersByAnimation](../../src/ov010/slot_player.cpp) and uses the sampled position of joint 5. It checks the coin even if the joint crosses a 128-pixel boundary ahead of the player's origin. The replay collects the coin on update 1,739.
+
+The Mini replay supplies a Mini Mushroom in reserve and releases it on update 1,300. Bounce on a Bullet Bill to reach the ridge. Stop in the narrow recess and hold Right. Area 2 starts on update 1,978. Jump across the upper channel and hold Up during the jump into the ceiling pipe. The return to area 1 starts on update 2,427. For manual play use `--course 6-1 --mini-reserve` and press R to release the reserve.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route cliff-hang
+build/linux/course/g3_course --rom "$rom" --play --route mini-cliff
+build/linux/course/g3_course_tests --verify-cliff-hang "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-mini-cliff "$rom" --scale 4 --compact
+```
+
+The first two Star Coins, map-dependent encounters, Giant Mario interactions and frame-by-frame agreement with the DS still need verification.
 
 ### World 5 Castle Petey Piranha
 

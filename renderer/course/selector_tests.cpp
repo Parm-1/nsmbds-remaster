@@ -6,6 +6,7 @@
 #include "mini_haunt.hpp"
 #include "mini_maze.hpp"
 #include "mini_striders.hpp"
+#include "cliff_routes.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
 #include "../tests/check.hpp"
@@ -1032,6 +1033,40 @@ void miniKabombContact(const Cartridge &cart) {
     }
 }
 
+void cliffDetours(const Cartridge &cart) {
+    Level level(cart, {6, 1, 1});
+    Stage s(level);
+    for (bool mini : {true, false}) {
+        CourseProgress saved{.reserve = mini ? Reward::Mini : Reward::None};
+        saved.restore(s);
+        const auto count = mini ? miniCliffTicks : cliffHangTicks;
+        for (unsigned t = 0; t < count; ++t) {
+            if (mini && t == miniCliffRelease) {
+                CHECK(s.useReserve());
+            }
+            s.step(mini ? miniCliff(t) : cliffHang(t));
+            CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == count));
+            if (mini) {
+                CHECK(s.transfers == (t < 1978 ? 0u : t < 2427 ? 1u : 2u));
+                CHECK(s.room().address.area == (s.transfers == 1 ? 2u : 1u));
+                CHECK(!s.starCoinMask);
+            } else {
+                CHECK(!s.transfers && s.starCoinMask == (t < 1739 ? 0u : 4u));
+                if (t == 1739) {
+                    CHECK(s.ledge.below() && s.player.row() == 448);
+                }
+            }
+            s.dirty.clear();
+        }
+        saved.clear(s);
+        auto resume = CourseProgress::decode(saved.encode());
+        auto next = s.nextAddress();
+        CHECK(next && resume.next.world == 6 && resume.next.course == next->course);
+        CHECK(resume.earned() == (mini ? 0u : 1u) && resume.reserve == Reward::None);
+        CHECK(resume.form == (mini ? Form::Mini : Form::Small) && resume.coins == (mini ? 12 : 10));
+    }
+}
+
 void miniStridersCourse(const Cartridge &cart) {
     Level level(cart, {3, 4, 1});
     Stage s(level);
@@ -1164,6 +1199,7 @@ void miniEruptionPassage(const Cartridge &cart) {
 }
 
 void miniPipeCourse(const Cartridge &cart) {
+    cliffDetours(cart);
     miniStridersCourse(cart);
     oasisStarsCourse(cart);
     miniEruptionPassage(cart);

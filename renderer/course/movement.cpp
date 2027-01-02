@@ -15288,6 +15288,14 @@ void Stage::updateStarCoins() {
     if (pound.phase != GroundPound::Phase::None) {
         body.y = body.halfHeight = form == Form::Small ? 0x5800 : body.halfHeight / 2;
     }
+    // SlotPlayer::RefreshCollidersByAnimation centers the contact
+    // box on joint 5 during the six hanging animations. The track is
+    // already sampled in screen coordinates (positive Y points down).
+    if (ledge.below()) {
+        auto offset = hangOffset();
+        body.x = offset.x;
+        body.y = -offset.y;
+    }
     advanceAndErase(starCoins, [&](StarCoin &coin) {
         auto &s = coin.spawn;
         if (coin.phase == Phase::Spin) {
@@ -16593,7 +16601,10 @@ void Stage::step(Controls input) {
     // Uncollected coins share one turn value. Latch it here so pauses
     // freeze their poses even when ticks advances for another handler.
     spinningTurn = ticks & 63;
-    if (movingCoins || (starCoinBands & pickupBand(player.column())) || form == Form::Mega) {
+    // Hanging can move joint 5 into a neighboring pickup band while
+    // the player's origin stays outside. Check the few coins directly.
+    if (movingCoins || (starCoinBands & pickupBand(player.column())) || form == Form::Mega ||
+        (starCoinBands && ledge.below())) {
         updateStarCoins();
     }
     if (form == Form::Mega) {

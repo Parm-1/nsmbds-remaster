@@ -44,7 +44,7 @@ Press Enter after the normal exit or start [World 5-4](renderer/course/README.md
 
 Press Enter after 5-4 or start [World 5 Castle](renderer/course/README.md#world-5-castle-petey-piranha) with `--play --course 5-10`. Duck under the springboard, cross the checkpoint and press Up at the boss door. Dodge Petey Piranha’s dive and stomp him when he flips over. Collect the key to finish. The `ice-gate` replay stops at the door. Use `--route petey --frames 5890` to see the whole castle or `--route petey-run --frames 120259` to replay the first 28 clears.
 
-Press Enter after the castle to reach [World 6-1](renderer/course/README.md#world-6-1-cliff-ledges), or start with `--play --course 6-1`. Press Up to climb from a hanging ledge and Down to lower yourself. Use `--route cliff --frames 2302` for this level or `--route cliff-run --frames 122545` for the first 29 clears.
+Press Enter after the castle to reach [World 6-1](renderer/course/README.md#world-6-1-cliff-ledges), or start with `--play --course 6-1`. Press Up to climb from a hanging ledge and Down to lower yourself. Use `--route cliff --frames 2302` for this level or `--route cliff-run --frames 122545` for the first 29 clears. Use `--route cliff-hang` for the third Star Coin or `--route mini-cliff` for the hidden pipe room.
 
 [World 6-2](renderer/course/README.md#world-6-2-tides-and-pipe-launchers) follows the cliff. Start with `--play --course 6-2` or press Enter after the 6-1 time bonus. Swim through the flooded passages and press Down on the second launcher to cross the high wall. For the cloud room, press Down on the first vertical launcher instead. Ride the moving lift, jump into the winged blocks and take the pipe back to the water. Use `--play --route tide-clouds` to replay that detour, `--route tide --frames 4641` for this course or `--route tide-run --frames 127212` for the first 30 clears.
 
@@ -302,6 +302,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`thunder-castle`](renderer/course/README.md#world-7-castle) | World 7 Castle, all three Star Coins, boss and key | 9,514 |
 | [`stone-tower`](renderer/course/README.md#world-7-tower) | World 7 tower, both climbs, all three Star Coins and the boss | 6,410 |
 | [`cliff`](renderer/course/README.md#world-6-1-cliff-ledges) | World 6-1 through the rotating cannons to the flag | 2,302 |
+| [`cliff-hang`](renderer/course/README.md#world-6-1-cliff-ledges) | World 6-1 with the third Star Coin below the final ledge | 2,382 |
+| [`mini-cliff`](renderer/course/README.md#world-6-1-cliff-ledges) | World 6-1 through the Mini pipe room and back to the flag | 3,224 |
 | [`cliff-run`](renderer/course/README.md#world-6-1-cliff-ledges) | World 1-1 through 29 native clears | 122,545 |
 | [`tide`](renderer/course/README.md#world-6-2-tides-and-pipe-launchers) | World 6-2 through the flooded passages and angled launcher | 4,641 |
 | [`tide-clouds`](renderer/course/README.md#world-6-2-tides-and-pipe-launchers) | World 6-2 through the cloud room with a coin and a 1-Up from flying blocks | 8,112 |
