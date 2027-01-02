@@ -5896,6 +5896,43 @@ static void plantAndLiftVisibility() {
     CHECK(draw().empty());
 }
 
+static void roomSpriteSources() {
+    ProjectionFixture scene;
+    auto &stage = scene.stage;
+    auto &room = *scene.room;
+    g3::Camera view{1024, 512};
+    auto draw = [&] { return scene.models.draw(stage, view); };
+    constexpr int u = Body::unit;
+    CHECK(!stage.hasCourseSprites() && !stage.hasShotSourcesOrSigns());
+    auto count = draw().size();
+    // The player can shoot even when the room has no other shot sources.
+    stage.shots.push_back({1104 * u, 576 * u, -u});
+    auto actors = draw();
+    CHECK(actors.size() == count + 1 && (actors.back().anchor == g3::Vec{80, 64, -1, 0.2f}));
+
+    room.shootingPipes = true;
+    stage.restart();
+    CHECK(stage.hasShotSourcesOrSigns() && stage.shots.empty());
+    stage.plantShots.push_back({1120 * u, 576 * u, u});
+    CHECK((draw().back().anchor == g3::Vec{96, 72, 1, 0.2f}));
+
+    room.shootingPipes = false;
+    room.rightSigns.push_back({1152, 608, true});
+    stage.restart();
+    CHECK(stage.hasShotSourcesOrSigns() && stage.plantShots.empty());
+    CHECK((draw().back().anchor == g3::Vec{128, 96, 0.5f, 0.72f}));
+
+    // A pool can be empty before the first drop and still retain its
+    // capacity after a restart. Only the current sources matter.
+    room.rightSigns.clear();
+    room.posts.push_back({1152, 608});
+    stage.restart();
+    CHECK(!stage.hasShotSourcesOrSigns() && stage.hasCourseSprites() && stage.scatterCoins.empty());
+    room.posts.clear();
+    stage.restart();
+    CHECK(!stage.hasCourseSprites() && stage.scatterCoins.capacity() >= 3);
+}
+
 static void trackedActors() {
     ProjectionFixture scene;
     auto &stage = scene.stage;
@@ -7665,7 +7702,7 @@ static void ghostBlock(Stage &s, Models &models, const Resources &gpu) {
             }
             s.step(input);
             if (t >= 1347) {
-                CHECK(s.room().ghostSideRoom());
+                CHECK(s.room().ghostSideRoom() && s.hasCourseSprites());
                 samples.record(s, t);
                 CHECK(s.boos.size() == (t >= 1443 ? 1u : 0u));
                 CHECK(s.dying() == (hit && t == 1520));
@@ -17732,6 +17769,7 @@ int main(int argc, char **argv) {
     hiddenPanOffsets();
     nearFootprints();
     plantAndLiftVisibility();
+    roomSpriteSources();
     trackedActors();
     actorProjection();
     cachedScrollBands();

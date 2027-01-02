@@ -1027,10 +1027,12 @@ void Stage::place(const Course::Entrance *entry) {
     // of draws based on this room's spawns, including delayed ones.
     roomRules.mushroomPlatforms = !cloudPlatforms.empty() || !swings.empty() || !pulleys.empty() || !springs.empty() ||
                                   !mushrooms.empty() || !heightMushrooms.empty() || !course->pulses.empty();
-    // Cache adjacent room-specific draws together. Keep live projectiles,
-    // spawned coins and emerging ghosts independent of the room's spawns.
+    // The side room can release a Boo from a block even with no placed
+    // ghosts. Scatter coin sources join this group when reserving the pool.
     roomRules.pipeModels = course->bellows || !course->cannons.empty();
-    roomRules.courseSprites = !course->placedCoins.empty() || !snails.empty() || course->webs ||
+    roomRules.shotSourcesOrSigns = course->hasPlantShots() || !brothers.empty() || !course->rightSigns.empty();
+    roomRules.courseSprites = !turntables.empty() || !balloons.empty() || !boos.empty() || course->ghostSideRoom() ||
+                              !course->placedCoins.empty() || !snails.empty() || course->webs ||
                               !course->wigglers.empty() || course->hasBombs() || !ceilingSpinies.empty() ||
                               !drawbridges.empty();
     roomRules.lavaOrSwitches = course->lava || course->ring || !course->toggles.empty();
@@ -1216,7 +1218,9 @@ void Stage::place(const Course::Entrance *entry) {
     guard = {};
     whomps.assign(course->whomps.size(), {});
     scatterCoins.clear();
-    scatterCoins.reserve(clouds.size() + 3 * chainChomps.size() + 4 * (whomps.size() + course->whompPatrol.has_value()));
+    auto scatterLimit = clouds.size() + 3 * chainChomps.size() + 4 * (whomps.size() + course->whompPatrol.has_value());
+    scatterCoins.reserve(scatterLimit);
+    roomRules.courseSprites |= scatterLimit != 0;
     dryBones.assign(course->dryBones.size(), {});
     if (!stones.empty()) {
         cameraY = at.y - 128;

@@ -6830,50 +6830,50 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     auto sprite = [&](const g3::Actor &draw, const Body &body, int direction, float depth) {
         add(draw, body, direction, depth, 20, shift);
     };
-    for (const auto &c : stage.scatterCoins) {
-        if (c.visible()) {
-            sprite(coin[((c.age + 7) >> 3) & 3], c.body, 1, 0.7f);
-        }
-    }
-    for (size_t i = 0; i < stage.turntables.size(); ++i) {
-        auto at = stage.room().turntables[i];
-        int x = at.x - int(view.x), y = at.y - int(view.y);
-        if (x < -96 || x > 352 || y < -36 || y > 224) {
-            continue;
-        }
-        auto &table = stage.turntables[i];
-        auto &draw = visible.emplace_back(turntable[table.tilt()]);
-        draw.anchor = {float(x), float(y), 1.f, 0.68f};
-        draw.turn = fixedTurn(table.yaw());
-    }
-    for (auto &b : stage.balloons) {
-        if (!b.facing || b.defeated) {
-            continue;
-        }
-        int x = b.body.column() - int(view.x), y = b.body.row() - int(view.y);
-        if (x < -72 || x > 328 || y < -72 || y > 312) {
-            continue;
-        }
-        float scale = b.scale / float(Body::unit);
-        auto &draw = visible.emplace_back(balloon[b.pose()]);
-        draw.anchor = {float(x), float(y), scale, 0.57f};
-        draw.scaleY = scale;
-        draw.turn = fixedTurn(b.yaw);
-    }
-    for (const auto &ghost : stage.boos) {
-        if (ghost.state != Boo::Active) {
-            continue;
-        }
-        int x = ghost.body.column() - int(view.x), y = (ghost.drawY() >> 12) - int(view.y);
-        if (x <= -12 || x >= 268 || y <= -11 || y >= 202) {
-            continue;
-        }
-        auto &draw = visible.emplace_back(boo[ghost.pose == 6 ? 4 : ghost.pose]);
-        int sign = ghost.pose < 4 ? ghost.facing : ghost.pose == 6 ? -1 : 1;
-        draw.anchor = {float(x), float(y), float(sign), 0.65f};
-        draw.paletteShift += shift;
-    }
     if (stage.hasCourseSprites()) {
+        for (const auto &c : stage.scatterCoins) {
+            if (c.visible()) {
+                sprite(coin[((c.age + 7) >> 3) & 3], c.body, 1, 0.7f);
+            }
+        }
+        for (size_t i = 0; i < stage.turntables.size(); ++i) {
+            auto at = stage.room().turntables[i];
+            int x = at.x - int(view.x), y = at.y - int(view.y);
+            if (x < -96 || x > 352 || y < -36 || y > 224) {
+                continue;
+            }
+            auto &table = stage.turntables[i];
+            auto &draw = visible.emplace_back(turntable[table.tilt()]);
+            draw.anchor = {float(x), float(y), 1.f, 0.68f};
+            draw.turn = fixedTurn(table.yaw());
+        }
+        for (auto &b : stage.balloons) {
+            if (!b.facing || b.defeated) {
+                continue;
+            }
+            int x = b.body.column() - int(view.x), y = b.body.row() - int(view.y);
+            if (x < -72 || x > 328 || y < -72 || y > 312) {
+                continue;
+            }
+            float scale = b.scale / float(Body::unit);
+            auto &draw = visible.emplace_back(balloon[b.pose()]);
+            draw.anchor = {float(x), float(y), scale, 0.57f};
+            draw.scaleY = scale;
+            draw.turn = fixedTurn(b.yaw);
+        }
+        for (const auto &ghost : stage.boos) {
+            if (ghost.state != Boo::Active) {
+                continue;
+            }
+            int x = ghost.body.column() - int(view.x), y = (ghost.drawY() >> 12) - int(view.y);
+            if (x <= -12 || x >= 268 || y <= -11 || y >= 202) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(boo[ghost.pose == 6 ? 4 : ghost.pose]);
+            int sign = ghost.pose < 4 ? ghost.facing : ghost.pose == 6 ? -1 : 1;
+            draw.anchor = {float(x), float(y), float(sign), 0.65f};
+            draw.paletteShift += shift;
+        }
         // Placed coins share the ordinary tile animation and atlas.
         // Put the near row in front of the mesh and the far row behind it.
         for (auto at : stage.room().coinsInRows((int(view.y) >> 4) - 1, (int(view.y) >> 4) + 12)) {
@@ -7205,35 +7205,38 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         icon.anchor = {128, 16, 1, 0.01f};
         icon.paletteShift += shift;
     }
-    for (size_t i = 0; i < stage.brothers.size(); ++i) {
-        if (stage.room().brothers[i].kind != Course::BrotherSpawn::Fire) {
-            continue;
-        }
-        for (auto &s : stage.brothers[i].shots) {
-            if (!s.direction) {
+    // Player fireballs can enter this draw group in any room.
+    if (stage.hasShotSourcesOrSigns() || !stage.shots.empty()) {
+        for (size_t i = 0; i < stage.brothers.size(); ++i) {
+            if (stage.room().brothers[i].kind != Course::BrotherSpawn::Fire) {
                 continue;
             }
-            auto b = s.body;
+            for (auto &s : stage.brothers[i].shots) {
+                if (!s.direction) {
+                    continue;
+                }
+                auto b = s.body;
+                b.y += 8 * Body::unit;
+                sprite(shot[(stage.ticks / 2) % 4], b, s.direction, 0.2f);
+            }
+        }
+        for (auto b : stage.plantShots) {
             b.y += 8 * Body::unit;
-            sprite(shot[(stage.ticks / 2) % 4], b, s.direction, 0.2f);
+            sprite(shot[(stage.ticks / 2) % 4], b, b.vx < 0 ? -1 : 1, 0.2f);
         }
-    }
-    for (auto b : stage.plantShots) {
-        b.y += 8 * Body::unit;
-        sprite(shot[(stage.ticks / 2) % 4], b, b.vx < 0 ? -1 : 1, 0.2f);
-    }
-    for (auto &b : stage.shots) {
-        sprite(shot[(stage.ticks / 2) % 4], b, b.vx < 0 ? -1 : 1, 0.2f);
-    }
-    for (const auto &sign : stage.room().rightSigns) {
-        int x = sign.x - int(view.x), y = sign.y - int(view.y);
-        int reach = sign.small ? 16 : 32;
-        if (x < -reach || x > 256 + reach || y < -16 || y > 192 + reach * 2) {
-            continue;
+        for (auto &b : stage.shots) {
+            sprite(shot[(stage.ticks / 2) % 4], b, b.vx < 0 ? -1 : 1, 0.2f);
         }
-        auto &draw = visible.emplace_back(rightSign);
-        draw.scaleY = sign.small ? 0.5f : 1.f;
-        draw.anchor = {float(x), float(y), draw.scaleY, 0.72f};
+        for (const auto &sign : stage.room().rightSigns) {
+            int x = sign.x - int(view.x), y = sign.y - int(view.y);
+            int reach = sign.small ? 16 : 32;
+            if (x < -reach || x > 256 + reach || y < -16 || y > 192 + reach * 2) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(rightSign);
+            draw.scaleY = sign.small ? 0.5f : 1.f;
+            draw.anchor = {float(x), float(y), draw.scaleY, 0.72f};
+        }
     }
     if (stage.hasAquaticActors()) {
         for (const auto &jet : stage.activeCurrents()) {

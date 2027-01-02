@@ -5897,7 +5897,8 @@ class Stage {
         std::uint8_t mechanisms;
         bool desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, spikeFloor, holdSlide,
             lowLanding, launchCamera, mushroomPlatforms, funnelModels;
-        bool sewerActors : 1, pipeModels : 1, courseSprites : 1, lavaOrSwitches : 1, chains : 1;
+        bool sewerActors : 1, pipeModels : 1, courseSprites : 1, lavaOrSwitches : 1, chains : 1,
+            shotSourcesOrSigns : 1;
         bool pushRight, timedTerrain, rightStop, skewers, icy, canCrouch, housePatrols, bulletSources, conveyors,
             ledges, chute, zones, climbable;
         std::uint32_t movingPlatforms;
@@ -6387,6 +6388,9 @@ public:
     }
     bool hasPipeModels() const {
         return roomRules.pipeModels;
+    }
+    bool hasShotSourcesOrSigns() const {
+        return roomRules.shotSourcesOrSigns;
     }
     bool hasCourseSprites() const {
         return roomRules.courseSprites;

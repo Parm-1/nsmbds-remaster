@@ -454,6 +454,17 @@ On this VM, median CPU time for simulation and scene preparation together was un
 
 ### Actor visibility and background coverage
 
+[Stage::place](movement.cpp) records which groups of sprites a room can produce. [Models::draw](models.cpp) skips their loops together while preserving draw order. A block that releases a Boo and enemies that scatter coins count as sources even when their pools are empty. The player can throw fireballs in any room, so that check stays live. Recompute the groups on room entry and restart. When adding a spawn source, include it in the corresponding group and extend the [room sprite tests](core_tests.cpp).
+
+On Linux x86-64 with GCC 14 and profile-guided Release builds, Callgrind counted fewer instructions than [14964a0](https://github.com/Parm-1/nsmbds-remaster/commit/14964a0160b008e7ec02593390369cfca7ce0d4c). Counts start after loading courses and preparing models. The draw column covers instructions directly attributed to `Models::draw`. The full loop includes input, gameplay, transitions, scene preparation and replay bookkeeping, excluding Vulkan execution.
+
+| Linked replay | Updates | Draw instructions before → after | Full loop before → after | Full loop reduction |
+|---|---:|---:|---:|---:|
+| `skyway-run` | 64,897 | 42,571,720 → 37,396,309 | 252,179,628 → 247,228,666 | 1.96% |
+| `rescue-run` | 227,692 | 150,266,235 → 133,017,952 | 924,847,721 → 907,827,459 | 1.84% |
+
+The rescue replay preserved camera values, actor order and attributes, terrain damage, scroll offsets and all 20,221 unchanged scenes. A separate comparison of the ROM coverage suite matched 2,234,775 actors across 542,142 draw calls. These comparisons check the native renderer against its previous output. Hardware frame times and energy use require separate measurements.
+
 The draw list checks the screen bounds before copying a pose into the list. Sprite palette offsets apply to the visible copy, keeping the shared pose available for other instances. Star Coins keep their horizontal position throughout the vertical animation, so an offscreen coin can skip the vertical calculation. Moving stones keep the separate fixed-point rounding rules on each axis.
 
 In [Models::draw](models.cpp), the camera check uses the pipe rim before looking up a plant's emergence animation. A stream of three platforms shares one horizontal check, then each platform gets its own height check. Ground plants use their normal or giant width before projecting their height. These checks only affect drawing. The simulation still moves the lifts and updates the plants. The portable tests exercise partial visibility, clipping at the rim and a single fixed-point step across a boundary (1/4096 pixel).
