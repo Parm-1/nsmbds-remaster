@@ -2187,11 +2187,21 @@ build/linux/course/g3_course_core_tests --benchmark-moray "$rom"
 | Replay | Start | Ticks | Unchanged frames | Coins | Extra lives | Star Coins |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `moray` | 8-3 | 6,854 | 270 | 14 | 0 | 2 |
+| `moray-stars` | 8-3 | 7,237 | 331 | 15 | 0 | 3 |
 | `moray-run` | 1-1 | 187,836 | 16,977 | 8 | 9 | 33 |
 
-Both replays collect the first and third Star Coins and reach the flag without a death. A separate test waits for the moray to open the second coin’s pocket, collects the coin, takes a hit and checks that the checkpoint restores the bricks and resets the chase. Another test checks the direction and duration of the bubble’s initial push.
+The `moray` and `moray-run` routes collect the first and third Star Coins. For all three, start Small with a Mushroom in reserve. Swim under the second coin and press **R** to drop the Mushroom. Wait for the moray to break the bricks, swim up into the pocket, then head right after the hit. Swim down for the third coin and return to the surface through the upper pipe.
 
-[The simulation](moray.cpp) uses joint positions computed at load time from the cartridge animation. Collision and brick breaking continue even if a frame is skipped or no GPU is present. [The renderer](models.cpp) shares one texture bank between the two moray sizes. The bubble cycle starts at deterministic offsets. A clear with all three Star Coins, optional switch and red coin events, and exact camera and enemy timing still need work.
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route moray-stars --window-height 720
+build/linux/course/g3_course_tests --verify-moray-stars "$rom" --scale 4 --compact
+```
+
+Counting input updates from zero, `moray-stars` releases the Mushroom at 4,110, grows at 4,304, collects the second coin at 4,349 and takes the hit at 4,377. The third coin follows at 5,949. The player saves all three at the flag. The reserve action is separate from the DS button masks printed by `--print-inputs`.
+
+The checkpoint test uses the same approach without releasing a Mushroom. The hit costs a life and the restart restores the bricks and resets the chase. Another test checks the direction and duration of the bubble’s initial push.
+
+[The simulation](moray.cpp) uses joint positions computed at load time from the cartridge animation. Collision and brick breaking continue even if a frame is skipped or no GPU is present. [The renderer](models.cpp) shares one texture bank between the two moray sizes. The bubble cycle starts at deterministic offsets. Optional switch and red coin events and exact camera and enemy timing still need work.
 
 ### World 8 first tower
 
@@ -3118,7 +3128,7 @@ build/linux/course/g3_course_tests --verify-eel-crossing "$rom" --scale 4 --comp
 
 The replay reaches the flag with all three Star Coins, 26 regular coins and no deaths. The [core tests](core_tests.cpp) check the five giant [morays](../../src/ov079/moray.cpp), four pipe transfers and a separate checkpoint retry. The camera resumes from the saved path point on retry and from the exit pipe after the bonus room.
 
-The [native collision code](moray.cpp) mirrors the player position into the same sampled skeleton used for World 8-3. The giants in this course swim left at constant speed. Their meshes reuse the existing Vulkan animation frames. The replay verifies one route. Enemy activation, camera timing and appearance still need comparison with DS gameplay.
+The [native collision code](moray.cpp) mirrors the player position into the same sampled skeleton used for World 8-3. The giants in this course swim left at constant speed. Their meshes reuse the existing Vulkan animation frames. At load time the player checks placements across every linked room. This course needs the giant, idle and two lunge animations. Leaving out the unused 80-frame swimming clip reduces the standalone course from 153,589 to 135,989 actor vertices before Vulkan packing. World 8-3 still uses all five clips. The replay verifies one route. Enemy activation, camera timing and appearance still need comparison with DS gameplay.
 
 ### World 4-4 Wigglers
 

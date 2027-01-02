@@ -6,6 +6,7 @@
 #include "main/file_ids.h"
 #include <algorithm>
 #include <bit>
+#include <bitset>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -1651,6 +1652,25 @@ void Cartridge::readWipe() {
 }
 
 namespace {
+// Select from placements at load time. A patrol can reverse without
+// changing clips, but an ambush can lunge either way as the player moves.
+using MorayClips = std::bitset<Stage::Moray::Chase + 1>;
+MorayClips morayClips(const Course::MorayRoom &room) {
+    using E = Stage::Moray;
+    MorayClips clips;
+    clips.set(E::Chase, room.zone.right > room.zone.left);
+    for (const auto &eel : room.eels) {
+        if (eel.giant) {
+            clips.set(E::Chase);
+        } else if (eel.ambush) {
+            clips.set(E::Idle).set(E::Left).set(E::Right);
+        } else {
+            clips.set(E::Swim);
+        }
+    }
+    return clips;
+}
+
 // Parents follow the two MDL0 node streams. The giant swims towards
 // positive X, while View::Flag projects a model towards negative X.
 void poseMoray(Pose &pose, Resource clip, unsigned frame, bool giant) {
@@ -1668,8 +1688,8 @@ void Cartridge::sampleMorays(Course::MorayRoom &room) const {
     // RefreshNodePositionsAfterDraw supplies six head contacts and
     // five tapered segments from the same skeleton as the visible mesh.
     constexpr unsigned head[] = {8, 10, 9, 11, 13, 12}, spine[] = {7, 2, 3, 4, 5, 6};
-    bool giant = room.zone.right > room.zone.left || std::ranges::any_of(room.eels, &Course::MorayRoom::Eel::giant);
-    for (unsigned i = 0; giant && i < room.chase.size(); ++i) {
+    auto used = morayClips(room);
+    for (unsigned i = 0; used[Stage::Moray::Chase] && i < room.chase.size(); ++i) {
         Pose p(Pose::View::Flag);
         poseMoray(p, chase, i, true);
         auto point = [&](unsigned joint) {
@@ -1682,6 +1702,9 @@ void Cartridge::sampleMorays(Course::MorayRoom &room) const {
             key.head[j] = point(head[j]);
             key.spine[j] = point(spine[j]);
         }
+    }
+    if (!used[Stage::Moray::Idle]) {
+        return;
     }
     auto clips = Resource{file(FILE_ENEMY_MORAY_NSBCA)}.at(20);
     for (unsigned side = 0; side < 2; ++side) {
@@ -1720,7 +1743,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasTornadoes = false,
          hasPosts = false, hasBlueSwitch = false;
     bool hasMega = false, hasBombs = false, hasCeilingSpinies = false, hasDrawbridge = false;
-    bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false, hasWiggler = false, hasRide = false;
+    MorayClips usedMorays;
+    bool hasBumper = false, hasShark = false, hasWeb = false, hasWiggler = false, hasRide = false;
     int swimmerScale = 0;
     bool hasSpinyFish = false;
     std::array<bool, 2> fishPresent{};
@@ -1796,7 +1820,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             hasTornadoes |= !room->tornadoes.empty();
             hasBumper |= !room->bumpers.empty();
             hasShark |= room->sharkCapacity() != 0;
-            hasMoray |= bool(room->morays);
+            if (room->morays) {
+                // One pose cache serves every linked course and side room.
+                usedMorays |= morayClips(*room->morays);
+            }
             hasWeb |= bool(room->webs);
             hasBombs |= room->hasBombs();
             hasMega |= room->bombBattery() && room->address.area == 3;
@@ -2678,7 +2705,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             }
         }
     }
-    if (hasMoray || hasBumper || hasShark) {
+    if (usedMorays.any() || hasBumper || hasShark) {
         sea = std::make_unique<SeaModels>();
     }
     if (hasBumper) {
@@ -2702,7 +2729,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             return actor;
         });
     }
-    if (hasMoray) {
+    if (usedMorays.any()) {
         // Both models reference the same TEX0 bank. Keep one copy of
         // the textures, compression selectors and palettes in VRAM.
         auto small = cart.file(FILE_ENEMY_MORAY_NSBMD);
@@ -2713,6 +2740,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         auto chase = Resource{cart.file(FILE_ENEMY_MORAY_BIG_NSBCA)}.at(20).item(0);
         constexpr unsigned ids[] = {1, 5, 3, 4, 0};
         for (unsigned i = 0; i < std::size(ids); ++i) {
+            if (!usedMorays[i]) {
+                continue;
+            }
             bool large = i == Stage::Moray::Chase;
             auto clip = large ? chase : clips.item(ids[i]);
             auto &mesh = large ? giant : swimmer;

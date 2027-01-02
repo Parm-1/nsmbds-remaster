@@ -1,4 +1,5 @@
 #include "door_detours.hpp"
+#include "moray_stars.hpp"
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
 #include "mini_detours.hpp"
@@ -11510,13 +11511,9 @@ static void morayRetry(const Cartridge &cart) {
     CHECK(bubble.bumpers.size() == 9);
     // Wait under the second coin until the giant moray opens the pocket.
     // A late escape hits its head, forcing a checkpoint restart in the shaft.
-    static constexpr Controls::Run pocket[] = {
-        {6, 1, false, 0}, {6, -1, false, 0}, {12, 1, true, 0},  {24, -1, false, 0}, {6, 0, true, 0},  {24, -1, true, 0},
-        {6, 1, false, 0}, {24, 0, true, 0},  {6, 0, false, 0},  {18, -1, true, 0},  {6, 1, false, 0}, {6, -1, false, 0},
-        {6, 0, false, 0}, {6, 0, true, 0},   {6, -1, false, 0}, {6, 1, true, 0},    {6, 0, false, 0}, {12, 1, true, 0}};
     Stage s(level);
     for (unsigned t = 0; t < 4452; ++t) {
-        s.step(t < 4138 ? Controls::moray(t) : t < 4324 ? Controls::sprint<pocket>(t - 4138) : Controls{0, true});
+        s.step(t < 4324 ? morayStars(t) : Controls{0, true});
         if (t == 4299) {
             CHECK(s.room().terrain.cells[19][185] && s.starCoinMask == 1);
         } else if (t == 4323) {

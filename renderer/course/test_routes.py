@@ -809,6 +809,9 @@ crusher = route('crusher-tower')
 crusher_run = route('crusher-tower-run')
 assert len(crusher) == 6178 and crusher_run == cistern_run + crusher
 moray = route('moray')
+moray_stars = route('moray-stars')
+assert moray_stars == route('moray-stars', '--course', '8-3')
+assert moray_stars[:4138] == moray[:4138] and moray_stars[6390:] == moray[6007:]
 moray_run = route('moray-run')
 assert len(moray) == 6854 and moray_run == crusher_run + moray
 scuttle = route('scuttle')
@@ -1560,6 +1563,8 @@ skyway_stars = route('skyway-stars')
 assert coast_stars[:2292] == coast[:2292] and coast_stars == route('coast-stars', '--course', '3-1')
 assert skyway_stars[:750] == skyway[:750] and skyway_stars == route('skyway-stars', '--course', '3-2')
 for name, fields in (
+        ('moray-stars', dict(player='632,240', coins='15', stomps='0', form='small', final_course='8-3',
+                             final_view='1', pipes='2', goal_points='2000', time_bonus='12900')),
         ('tower3-stars', dict(player='385,448', coins='1', stomps='3', form='super', final_course='3-8',
                               final_view='0', pipes='0', goal_points='0', time_bonus='19950')),
         ('coast-stars', dict(player='488,224', coins='12', stomps='0', form='super', final_course='3-1',
@@ -1882,6 +1887,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (balance, 0xa46c3a0c), (balance_toss, 0xff8a9a0c), (balance_run, 0x2e2b7d03),
                        (dry_castle, 0xb1acd89e), (dry_castle_run, 0x12cfe546),
                        (mini_battery, 0x77861a9e), (mini_scuttle, 0xce02be2c), (mini_eruption, 0x15277423), (scuttle, 0xfd9d243d), (scuttle_run, 0x3779e12d),
+                       (moray_stars, 0xe9d2198a),
                        (moray, 0x84a35297), (moray_run, 0x88fe7d55),
                        (crusher, 0x8f0a6201), (crusher_run, 0x7e8d74f3),
                        (cistern, 0x171af910), (cistern_run, 0xb1522927),

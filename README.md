@@ -92,7 +92,7 @@ To play the tower, use `--play --course 3-8`. Launch from the middle pipe, hold 
 
 In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The `coast` route collects four coins and takes the overhead pipe back to dry land. The `coast-stars` replay visits the underwater bonus room and uses a reserve Mushroom to reach the third Star Coin. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
 
-Native tests now step all **268 views in 176 areas**. The last two are the [World 4 Ghost House side room](renderer/course/README.md#world-4-ghost-house) and the [final castle staircase](renderer/course/README.md#world-8-final-bridge-and-rescue). A view counts after one gameplay update. This includes direct starts and targeted tests. For example, the Ghost House replay returns through the door and leaves the hanging-block puzzle unfinished. Tests have collected 171 of 240 distinct Star Coins across attempts and kept 168 through a clear. Of 80 courses with Star Coins, 47 have a verified three-coin clear. Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
+Native tests now step all **268 views in 176 areas**. The last two are the [World 4 Ghost House side room](renderer/course/README.md#world-4-ghost-house) and the [final castle staircase](renderer/course/README.md#world-8-final-bridge-and-rescue). A view counts after one gameplay update. This includes direct starts and targeted tests. For example, the Ghost House replay returns through the door and leaves the hanging-block puzzle unfinished. Tests have collected 171 of 240 distinct Star Coins across attempts and kept 169 through a clear. Of 80 courses with Star Coins, 48 have a verified three-coin clear, including [World 8-3](renderer/course/README.md#world-8-3-moray). Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
 
 ### Required ROM
 
@@ -342,6 +342,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`crusher-tower`](renderer/course/README.md#world-8-first-tower) | First World 8 Tower through the masked boss fight | 6,178 |
 | [`crusher-tower-run`](renderer/course/README.md#world-8-first-tower) | World 1-1 through 40 native clears | 180,982 |
 | [`moray`](renderer/course/README.md#world-8-3-moray) | World 8-3 underwater chase | 6,854 |
+| [`moray-stars`](renderer/course/README.md#world-8-3-moray) | World 8-3 with a reserve Mushroom and all three Star Coins | 7,237 |
 | [`moray-run`](renderer/course/README.md#world-8-3-moray) | World 1-1 through 41 native clears | 187,836 |
 | [`scuttle`](renderer/course/README.md#world-8-4-scuttlebugs) | World 8-4 moving platforms and Scuttlebugs | 2,436 |
 | [`mini-scuttle`](renderer/course/README.md#world-8-4-scuttlebugs) | World 8-4 with a Mini Mushroom in reserve, the pipe maze and all three Star Coins | 4,146 |

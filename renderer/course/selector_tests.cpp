@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "selector.hpp"
 #include "mini_castle.hpp"
+#include "moray_stars.hpp"
 #include "mini_pipe.hpp"
 #include "oasis_stars.hpp"
 #include "mini_haunt.hpp"
@@ -1269,6 +1270,34 @@ void miniEruptionPassage(const Cartridge &cart) {
     std::cout << "mini_eruption=8-8 returned=1 ticks=2516\n";
 }
 
+void morayStarsCourse(const Cartridge &cart) {
+    Level level(cart, {8, 3, 1});
+    Stage s(level);
+    CourseProgress progress{.reserve = Reward::Mushroom};
+    progress.restore(s);
+    for (unsigned t = 0; t < morayStarsTicks; ++t) {
+        if (t == morayStarsRelease) {
+            CHECK(s.useReserve());
+        }
+        s.step(morayStars(t));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == morayStarsTicks));
+        CHECK(s.starCoinMask == (t < 3744 ? 0u : t < 4349 ? 1u : t < 5949 ? 3u : 7u));
+        if (t == 4304) {
+            CHECK(s.form == Form::Super && s.transform && s.room().terrain.cells[19][185]);
+        } else if (t == 4349) {
+            CHECK(s.form == Form::Super && !s.transform && !s.room().terrain.cells[19][185]);
+        } else if (t == 4377) {
+            CHECK(s.pursuit.pause == 120 && s.form == Form::Small && s.transform);
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.transfers == 2 && s.ticks == 6709 && s.goal.timeBonus == 12900);
+    progress.clear(s);
+    auto state = CourseProgress::decode(progress.encode());
+    CHECK(state.earned() == 3 && state.form == Form::Small && state.reserve == Reward::None);
+    CHECK(state.next.world == 8 && state.next.course == 4);
+}
+
 void towerStarsCourse(const Cartridge &cart) {
     Level level(cart, {3, 8, 1});
     auto *bonus = level.destination(1, 4, true);
@@ -1618,6 +1647,7 @@ int main(int argc, char **argv) try {
         cartridge(cart);
         miniPipeContacts(cart);
         miniKabombContact(cart);
+        morayStarsCourse(cart);
         towerStarsCourse(cart);
         coastStarsCourse(cart);
         skyBonusCourse(cart);
