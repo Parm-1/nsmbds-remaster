@@ -2,6 +2,7 @@
 #include "progress.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "cloud_stars.hpp"
 #include "sand_stars.hpp"
 #include "frame_clock.hpp"
 #include "g3/vulkan.hpp"
@@ -58,6 +59,7 @@ constexpr Route routes[] = {
     {"desert", Controls::desert, Controls::desertTicks, "2-1"},
     {"dunes", Controls::dunes, Controls::dunesTicks, "1-1", 7},
     {"cloud", Controls::cloud, Controls::cloudTicks, "2-2"},
+    {"cloud-stars", native::cloudStars, native::cloudStarsTicks, "2-2"},
     {"cloud-run", Controls::cloudRun, Controls::cloudRunTicks, "1-1", 8},
     {"chute", Controls::chute, Controls::chuteTicks, "2-3"},
     {"chute-run", Controls::chuteRun, Controls::chuteRunTicks, "1-1", 9},
@@ -304,7 +306,7 @@ struct Options {
                         "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
                         "finish, fire, stars, relay, canopy, summit, tower, ascent, vault, spire, "
                         "walls, duel, ridge, ridge-stars, sky, castle, castle-clear, hall, bridge, "
-                        "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
+                        "castle-stars, desert, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis, "
                         "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-pipe, mini-castle, "
@@ -509,7 +511,7 @@ struct Options {
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|canopy|summit|tower|ascent|"
                        "vault|"
                        "spire|walls|duel|ridge|ridge-stars|sky|castle|castle-clear|hall|bridge|castle-stars|"
-                       "desert|dunes|cloud|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|"
+                       "desert|dunes|cloud|cloud-stars|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|"
                        "oasis|oasis-run|"
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mini-pipe|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|"

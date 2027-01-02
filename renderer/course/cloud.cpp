@@ -364,6 +364,68 @@ Body CloudRider::held() const {
     return {body.x - 8 * turn[0] + 10 * turn[1], body.y - height * unit};
 }
 
+void CloudRider::remove() {
+    phase = Absent;
+    // JugemCreator starts its lockout on the removal tick.
+    delay = 0xff - 1 + 0x80;
+}
+
+bool CloudRider::countDown() {
+    remaining -= 0x5c;
+    if (remaining < warning) {
+        ++blink;
+        if (remaining <= 0) {
+            remove();
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Stage::steerCloud(Controls input, bool pressed) {
+    auto &r = clouds[riddenCloud];
+    if (pressed) {
+        // The rider jumps from rest. The released cloud keeps drifting.
+        r.phase = CloudRider::Empty;
+        r.delay = 0x60;
+        riddenCloud = -1;
+        player.grounded = true;
+        player.vx = 0;
+        return false;
+    }
+    if (!r.countDown()) {
+        riddenCloud = -1;
+        player.grounded = false;
+        player.vy = 0;
+        return false;
+    }
+    // Jugem::SteerFromRiderKeys, with positive Y down. Even with no
+    // vertical input the cloud slowly descends.
+    auto approach = [](int current, int target, int step) {
+        return current + std::clamp(target - current, -step, step);
+    };
+    if (input.direction) {
+        facing = input.direction;
+    }
+    r.yaw = approach(r.yaw, facing * 0x2000, 0x200);
+    player.vx = approach(r.body.vx, input.direction * unit, input.direction ? 0x100 : 0x80);
+    // On takeover the rider's original descent can still contact a
+    // tile before the first cloud movement (AdvanceCarryRider).
+    if (r.body.vy == 0x1800) {
+        constexpr int tile = 16 * unit;
+        int floor = (player.y + tile - 1) & -tile;
+        if (floor <= player.y + player.vy && (flags(player.x, floor) & 0x190000)) {
+            player.y = floor;
+            r.body.vy = 0;
+        }
+    }
+    int target = input.vertical < 0 ? -0xd00 : input.vertical > 0 ? 0x1300 : 0x300;
+    player.vy = approach(r.body.vy, target, input.vertical ? 0x100 : 0x80);
+    player.vy = std::max(player.vy, (course->top + 16) * unit - player.y);
+    player.grounded = false;
+    return true;
+}
+
 void Stage::advanceCloud(CloudRider &r, const Course::SpawnZone &zone, int viewFixed, int halfWidth, int halfHeight,
                          bool diving) {
     int viewX = viewFixed >> 12;
@@ -408,6 +470,8 @@ void Stage::advanceCloud(CloudRider &r, const Course::SpawnZone &zone, int viewF
             --r.delay;
         } else if (inside) {
             r.phase = CloudRider::Growing;
+            r.remaining = CloudRider::lifetime;
+            r.blink = 0;
             b = {(viewX + 128) * unit, zone.altitude * unit, -0x2000};
             r.viewX = viewFixed;
             r.age = r.turns = r.animation = r.yaw = 0;
@@ -416,15 +480,56 @@ void Stage::advanceCloud(CloudRider &r, const Course::SpawnZone &zone, int viewF
         }
         return;
     }
+    if (r.phase == CloudRider::Empty || r.phase == CloudRider::Carrying) {
+        ++r.animation;
+        ++r.age;
+        if (r.fall.vy < 4 * unit || r.fall.y < (course->top + course->height + 48) * unit) {
+            r.fall.vy = std::min(r.fall.vy + 0x300, 4 * unit);
+            r.fall.y += r.fall.vy;
+        }
+        if (r.phase == CloudRider::Carrying) {
+            b = player;
+            if (b.grounded) {
+                b.vy = 0;
+            }
+            return;
+        }
+        // The clock pauses between rides unless the warning has begun.
+        if (r.remaining < CloudRider::warning && !r.countDown()) {
+            return;
+        }
+        b.x += b.vx;
+        b.y += b.vy;
+        if (r.delay) {
+            --r.delay;
+        } else {
+            r.yaw -= std::clamp(r.yaw, -0xc0, 0xc0);
+        }
+        if (b.column() < viewX - 32 || b.column() > viewX + 288 || b.row() > course->top + course->height + 32 ||
+            b.row() < course->top - 32) {
+            r.remove();
+            return;
+        }
+        if (riddenCloud < 0 && !player.grounded && player.vy > 0 && !diving && !spin.active && !carryingShell &&
+            cannon.phase == Cannon::Free && player.y >= b.y - 2 * unit &&
+            std::abs(player.x - b.x) < 12 * unit + halfWidth &&
+            std::abs(player.y - halfHeight - b.y) < 12 * unit + halfHeight) {
+            riddenCloud = int(&r - clouds.data());
+            r.phase = CloudRider::Carrying;
+            b = {player.x, player.y, 0, 0x1800};
+            r.yaw = facing * 0x2000;
+            player.vx = 0;
+            jumpChain = jumpStage = groundTimer = slideSide = wallGrace = 0;
+            jumping = wallLaunch = wallRising = skidding = false;
+        }
+        return;
+    }
     if (r.phase == CloudRider::Falling) {
         b.vy = std::min(b.vy + 0x300, 4 * unit);
         b.y += b.vy;
         ++r.animation;
         if (b.row() > course->top + course->height + 48) {
-            r.phase = CloudRider::Absent;
-            // End notification starts the creator lockout, then its per-child
-            // timer resumes. The first lockout tick runs on removal.
-            r.delay = 0xff - 1 + 0x80;
+            r.remove();
         }
         return;
     }
@@ -495,6 +600,33 @@ void Stage::advanceCloud(CloudRider &r, const Course::SpawnZone &zone, int viewF
         }
     }
     int extent = r.scale() * 8;
+    // A rising block under Lakitu takes the cloud with him, as on a stomp.
+    for (const auto &bump : bumps) {
+        if (bump.entering && b.y == bump.homeY - 16 * unit && std::abs(b.x - bump.body.x) < extent + 8 * unit) {
+            r.phase = CloudRider::Falling;
+            r.animation = 0;
+            r.throwing = false;
+            b.vy = -unit;
+            return;
+        }
+    }
+    if (!shots.empty() && !growing) {
+        auto shot = std::ranges::find_if(shots, [&](const Body &s) {
+            return std::abs(s.x - b.x) < extent + 4 * unit &&
+                   std::abs(s.y - 4 * unit - (b.y - extent)) < extent + 4 * unit;
+        });
+        if (shot != shots.end()) {
+            shots.erase(shot);
+            // Coin::COIN_KIND_RAISED_VERTICAL at the rider's centre.
+            scatterCoins.push_back({{b.x, b.y - 9 * unit, 0, -3 * unit}});
+            r.phase = CloudRider::Empty;
+            r.fall = {b.x, b.y, -unit, r.yaw};
+            r.animation = b.vx = b.vy = 0;
+            r.delay = 0x60;
+            r.throwing = false;
+            return;
+        }
+    }
     int top = b.y - 2 * extent;
     if (!spin.tornado && r.scale() > unit / 2 && std::abs(b.x - player.x) < extent + halfWidth && player.y > top &&
         player.y - 2 * halfHeight < b.y) {

@@ -2,6 +2,7 @@
 #include "course_session.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "cloud_stars.hpp"
 #include "sand_stars.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
@@ -2884,7 +2885,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool stars = mode == "--verify-castle-stars";
     bool desert = mode == "--verify-desert";
     bool dunes = mode == "--verify-dunes";
-    bool cloud = mode == "--verify-cloud";
+    bool cloudStarsMode = mode == "--verify-cloud-stars";
+    bool cloud = mode == "--verify-cloud" || cloudStarsMode;
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool caps = mode == "--verify-caps" || mode == "--verify-caps-run";
@@ -3328,6 +3330,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : chuteRun   ? Controls::chuteRunTicks
                  : chute      ? Controls::chuteTicks
                  : cloudRun   ? Controls::cloudRunTicks
+                 : cloudStarsMode ? native::cloudStarsTicks
                  : cloud      ? Controls::cloudTicks
                  : dunes      ? Controls::dunesTicks
                  : desert     ? Controls::desertTicks
@@ -3430,6 +3433,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : chuteRun   ? Controls::chuteRun
                     : chute      ? Controls::chute
                     : cloudRun   ? Controls::cloudRun
+                    : cloudStarsMode ? native::cloudStars
                     : cloud      ? Controls::cloud
                     : dunes      ? Controls::dunes
                     : desert     ? Controls::desert
@@ -4307,6 +4311,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.player.x == 2836240 && stage.player.y == 3801088 && stage.ticks == 786);
         CHECK(stage.slideHits == 5 && !stage.stomps && !stage.gateAges[1]);
         CHECK(std::ranges::count(stage.openManholes, true) == 1);
+    } else if (cloudStarsMode) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && stage.transfers == 2 && stage.starCoinMask == 7);
+        CHECK(stage.room().cloudCourse() && stage.room().address.area == 1 && !stage.seconds());
+        CHECK(stage.form == native::Form::Fire && !stage.deaths && !stage.stomps && stage.coins == 43);
+        CHECK(stats.partialActorPasses && stats.retainedActors);
     } else if (cloud || cloudRun) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.transfers && !stage.starCoinMask && !stage.deaths);
         CHECK(stage.room().cloudCourse() && stage.room().address.area == 1 && !stage.seconds());
@@ -4536,6 +4545,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-desert",
     "--verify-dunes",
     "--verify-cloud",
+    "--verify-cloud-stars",
     "--verify-cloud-run",
     "--verify-chute",
     "--verify-chute-run",

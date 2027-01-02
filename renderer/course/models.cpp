@@ -1927,7 +1927,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                     spikedParts + 2 * room->hoppers.size() + room->kabombs.size() +
                     (room->kabombs.empty() ? 0 : 10) + 3 * (room->boomerangBro.has_value() + room->brothers.size()) +
                     3 * room->lifts.size() + room->platforms.size() + room->pipePlants.size() +
-                    room->cloudZones.size() * 6 + room->tornadoes.size() + room->arrows.size() + room->manholes.size() +
+                    room->cloudZones.size() * 7 + room->tornadoes.size() + room->arrows.size() + room->manholes.size() +
                     room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
                     room->groundPlants.size() + (room->hasPlantShots() ? Stage::maxPlantShots : 0) +
                     3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
@@ -6587,17 +6587,29 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             };
             if (r.phase != CloudRider::Absent) {
                 float scale = r.scale() / float(Body::unit);
-                auto part = [&](g3::Actor pose, float depth) {
-                    float x = float(r.body.x) / Body::unit - view.x;
-                    float y = float(r.body.y) / Body::unit - view.y;
+                auto drawPart = [&](g3::Actor pose, float depth, int px, int py, int yaw) {
+                    float x = float(px) / Body::unit - view.x;
+                    float y = float(py) / Body::unit - view.y;
                     if (x >= -20 && x <= 276 && y >= -16 && y <= 224) {
                         pose.anchor = {x, y, scale, depth};
                         pose.scaleY = scale;
-                        pose.turn = fixedTurn(r.yaw);
+                        pose.turn = fixedTurn(yaw);
                         visible.push_back(pose);
                     }
                 };
-                if (r.phase == CloudRider::Falling) {
+                auto part = [&](const g3::Actor &pose, float depth) {
+                    drawPart(pose, depth, r.body.x, r.body.y, r.yaw);
+                };
+                if (r.phase == CloudRider::Empty || r.phase == CloudRider::Carrying) {
+                    if (!r.blink || ((r.blink - 1) & 2)) {
+                        part(sky->cloud[r.age / 20 % sky->cloud.size()], 0.43f);
+                    }
+                    const auto &fall = r.fall;
+                    if (fall.y < (int(view.y) + 224) * Body::unit) {
+                        drawPart(sky->falling[std::min(size_t(r.animation / 5), sky->falling.size() - 1)], 0.41f,
+                                 fall.x, fall.y, fall.yaw);
+                    }
+                } else if (r.phase == CloudRider::Falling) {
                     part(sky->falling[std::min(size_t(r.animation / 5), sky->falling.size() - 1)], 0.41f);
                 } else {
                     part(sky->cloud[r.age / 20 % sky->cloud.size()], 0.43f);

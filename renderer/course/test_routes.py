@@ -703,6 +703,18 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for sand-spin')
 
+cloud_stars = route('cloud-stars')
+assert cloud_stars == route('cloud-stars', '--course', '2-2')
+result = dict(player='5048,944', coins='43', stomps='0', deaths='0', form='fire', bonus_lives='0',
+              final_course='2-2', final_area='1', final_view='0', cleared='1', checkpoint='1', star_mask='7', pipes='2', side_exits='0')
+check_course_result('cloud-stars', result)
+for key in result:
+    try:
+        check_course_result('cloud-stars', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for cloud-stars')
+
 sand_stars = route('sand-stars')
 assert sand_stars == route('sand-stars', '--course', '6-7')
 result = dict(player='792,1232', coins='22', stomps='1', deaths='0', form='small', bonus_lives='0',
@@ -1311,6 +1323,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (mini_pipe, 0x6fae5b0e), (ridge_stars, 0xb6b94521),
                        (sky, 0x837ca492), (castle, 0x4f32eabd), (castle_stars, 0x4f7f951e), (bridge, 0xe7e9d384),
                        (castle_clear, 0x1e8c7e6d), (desert, 0x9ba5e25d), (dunes, 0xe3830705),
+                       (cloud_stars, 0x6a0eeecd),
                        (cloud, 0x4d9a89c2), (cloud_run, 0x9f5ebb02),
                        (chute, 0xbec3d3a0), (chute_run, 0x61fbdf41),
                        (sewer, 0xf55ae1a2), (sewer_run, 0xd9bddb81),

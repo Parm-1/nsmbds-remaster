@@ -1,5 +1,6 @@
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
+#include "cloud_stars.hpp"
 #include "sand_stars.hpp"
 #include "final_castle.hpp"
 #include "course_session.hpp"
@@ -1789,6 +1790,34 @@ static void cloudContacts() {
     s.restart();
     // Restart rebuilds the rider vector and invalidates the old shell reference.
     CHECK(s.clouds.front().shells.front().state == CloudRider::Shell::Inactive);
+
+    auto &cloud = s.clouds.front();
+    cloud.phase = CloudRider::Empty;
+    cloud.body = {128 * u, 80 * u};
+    cloud.age = 160;
+    s.player = {128 * u, 85 * u, 0, -2 * u};
+    s.step({});
+    CHECK(s.riddenCloud < 0 && cloud.remaining == CloudRider::lifetime);
+    s.player = {128 * u, 79 * u, 0, 2 * u};
+    s.step({});
+    CHECK(s.riddenCloud == 0 && cloud.phase == CloudRider::Carrying);
+    s.step({1, false, false, -1});
+    CHECK(cloud.remaining == CloudRider::lifetime - 0x5c && s.player.vx > 0);
+    cloud.remaining = CloudRider::warning;
+    s.step({});
+    CHECK(cloud.blink == 1);
+    s.step({0, false, true});
+    CHECK(s.riddenCloud < 0 && cloud.phase == CloudRider::Empty && s.player.vy < 0 && cloud.blink == 2);
+    cloud.remaining = 1;
+    s.step({});
+    CHECK(cloud.phase == CloudRider::Absent && cloud.delay > 0);
+    cloud.phase = CloudRider::Carrying;
+    cloud.remaining = 1;
+    s.riddenCloud = 0;
+    s.step({});
+    CHECK(s.riddenCloud < 0 && cloud.phase == CloudRider::Absent && !s.player.grounded);
+    s.restart();
+    CHECK(s.riddenCloud < 0 && s.clouds.front().remaining == CloudRider::lifetime);
 }
 
 static void roomContactGroups() {
@@ -15715,8 +15744,52 @@ static void ridgeStarsRoute(const Cartridge &cart) {
     CHECK(tiles[26][28] == 0x50 && tiles[25][22] == 0x22 && !s.starCoinMask);
 }
 
+static void cloudStarsRoute(const Cartridge &cart) {
+    Level level(cart, {2, 2, 1});
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    // Jump immediately instead of waiting for the rider to pass the
+    // Flower block. The impact knocks down both Lakitu and the cloud.
+    for (unsigned t = 0; t < 510; ++t) {
+        s.step(t < 503 ? cloudStars(t) : Controls{0, true, true});
+        s.dirty.clear();
+    }
+    CHECK(s.clouds.front().phase == CloudRider::Falling && s.riddenCloud < 0 && s.scatterCoins.empty());
+    s.restart();
+    for (unsigned t = 1; t <= cloudStarsTicks; ++t) {
+        s.step(cloudStars(t - 1));
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == cloudStarsTicks));
+        CHECK(s.form == (t < 219 ? Form::Small : t < 635 ? Form::Super : Form::Fire));
+        CHECK((s.riddenCloud >= 0) == (t >= 919 && t < 1889));
+        CHECK(s.starCoinMask == (t < 1469 ? 0 : t < 2114 ? 1 : t < 3301 ? 3 : 7));
+        CHECK(s.atCheckpoint() == (t >= 2398));
+        bool bonus = t >= 2930 && t < 3579;
+        CHECK(s.room().address.area == (bonus ? 2u : 1u) && s.room().viewId == unsigned(bonus));
+        CHECK(s.transfers == unsigned((t >= 2930) + (t >= 3579)));
+        if (t == 2040) {
+            CHECK(!s.player.grounded && s.player.row() == 919 && s.player.vy == 0x3c80);
+        }
+        if (t == 950) {
+            // First floor contact and steering, checked with the USA cartridge.
+            CHECK(s.player.column() == 1544 && s.player.row() == 795);
+        }
+        if (t == 890) {
+            CHECK(s.clouds.front().phase == CloudRider::Empty && s.shots.empty());
+            CHECK(s.scatterCoins.size() == 1 && !s.scatterCoins.front().age);
+        }
+    }
+    CHECK(s.coins == 43 && !s.stomps && !s.sideExits && s.scatterCoins.empty());
+    CHECK(s.room().goal && !s.room().goal->secret && s.player.column() == 5048 && s.player.row() == 944);
+}
+
 static void courseCoverage(const Cartridge &cart) {
     ridgeStarsRoute(cart);
+    cloudStarsRoute(cart);
     skewerRetry(cart);
     reserveRoute(cart);
     fireRoute(cart);

@@ -906,6 +906,7 @@ void Stage::place(const Course::Entrance *entry) {
             }
         }
     }
+    riddenCloud = -1;
     clouds.assign(course->cloudZones.size(), {});
     islets.assign(course->islets.size(), {});
     firstIslet = lastIslet = 0;
@@ -1213,7 +1214,7 @@ void Stage::place(const Course::Entrance *entry) {
     guard = {};
     whomps.assign(course->whomps.size(), {});
     scatterCoins.clear();
-    scatterCoins.reserve(3 * chainChomps.size() + 4 * (whomps.size() + course->whompPatrol.has_value()));
+    scatterCoins.reserve(clouds.size() + 3 * chainChomps.size() + 4 * (whomps.size() + course->whompPatrol.has_value()));
     dryBones.assign(course->dryBones.size(), {});
     if (!stones.empty()) {
         cameraY = at.y - 128;
@@ -16310,7 +16311,8 @@ void Stage::step(Controls input) {
     }
     bool climbing =
         roomRules.climbable && !guided && pound.phase == GroundPound::Phase::None && advanceNet(input, pressed);
-    bool controlled = climbing || guided || ledge.phase != Ledge::Free;
+    bool ridingCloud = riddenCloud >= 0 && steerCloud(input, pressed);
+    bool controlled = climbing || guided || ridingCloud || ledge.phase != Ledge::Free;
     if (roomRules.icy) {
         // TryStartSlipOnSlideSlope enters the attack from Down. Ice
         // alone does not force it. Keep the downhill direction until
@@ -16351,7 +16353,7 @@ void Stage::step(Controls input) {
     if (wallRising && p.vy > -0xc00) {
         wallRising = false;
     }
-    if (spinning || guided || pounding) {
+    if (spinning || guided || ridingCloud || pounding) {
         wallLaunch = wallRising = false;
     }
     if (pendulum.grip) {
@@ -16611,7 +16613,7 @@ void Stage::step(Controls input) {
     downHeld = !input.direction && input.vertical > 0;
     // A fireball can still be in flight after losing the power-up.
     if (!shots.empty() || fireMotion.facing || (form == Form::Fire && input.run && !runHeld)) {
-        bool available = form == Form::Fire && !controlled && !pounding && !carryingShell && !boardMotion.carried &&
+        bool available = form == Form::Fire && (!controlled || ridingCloud) && !pounding && !carryingShell && !boardMotion.carried &&
                          !carry.facing && !pendulum.grip && !jumpBoard.timer && !hanging && !spinning && !crouched &&
                          !slipping && !sliding() && (p.grounded || jumpStage != SLOT_PLAYER_JUMP_STAGE_THIRD);
         updateShots(available, input.run && !runHeld, startFacing);
@@ -16664,7 +16666,7 @@ void Stage::step(Controls input) {
         if (roomRules.battery && riding && !before.grounded && p.grounded && p.vx * input.direction < 0) {
             turnTicks = 3;
         }
-        if (!course->cannons.empty() && !guided) {
+        if (!course->cannons.empty() && !guided && !ridingCloud) {
             pipeSide = touchCannon(before.x, before.y, input);
         } else if (!batteries.empty()) {
             pipeSide = touchBatteries(before);
@@ -17037,7 +17039,11 @@ void Stage::step(Controls input) {
             slideBoost = true;
             pound = {};
         } else if (p.grounded) {
-            pound = {GroundPound::Phase::Land, 0, 0, pound.entrance};
+            if (!pound.cover && !pound.entrance) {
+                landPound();
+            } else {
+                pound = {GroundPound::Phase::Land, 0, 0, pound.entrance};
+            }
         } else if (!pound.entrance && !pound.cover && pound.frame <= 3) {
             // The impact state clears velocity after movement, before
             // the next falling step accumulates acceleration.
@@ -17159,9 +17165,9 @@ void Stage::step(Controls input) {
         }
         // A ground-level jump leaves the horizon fixed. Track the launch
         // to the high pipe and follow the descent until the view bottoms out.
-        if (roomRules.nets ||
+        if (roomRules.nets || ridingCloud ||
             (roomRules.cloud && (guided || old.y < course->top + course->height - 192 || p.row() < old.y))) {
-            followTower(old.y, guided);
+            followTower(old.y, guided || ridingCloud);
         }
     } else if (ropes.empty() && !course->bridge) {
         cameraX = std::clamp(old.x, p.column() - 112, p.column() - 64);
@@ -17411,6 +17417,9 @@ void Stage::step(Controls input) {
             touchTornado(box.halfWidth);
         }
         if (contacts & RiderContact) {
+            if (!scatterCoins.empty() && !hasMechanisms(ChainPosts) && !roomRules.skewers) {
+                advanceScatterCoins();
+            }
             for (unsigned i = 0; i < clouds.size(); ++i) {
                 advanceCloud(clouds[i], course->cloudZones[i], cloudView, box.halfWidth, box.halfHeight, diving);
                 if (deathTicks || transform) {

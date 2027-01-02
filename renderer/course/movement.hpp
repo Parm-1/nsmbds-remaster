@@ -4524,13 +4524,22 @@ struct PipePlant {
 };
 
 struct CloudRider {
-    enum Phase { Absent, Growing, Following, Leaving, Falling };
+    enum Phase { Absent, Growing, Following, Leaving, Falling, Empty, Carrying };
     Phase phase = Absent;
     Body body{};
     int target = 0x2000, acceleration = 0x120;
     int turns = 0, age = 0, animation = 0, delay = 0, viewX = 0;
     int yaw = 0;
     bool throwing = false;
+    // A projectile separates the falling enemy from the rideable cloud.
+    struct Fall {
+        int x = 0, y = 0, vy = 0, yaw = 0;
+    } fall;
+    static constexpr int lifetime = 0x1e000, warning = 0x2280;
+    int remaining = lifetime;
+    unsigned blink = 0;
+    bool countDown();
+    void remove();
     // JugemCreator limits the number of simultaneous Spinies.
     struct Shell {
         Body body{};
@@ -6046,6 +6055,7 @@ class Stage {
     void advanceBatteries(int viewX, int viewY, bool diving);
     void advancePendulum(int viewX, const Body &before, Controls input);
     bool hitHazard();
+    bool steerCloud(Controls input, bool pressed);
     void advanceCloud(CloudRider &, const Course::SpawnZone &, int viewFixed, int halfWidth, int halfHeight,
                       bool diving);
     void advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight);
@@ -6512,6 +6522,7 @@ public:
     static constexpr unsigned maxPlantShots = 12;
     std::vector<Body> plantShots;
     std::vector<CloudRider> clouds;
+    int riddenCloud = -1;
     std::vector<Seesaw> seesaws;
     std::vector<SwingPlatform> swings;
     std::vector<CloudPlatform> cloudPlatforms;
