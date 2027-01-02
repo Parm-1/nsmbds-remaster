@@ -291,9 +291,15 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 `wheels-run` times 40,899 gameplay ticks across 12 clears, excluding 4,200 boot frames and 12,158 map and transition frames. The linked native replay carries coins, Star Coins and extra lives through the tower. See [route coverage](../course/README.md#world-2-tower) for the mechanics and remaining differences.
 
-Use `--native-route wheel-bonus` for the [two moving frames and second Star Coin](../course/README.md#world-2-tower-rail-frames). From a fresh USA boot the upper door takes two extra display frames. The movie repeats the preceding input on DS frames 56,321 and 56,322. Timing covers 3,639 updates from frame 52,682 and 1,827 from frame 56,323. This preserves all 5,466 gameplay inputs. The ordinary `wheels` route skips that door.
+Use `--native-route wheel-bonus` for the [two moving frames and second Star Coin](../course/README.md#world-2-tower-rail-frames). The fresh USA boot takes 5,469 DS frames for 5,466 gameplay inputs. The movie holds the preceding buttons on DS frames 56,321 and 56,322 at the upper door and on frame 57,121 before the boss drop. The ordinary `wheels` route skips these holds.
 
-With those holds, both players collect Star Coin 2, reach the boss room on gameplay update 4,360 and finish with 20 new ordinary coins. The DS total includes eight more from previous levels. Without the holds the fresh-boot replay misses the ceiling pipe and restarts. Restoring a state partway through the Tower can change the load time and hide this problem.
+| First DS frame | Gameplay updates | First native update |
+|---:|---:|---:|
+| 52,682 | 3,639 | 0 |
+| 56,323 | 798 | 3,639 |
+| 57,122 | 1,029 | 4,437 |
+
+The timing intervals omit just the three repeated frames. The corresponding player fields and course counters hold still across them. Without the two door holds, the fresh-boot replay misses the ceiling pipe and restarts. Without the final hold, the comparison first differs on update 4,437. Restoring a state partway through the Tower changes the transition timing. Use a fresh boot to reproduce these intervals.
 
 #### World 2-5
 

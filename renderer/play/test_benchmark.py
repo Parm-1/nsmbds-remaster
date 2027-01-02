@@ -221,7 +221,7 @@ class CourseBenchmark(unittest.TestCase):
         elif route == 'blocks':
             segments = [(58754, ticks)]
         elif route == 'wheel-bonus':
-            segments = [(52682, 3639), (56323, 1827)]
+            segments = [(52682, 3639), (56323, 798), (57122, 1029)]
         elif route == 'wheels':
             segments = [(52682, ticks)]
         elif route == 'oasis':
@@ -1187,12 +1187,12 @@ class CourseBenchmark(unittest.TestCase):
         for fault in ('checkpoint', 'doors', 'goal', 'star', 'stomps'):
             with self.subTest(fault=fault), self.assertRaises(SystemExit):
                 self.compare(fault, 'wheel-bonus')
-        keys = [2031] * 3639 + [2047] * 1827
+        keys = [2031] * 3639 + [2047] * 798 + [4095] * 1029
         with patch.object(benchmark, 'course_inputs', side_effect=[keys, [4095] * 36324]):
             movie = benchmark.course_movie('course', 'wheel-bonus')
-        self.assertEqual(movie[52682 - 4200:], keys[:3639] + [2031, 2031] + keys[3639:])
+        self.assertEqual(movie[52682 - 4200:], keys[:3639] + [2031, 2031] + keys[3639:4437] + [2047] + keys[4437:])
         segments = list(benchmark.gameplay_segments('wheel-bonus'))
-        self.assertEqual(segments, [(52682, 3639), (56323, 1827)])
+        self.assertEqual(segments, [(52682, 3639), (56323, 798), (57122, 1029)])
         replay = [key for start, length in segments
                   for key in movie[start - 4200:start - 4200 + length]]
         self.assertEqual(replay, keys)

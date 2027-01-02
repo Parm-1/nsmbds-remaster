@@ -255,11 +255,12 @@ DISPLAY_HOLDS = ((COURSE_TICKS['drift-run'] + 3493, 1),
 
 
 def display_holds(route):
-    # Only the Tower bonus route takes the rail room's upper door.
-    # The main path continues on a different schedule at the same tick.
+    # On a fresh A2DE boot the bonus path repeats two display frames
+    # at the rail room exit and one before the boss intro drop.
+    # The normal Tower route has neither delay.
     if route == 'wheel-bonus':
         start = COURSE_TICKS[ISOLATED[route][1]]
-        return tuple(h for h in DISPLAY_HOLDS if h[0] <= start) + ((start + 3639, 2),)
+        return tuple(h for h in DISPLAY_HOLDS if h[0] <= start) + ((start + 3639, 2), (start + 4437, 1))
     return DISPLAY_HOLDS
 
 
@@ -517,7 +518,7 @@ def compare_course(args, player, movie):
     elif excluded:
         print(f'DS timings weight gameplay segments by length and exclude {excluded} map ticks.')
     if route == 'wheel-bonus':
-        print('DS timings exclude two extra display frames at the World 2 Tower bonus room door.')
+        print('DS timings exclude two display frames at the bonus door and one before the boss drop.')
     if route.startswith(('tomb', 'mummy')) or route in ('shore-run', 'shoal-run', 'jets-run', 'coast-run', 'treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run'):
         print('DS timings exclude the repeated display frame after the castle drop.')
     if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run', 'parlor-run', 'pumpkin-run', 'gallery-run', 'stairwell-run', 'haunt-run', 'shortcut-run') or route.split('-')[0] in ('shore', 'shoal', 'jets', 'coast'):
