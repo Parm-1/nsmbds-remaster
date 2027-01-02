@@ -16947,14 +16947,13 @@ static void skyStarsRoute(const Cartridge &cart) {
 static void desertStarsRoute(const Cartridge &cart) {
     Level level(cart, {2, 1, 1});
     Stage s(level);
-    // USA cartridge trace from the entrance through pipe contact.
-    // Use the standalone coin counter, excluding the 57 from World 1.
+    // Clean USA boot, DS frames 36111..38491 inclusive. Restoring
+    // a savestate can shorten the pipe transition by one update.
+    // Subtract the 57 coins from World 1 in the reference trace.
     std::uint32_t hash = 2166136261u;
     for (unsigned t = 0; t < desertStarsTicks; ++t) {
         s.step(desertStars(t));
-        if (t <= 1525) {
-            hash = towerSample(hash, s);
-        }
+        hash = towerSample(hash, s);
         if (t == 1124) {
             CHECK(s.player.grounded && !s.onBoard() && s.player.x == 14173455 && s.player.y == 416 * Body::unit);
         }
@@ -16964,7 +16963,7 @@ static void desertStarsRoute(const Cartridge &cart) {
         CHECK(s.room().address.area == (t < 1618 ? 1u : 2u));
     }
     CHECK(s.atCheckpoint() && s.transfers == 1 && !s.stomps && s.form == Form::Small);
-    CHECK(hash == 0x768f5d9du && s.coins == 21 && s.goal.points == 800 && s.goal.timeBonus == 13100);
+    CHECK(hash == 0x9386e481u && s.coins == 21 && s.goal.points == 800 && s.goal.timeBonus == 13100);
 }
 
 static void cloudStarsRoute(const Cartridge &cart) {
