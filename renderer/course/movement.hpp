@@ -4482,6 +4482,7 @@ struct ShiftingLift {
 struct MovingLift {
     Course::Lift origin;
     bool active = false, returning = false, started = false;
+    std::uint8_t pause = 0;
     int offset = 0, carry = 0, previousTop = 0;
     const Course::LiftTrack *track = nullptr;
     // Stream emitters share one phase across all their platforms.
@@ -6059,6 +6060,7 @@ class Stage {
     void advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     bool touchBellows(int oldY, bool diving);
     void advanceLifts(int viewX, int oldY);
+    void contactFrames(const Body &before, int wallDirection);
     void advanceWheels(int viewX, int viewY, int oldY);
     void advanceSquares(int viewX, int viewY);
     void advanceRails(int viewX);

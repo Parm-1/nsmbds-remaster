@@ -1680,6 +1680,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     unsigned warpWorld = 0;
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
+    bool railFrames = false;
     bool hasFingers = false, hasTurntables = false, hasBalloons = false;
     bool hasSnails = false, hasBeetles = false, hasBuzzy = false, hasBats = false, winterRoom = false,
          hasHammer = false, hasThrower = false, hasBrothers = false, hasVolcano = false, hasSnake = false,
@@ -1795,7 +1796,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             doors |= std::ranges::any_of(room->passages, [&](auto index) {
                 const auto &e = room->entrances[index];
                 return e.door() &&
-                       (e.targetArea == room->address.area || room->ironHall() || room->swingHall() ||
+                       (e.targetArea == room->address.area || room->wheelBonusDoor(e) || room->ironHall() ||
+                        room->swingHall() ||
                         room->snakeHall() || room->ghostHouse() || room->ghostStairwell() || room->ghostSideRoom() ||
                         room->winterHouse() || room->fingerHouse() || room->turntableHouse());
             });
@@ -1881,7 +1883,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                 platformWidths |= 1u << (platform.halfWidth / 8);
             }
             for (auto &lift : room->lifts) {
-                liftWidths |= 1u << (lift.width / 16);
+                if (lift.axis == Course::Lift::Frame) {
+                    railFrames = true;
+                } else {
+                    liftWidths |= 1u << (lift.width / 16);
+                }
             }
             rings |= room->ring.has_value();
             if (room->lava && (!hall || !room->ropes.empty())) {
@@ -3406,7 +3412,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         ring.yaw = true;
     }
     if (hasPokeys || hasSpinies || cloudActors || thunderFight || liftWidths || platformWidths || stackHeights ||
-        hasThrower) {
+        hasThrower || railFrames) {
         desert = std::make_unique<Desert>();
     }
     std::optional<Model> winterBro;
@@ -4076,6 +4082,24 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         cache.rectangle(base, deck.material(1, 0x10000), -32, -8, 32, 8);
         cache.rectangle(base, deck.material(2, 0), 32, -8, 48, 8);
         wheelPlatform = cache.finish({first, 0, {}}, base);
+    }
+    if (railFrames) {
+        // QuadDrawer describes a single open frame with a repeating block
+        // texture. Both rail followers share the geometry and rotating hub.
+        Resource root{cart.file(FILE_ENEMY_OBJ_LIFT_BLOCK_NSBTX)};
+        TextureBank tiles(gpu, root.at(root.word(16)), 0x7c400, 0x15780);
+        auto block = tiles.material(0, 0x30000);
+        unsigned base = cache.vertices.size(), first = cache.indices.size();
+        cache.rectangle(base, block, -40, 8, 40, 24);
+        cache.rectangle(base, block, -40, 24, -24, 120);
+        cache.rectangle(base, block, 24, 24, 40, 120);
+        desert->frame = cache.finish({first, 0, {}}, base);
+        Model hub(gpu, cart.file(FILE_ENEMY_W_NEGI_NSBMD), 0, 0x7c300, 0x15700);
+        Pose pose(Pose::View::Front);
+        pose.send(0x13, 0);
+        hub.shape(pose, 0, 0, 0, 0x100400);
+        desert->frameHub = cache.append(pose, 1.f);
+        desert->frameHub.rotateZ = true;
     }
     if (pulleys || liftWidths) {
         // The pulley and moving platforms use the same three materials.
@@ -6693,6 +6717,18 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             // All platforms in a stream share their horizontal bounds.
             float x = float(lift.left() + half * Body::unit) / Body::unit - view.x;
             if (x < -half || x > 256 + half) {
+                continue;
+            }
+            if (lift.origin.axis == Course::Lift::Frame) {
+                const auto hub = lift.track->path[lift.offset];
+                int y = (hub.y >> 12) - int(view.y);
+                if (y >= -120 && y < 208) {
+                    float column = float((hub.x >> 12) - int(view.x));
+                    visible.emplace_back(desert->frame).anchor = {column, float(y), 1, 0.45f};
+                    auto &gear = visible.emplace_back(desert->frameHub);
+                    gear.anchor = {column, float(y), 1, 0.46f};
+                    gear.turn = fixedTurn((lift.track->start - lift.offset) * 0x400);
+                }
                 continue;
             }
             const auto &platform = desert->lifts[lift.origin.width / 16];

@@ -1491,7 +1491,23 @@ During a clean boot of the USA game, the tower spans DS frames 52,682–57,256 i
 
 The wheels and square platforms use a fixed-point turn shared by the collision checks and Vulkan draw list. The renderer loads the springboard mesh once and changes its height in the vertex shader. On Linux with Mesa software Vulkan, all 4,575 frames matched a full native redraw at both 1× and 4×. Reusing unchanged images and updating only affected tiles reduced terrain compute workgroups from 3,513,600 to 1,472,393 at each scale, a 58.1% reduction. This counts dispatched workgroups. It does not measure power use or establish pixel parity with the DS.
 
-Coverage is limited to this path. The springboard cannot be carried. The bonus room, some enemy and block interactions, alternate boss behavior and the full victory presentation remain incomplete.
+The springboard cannot be carried. Some enemy and block interactions, alternate boss behavior and the full victory presentation remain incomplete.
+
+#### World 2 Tower rail frames
+
+In the first shaft, stay on the last wheel past the bars. Jump left toward the narrow shaft, wall-jump to the upper door and press Up. In the bonus room, jump inside the moving frame. Alternate wall jumps as it climbs. Drop onto the ledge on the right, climb the steps and jump left onto the returning frame. Use it to reach the second Star Coin. Climb inside the upper frame and leave through the door on the right. The lower door returns to the wheel room.
+
+The upper door skips the checkpoint. Land on the switch below the exit, jump and ground-pound it. Use the rotating platforms to reach the ceiling pipe, then finish the normal boss fight. The `wheel-bonus` replay clears in 5,466 updates with 17 regular coins, the second Star Coin, two stomps and a 10,550-point time bonus.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route wheel-bonus --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-wheel-bonus "$rom" --scale 1 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route wheel-bonus --runs 3 --scale 1
+```
+
+The [rail follower](../../src/ov088/w_negi.cpp) starts on contact. The native loader traces each rail once. Collision and drawing read the same fixed-point position. The two lifts share a three-quad frame and one rotating hub mesh. The eight-update pause at a reversal includes the first blocked update.
+
+A separate clean-boot melonDS run tested the approach, lower door and an idle wait in the bonus room. Counting the first Tower update as zero, the player changes rooms at 2,246 and the countdown resumes at 2,410. Both agree with the native trace. During wall jumps at updates 2,009–2,069 the vertical position differs by up to 3/16 pixel. The full climb, upper exit and boss sequence have native replay coverage only.
 
 ### World 2-5
 

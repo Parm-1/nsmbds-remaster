@@ -4,6 +4,7 @@
 #include "drain_secret.hpp"
 #include "relay_secret.hpp"
 #include "tower_passage.hpp"
+#include "wheel_bonus.hpp"
 #include "skyway_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
@@ -6353,6 +6354,55 @@ static std::uint32_t towerSample(std::uint32_t hash, const Stage &stage) {
         hash = (hash ^ std::uint32_t(v)) * 16777619u;
     }
     return hash;
+}
+
+static void wheelBonusRoute(const Cartridge &cart) {
+    Level level(cart, {2, 8, 1});
+    auto *room = level.destination(2, 3, true);
+    auto *upper = level.destination(1, 8, true);
+    CHECK(level.size() == 5 && room && room->wheelBonus() && upper && upper->squareRoom());
+    CHECK(room->lifts.size() == 2 && room->liftTracks.size() == 2);
+    CHECK(room->liftTracks[0].path.size() == 1153 && room->liftTracks[1].path.size() == 577);
+    CHECK(room->starCoins.size() == 1 && room->starCoins.front().index == 1);
+    Stage s(level);
+    for (unsigned i = 0; i < wheelBonusTicks; ++i) {
+        s.step(wheelBonus(i));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (i + 1 == wheelBonusTicks));
+        CHECK(s.room().address.area == (i < 2246 ? 1u : i < 3681 ? 2u : i < 4360 ? 1u : 3u));
+        CHECK(s.starCoinMask == (i < 3267 ? 0u : 2u));
+        if (i == 2246) {
+            CHECK(s.door.paired && s.door.exitWait == 163 && s.player.column() == 320 && s.player.row() == 1472);
+        } else if (i == 2409) {
+            // Holding Up must wait through the post-door lockout. Returning
+            // takes the reciprocal door, without starting either frame.
+            auto back = s;
+            for (int t = 0; t < 14; ++t) {
+                back.step({0, false, false, -1});
+                CHECK(!back.door.entering);
+            }
+            back.step({0, false, false, -1});
+            CHECK(back.door.entering && !back.lifts[0].started && !back.lifts[1].started);
+            for (int t = 0; t < 240; ++t) {
+                back.step({});
+            }
+            CHECK(back.doors == 2 && back.room().wheelRoom() && back.lifts.empty());
+            CHECK(back.player.column() == 288 && back.player.row() == 432 && back.player.grounded);
+        } else if (i == 2535) {
+            CHECK(s.lifts[0].started && !s.lifts[1].started && s.lifts[0].top() == 1288 * Body::unit);
+        } else if (i == 3105) {
+            CHECK(s.lifts[0].returning && s.lifts[0].top() == 1066 * Body::unit);
+        } else if (i == 3338) {
+            CHECK(s.lifts[1].started && s.player.column() == 416 && s.player.row() == 1012);
+        } else if (i == 3681) {
+            CHECK(&s.room() == upper && !s.door.paired && s.doors == 2 && s.lifts.empty());
+            CHECK(s.player.column() == 2280 && s.player.row() == 336);
+        }
+    }
+    CHECK(!s.atCheckpoint() && s.transfers == 1 && s.doors == 3 && s.coins == 17 && s.totalStars() == 1);
+    CHECK(s.stomps == 2 && s.boss.phase == TowerBoss::Gone && s.goal.timeBonus == 10550);
+    auto next = s.nextAddress();
+    CHECK(next && next->world == 2 && next->course == 5);
 }
 
 static void towerPassageRoute(const Cartridge &cart) {
@@ -16134,6 +16184,7 @@ static void courseCoverage(const Cartridge &cart) {
     drainSecretRoute(cart);
     relaySecretRoute(cart);
     towerPassageRoute(cart);
+    wheelBonusRoute(cart);
     skywaySecretRoute(cart);
     manorStarsRoute(cart);
     tower5Retry(cart);

@@ -360,6 +360,9 @@ struct Course {
         return (firstTower() && viewId == 0) ||
                (secondTower() && address.area == 1 && (viewId == 1 || viewId == 2));
     }
+    bool wheelBonus() const {
+        return secondTower() && address.area == 2;
+    }
     bool wheelRoom() const {
         return secondTower() && address.area == 1 && viewId == 0;
     }
@@ -398,7 +401,7 @@ struct Course {
     }
     bool usesCameraLead() const {
         return swingCourse() || seesawCourse() || openingCourse() || firstDesertCourse() || cloudCourse() ||
-               duneCourse() || blockCourse() || skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() ||
+               duneCourse() || blockCourse() || skyLiftCourse() || wheelRoom() || wheelBonus() || squareRoom() || ironHall() ||
                batteryHall() || mummyRoom() || beachCourse() || treetopsCourse() || skySpin() || fingerHouse() ||
                turntableHouse() || skyPipes() || wigglerRide() || railClouds() || skyVine() || pipeMaze() ||
                ghostHouse() || ghostSideRoom() || ghostStairwell() || ghostExit() || climbingTower() || skewerHall() ||
@@ -481,6 +484,13 @@ struct Course {
         }
         Spawn position() const;
     };
+    bool wheelBonusDoor(const Entrance &e) const {
+        // The lower doors are reciprocal. The upper exit has no door
+        // on the other side, just a standing entry above the lifts.
+        return secondTower() && e.door() && e.id == e.targetId &&
+               ((address.area == 1 && e.targetArea == 2 && e.id == 3) ||
+                (address.area == 2 && e.targetArea == 1 && (e.id == 3 || e.id == 8)));
+    }
     std::vector<Entrance> entrances;
     std::vector<Spawn> pipePoints;
     std::vector<Spawn> fingers;
@@ -1012,7 +1022,7 @@ struct Course {
     };
     std::vector<ScrollLimit> scrollLimits;
     struct Lift {
-        enum Axis { Vertical, Horizontal, Stream, Rider, Climb, Fall, Track } axis;
+        enum Axis { Vertical, Horizontal, Stream, Rider, Climb, Fall, Track, Frame } axis;
         int x, y, width, range; // left edge, line height, width and travel in pixels
         int direction, speed; // course-space sign and fixed12 speed
         int margin() const {

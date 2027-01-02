@@ -973,7 +973,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (word(entry, 0) == 0x39 && !word(entry, 6) &&
             (((c.sewerRoom() || c.climbingTower() || c.iceCave() || c.deepSwamp()) &&
               (!dword(entry, 8) || (c.climbingTower() && dword(entry, 8) == 0x100))) ||
-             ((c.firebarCourse() || c.spinCliffs() || c.swampCourse()) && dword(entry, 8) &&
+             ((c.firebarCourse() || c.spinCliffs() || c.swampCourse() || c.wheelBonus()) && dword(entry, 8) &&
               !(dword(entry, 8) & ~0x1100000u)))) {
             require(placed < Course::placedCapacity, "Too many placed coins in area");
             require(x < 8192 && y < 4096, "Placed coin outside tile map");
@@ -1239,7 +1239,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.redSwitch = {x, y};
             }
         }
-        if ((c.spikeTower() || c.snakeTower() || c.sewerRoom()) && kind == 0x114 && !word(entry, 6) &&
+        if ((c.spikeTower() || c.snakeTower() || c.sewerRoom() || c.wheelBonus()) && kind == 0x114 && !word(entry, 6) &&
             (dword(entry, 8) & ~0xff0u) == 1) {
             // ScrollEdgeMarker limits the left edge only across its own rows.
             c.leftStops.push_back({x - 1, std::max(c.top, y - int(dword(entry, 8) & 0xff0)), y});
@@ -1995,6 +1995,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 continue;
             }
         }
+        if (c.wheelBonus() && kind == 0xf9 && !word(entry, 6) && dword(entry, 8) == 0x103001) {
+            // WNegi uses a five-tile crossbar and two six-tile sides.
+            // Both frames wait for contact, then move one pixel per update.
+            c.liftTracks.push_back({{{x + 8, y + 16}, {}}, true, true});
+            c.lifts.push_back({Course::Lift::Frame, x - 32, y + 24, 80, 96, 1, 0x1000});
+        }
         if (c.switchbackCourse() && kind == 0x63 && !word(entry, 6) && dword(entry, 8) == 0x100000) {
             c.wheels.push_back({x, y + 16, 0, false, true});
             c.wheelTracks.push_back({{x, y + 16}, {}});
@@ -2381,7 +2387,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.snakeHall()) {
         require(!c.snake.cells.empty() && c.snake.second, "Missing Snake Block chain");
     }
-    if (c.towerShaft() || c.swingHall() || c.climbingTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() ||
+    if (c.towerShaft() || c.swingHall() || c.climbingTower() || c.wheelRoom() || c.wheelBonus() || c.squareRoom() || c.cloudCourse() ||
         c.tornadoCourse() || c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() ||
         c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.turntableHouse() ||
         c.ghostStairwell() || c.shaftLift || c.iceHills() || c.hasVine() || c.bombBattery() || c.skySpin() ||
@@ -2765,7 +2771,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     bakePipes(t, [this](unsigned id) { return file(id); }, writer.used);
 
-    if ((c.swingCourse() && !c.swings.empty()) || c.switchbackCourse() || c.railClouds()) {
+    if ((c.swingCourse() && !c.swings.empty()) || c.switchbackCourse() || c.railClouds() || c.wheelBonus()) {
         c.prepareTileTracks();
         // Even the fastest lift must cross at most one end per step.
         require(std::ranges::all_of(c.liftTracks, [](const auto &track) { return track.path.size() > 6; }),
@@ -2957,11 +2963,12 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                            ((room.address.area == 1 && e.targetArea == 2) ||
                             (room.address.area == 2 && e.targetArea == 1))));
             bool door =
-                e.door() && (arena || passage || house || stairwell || outside || e.targetArea == room.address.area);
+                e.door() && (arena || passage || house || stairwell || outside || room.wheelBonusDoor(e) ||
+                             e.targetArea == room.address.area);
             if ((e.door() && !door) || destination(e.targetArea, e.targetId, door)) {
                 continue;
             }
-            if (door && !arena && !passage && !house && !stairwell && !outside) {
+            if (door && !arena && !passage && !house && !stairwell && !outside && !room.wheelBonusDoor(e)) {
                 auto exit = room.find(e.targetId);
                 // The two burner halls are linked by reciprocal puzzle doors.
                 bool pair = exit && room.finalHall() && exit->door() && exit->targetArea == room.address.area &&

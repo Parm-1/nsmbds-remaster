@@ -538,6 +538,9 @@ oasis = route('oasis')
 oasis_run = route('oasis-run')
 assert oasis_run == drain_run + oasis and len(oasis_run) == 36324
 wheels = route('wheels')
+wheel_bonus = route('wheel-bonus')
+assert wheel_bonus[:1690] == wheels[:1690]
+assert wheel_bonus[4047:] == wheels[3152:4571]
 wheels_run = route('wheels-run')
 assert wheels_run == oasis_run + wheels and len(wheels_run) == 40899
 blocks = route('blocks')
@@ -1285,6 +1288,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('flood', '2-3', 3424, flood),
                                     ('drain', '2-3', 5305, drain),
                                     ('oasis', '2-4', 3382, oasis),
+                                    ('wheel-bonus', '2-8', 5466, wheel_bonus),
                                     ('wheels', '2-8', 4575, wheels),
                                     ('blocks', '2-5', 2247, blocks),
                                     ('drift', '2-6', 8756, drift),
@@ -1398,6 +1402,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (flood, 0xf807cf66), (flood_run, 0x9ed04601),
                        (drain, 0x221f8463), (drain_secret, 0x401b57a3), (drain_run, 0xb4875442),
                        (oasis, 0xdd1c386d), (oasis_run, 0xc66b9606),
+                       (wheel_bonus, 0x36fb315b),
                        (wheels, 0x7dfa1d8e), (wheels_run, 0x16256707),
                        (blocks, 0x54002e02), (blocks_run, 0x6484ec4c),
                        (drift, 0x9ed2b4ae), (drift_run, 0x9bfc8aab),

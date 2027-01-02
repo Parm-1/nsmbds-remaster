@@ -17,7 +17,7 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'walls': 4540, 'tower-passage': 5601, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637,
                 'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061,
                 'drain': 5305, 'drain-secret': 4335, 'drain-run': 32942, 'oasis': 3382, 'oasis-run': 36324,
-                'wheels': 4575, 'wheels-run': 40899, 'blocks': 2247, 'blocks-run': 43146, 'drift': 8756, 'drift-run': 51902,
+                'wheel-bonus': 5466, 'wheels': 4575, 'wheels-run': 40899, 'blocks': 2247, 'blocks-run': 43146, 'drift': 8756, 'drift-run': 51902,
                 'iron': 1601, 'iron-run': 53503, 'barrage': 2279, 'barrage-run': 54181, 'tomb': 3638, 'tomb-run': 55540,
                 'mummy': 5268, 'mummy-run': 57170,
                 'shore': 600, 'shore-run': 57770, 'shoal': 1800, 'shoal-run': 58970, 'jets': 3000, 'jets-run': 60170,
@@ -71,6 +71,7 @@ ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8
             'iron': ('iron-run', 'drift-run', '2-9'),
             'drift': ('drift-run', 'blocks-run', '2-6'),
             'blocks': ('blocks-run', 'wheels-run', '2-5'),
+            'wheel-bonus': (None, 'oasis-run', '2-8'),
             'wheels': ('wheels-run', 'oasis-run', '2-8'),
             'oasis': ('oasis-run', 'drain-run', '2-4'),
             'flood': ('flood-run', 'cloud-run', '2-3'),
@@ -103,7 +104,11 @@ def course_inputs(course, route):
 
 
 def course_handoffs(route):
-    # The 1-2 roof detour passes tick 6072 without entering the map to 1-3.
+    # An isolated detour can last longer than the normal clear. Never
+    # inject the next map's controls into its final room or boss fight.
+    if route in ISOLATED:
+        prefix = COURSE_TICKS[ISOLATED[route][1]]
+        return tuple(pair for pair in HANDOFFS if pair[0] <= prefix)
     return HANDOFFS[:1] if route == 'relay-secret' else HANDOFFS
 
 
@@ -470,6 +475,7 @@ def compare_course(args, player, movie):
               'drift-run': 'World 1-1 through World 2-6',
               'blocks': 'World 2-5 through the upper pipe and flag',
               'blocks-run': 'World 1-1 through World 2-5',
+              'wheel-bonus': 'World 2 tower via the rail frames and second Star Coin',
               'wheels': 'World 2 tower through the boss exit',
               'wheels-run': 'World 1-1 through the World 2 tower',
               'oasis': 'World 2-4 through the flagpole exit',
@@ -644,6 +650,7 @@ def compare_course(args, player, movie):
                     'drift-run': ('1768,496', '61', '0', 'small', '0', '0', '2'),
                     'blocks': ('1256,480', '17', '0', 'small', '0', '0', '1'),
                     'blocks-run': ('1256,480', '48', '0', 'small', '0', '0', '1'),
+                    'wheel-bonus': ('353,448', '17', '0', 'small', '2', '2', '1'),
                     'wheels': ('353,448', '23', '0', 'small', '2', '0', '2'),
                     'wheels-run': ('353,448', '31', '0', 'small', '2', '0', '2'),
                     'oasis': ('4696,480', '2', '0', 'small', '5', '0', '0'),
@@ -749,6 +756,7 @@ def compare_course(args, player, movie):
                         'drift-run': ('1', '2-6', '1', '14', '3', '6200', '200', '0', '0'),
                         'blocks': ('1', '2-5', '2', '0', '0', '18200', '100', '0', '0'),
                         'blocks-run': ('1', '2-5', '2', '14', '3', '18200', '100', '0', '0'),
+                        'wheel-bonus': ('1', '2-8', '3', '1', '0', '10550', '0', '0', '0'),
                         'wheels': ('1', '2-8', '3', '0', '0', '11200', '0', '0', '0'),
                         'wheels-run': ('1', '2-8', '3', '14', '3', '11200', '0', '0', '0'),
                         'oasis': ('1', '2-4', '1', '0', '0', '16750', '400', '0', '0'),
@@ -785,7 +793,7 @@ def compare_course(args, player, movie):
                     raise SystemExit('Expected the secret flag in World 1-2')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-secret', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-secret', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run'):
+                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-secret', 'drain-run', 'oasis', 'oasis-run', 'wheel-bonus', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-secret', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run'):
                     room = tuple(fields.get(k) for k in ('checkpoint', 'doors', 'final_view'))
                     room += (fields.get('side_exits', '0'),)
                     expected_room = (('0', '5', '1', '0') if route.startswith('shortcut') else
@@ -802,6 +810,7 @@ def compare_course(args, player, movie):
                                      ('1', '2', '0', '0') if route.startswith(('tomb', 'mummy')) else
                                      ('1', '1', '0', '0') if route.startswith(('iron', 'barrage')) else
                                      ('0', '0', '2', '0') if route.startswith('drift') else
+                                     ('0', '3', '0', '0') if route == 'wheel-bonus' else
                                      ('1', '1', '0', '0') if route.startswith('wheels') else
                                      ('1', '0', '1', '0') if route.startswith(('blocks', 'coast')) else
                                      ('1', '0', '2', '0') if route == 'skyway-secret' else

@@ -30,7 +30,7 @@ int MovingLift::left() const {
 
 int MovingLift::top(int index) const {
     if (track) {
-        return track->path[offset].y - 8 * unit;
+        return track->path[offset].y + (origin.axis == L::Frame ? 8 : -8) * unit;
     }
     if (origin.axis == L::Stream) {
         return origin.y * unit + origin.direction * (offset + (index * origin.range - 16) * unit);
@@ -45,6 +45,10 @@ int MovingLift::top(int index) const {
 int MovingLift::advance() {
     if (track) {
         if (!started) {
+            return 0;
+        }
+        if (pause) {
+            --pause;
             return 0;
         }
         int old = offset;
@@ -62,7 +66,13 @@ int MovingLift::advance() {
                 offset = std::clamp(offset, 0, size - 1);
             } else {
                 returning = !returning;
-                offset = offset < 0 ? -offset : 2 * (size - 1) - offset;
+                if (origin.axis == L::Frame) {
+                    // WNegi counts the reversal itself as the first of eight held updates.
+                    pause = 7;
+                    offset = std::clamp(offset, 0, size - 1);
+                } else {
+                    offset = offset < 0 ? -offset : 2 * (size - 1) - offset;
+                }
             }
         }
         return track->path[offset].x - track->path[old].x;
@@ -394,6 +404,7 @@ void Stage::advanceLifts(int viewX, int oldY) {
         if (!lift.active) {
             lift.active = true;
             lift.returning = false;
+            lift.pause = 0;
             lift.started = lift.track && !lift.track->waitForRider;
             lift.offset = lift.track ? lift.track->start : 0;
             lift.carry = 0;
@@ -419,6 +430,67 @@ void Stage::advanceLifts(int viewX, int oldY) {
         groundTimer = 0;
     } else {
         liftSpeed = 0;
+    }
+}
+
+// WNegi::TryInitOnCreate uses a full-width top and two side bounds
+// with no top contact. landOnLift already handles the top surface.
+void Stage::contactFrames(const Body &before, int wallDirection) {
+    auto &p = player;
+    const int h = height();
+    for (auto &lift : lifts) {
+        if (!lift.active) {
+            continue;
+        }
+        const int x = lift.left(), y = lift.top();
+        const int right = x + lift.origin.width * unit;
+        const int bottom = y + (16 + lift.origin.range) * unit;
+        if (p.y < y || p.y - h > bottom || p.x + 9 * unit < x || p.x - 9 * unit > right) {
+            continue;
+        }
+        bool contact = false;
+        auto resolve = [&](int left, int edge, int top, int base) {
+            if (p.x + 7 * unit < left || p.x - 7 * unit > edge || p.y - h > base || p.y <= top) {
+                return;
+            }
+            if (before.y - h >= base + lift.previousTop - y && p.y - h <= base &&
+                p.x + 5 * unit > left && p.x - 5 * unit < edge) {
+                p.y = base + h;
+                p.vy = std::max(0, p.vy);
+                contact = true;
+                if (p.grounded || (flags(p.x, p.y - 1) & 0x190000)) {
+                    die();
+                }
+                return;
+            }
+            if (p.y - 4 * unit < top || p.y - h + 5 * unit > base) {
+                return;
+            }
+            int side;
+            if (before.x + lift.carry <= left) {
+                p.x = left - 7 * unit;
+                p.vx = std::min(0, p.vx);
+                side = 1;
+            } else if (before.x + lift.carry >= edge) {
+                p.x = edge + 7 * unit;
+                p.vx = std::max(0, p.vx);
+                side = -1;
+            } else {
+                return;
+            }
+            contact = true;
+            if (!p.grounded && p.vy > 0 && wallDirection == side) {
+                slideSide = side;
+                wallGrace = 1;
+            }
+        };
+        resolve(x, right, y, y + 15 * unit);
+        resolve(x, x + 16 * unit, y + 15 * unit, bottom);
+        resolve(right - 16 * unit, right, y + 15 * unit, bottom);
+        if (contact && !lift.started) {
+            lift.started = true;
+            lift.pause = 1;
+        }
     }
 }
 
@@ -476,6 +548,9 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
         return false;
     }
     if (controlled && (support->origin.axis == L::Climb || support->origin.axis == L::Fall || support->track)) {
+        if (support->origin.axis == L::Frame && !support->started) {
+            support->pause = 1;
+        }
         support->started = true;
     }
     if (controlled && support->origin.axis == L::Rider) {

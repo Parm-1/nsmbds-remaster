@@ -904,7 +904,7 @@ void Stage::place(const Course::Entrance *entry) {
         auto track = course->liftTracks.begin();
         for (auto lift : course->lifts) {
             auto &platform = lifts.emplace_back(MovingLift{lift});
-            if (lift.axis == Course::Lift::Track) {
+            if (lift.axis == Course::Lift::Track || lift.axis == Course::Lift::Frame) {
                 platform.track = &*track++;
             }
         }
@@ -1416,7 +1416,8 @@ bool Stage::enterPassage(Controls input) {
         mouth = dx < 0 ? Pipe::Right : Pipe::Left;
     } else if (input.vertical < 0 && !dx && wasGrounded && player.grounded && !(player.y & 0xf000)) {
         // The exit action locks out re-entry for its first 14 active ticks.
-        if (door.house && exitProtection > SLOT_PLAYER_EXIT_INVULNERABLE_TIMER - 14) {
+        if ((door.house || (door.paired && course->secondTower())) &&
+            exitProtection > SLOT_PLAYER_EXIT_INVULNERABLE_TIMER - 14) {
             return false;
         }
         contact.door = true;
@@ -1479,7 +1480,8 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
     transit.targetY = y;
     if (source.door()) {
         door.entering = true;
-        door.house = course->turntableHouse() || course->winterHouse() || course->fingerHouse() ||
+        door.house = destination->wheelBonus() || course->turntableHouse() || course->winterHouse() ||
+                     course->fingerHouse() ||
                      course->ghostHouse() || course->ghostSideRoom() || course->ghostStairwell();
         door.drop =
             (roomRules.battery && destination->mummyRoom()) || (course->skewerHall() && destination->skipperRoom()) ||
@@ -1491,7 +1493,11 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
         door.arena = door.bridge || destination->towerBoss.has_value();
         door.schedule(std::max(0, std::abs(player.x - x) / unit - 3), roomRules.nets);
         // Paging the larger corridor back in takes one more tick.
-        if (course->ghostSideRoom()) {
+        if (destination->wheelBonus()) {
+            // Same paired-door reveal as a house. The clean A2DE boot
+            // spends 110 steps after closing before the room changes.
+            door.transferAt += 16;
+        } else if (course->ghostSideRoom()) {
             ++door.transferAt;
         } else if (destination->ghostExit()) {
             // Paging in the short outdoor view takes two fewer updates.
@@ -11853,6 +11859,14 @@ void Course::prepareTileTracks() {
                 }
             }
             switch (f) {
+                case 4:
+                    // The lower-right square corner contributes both
+                    // legs. A top-left turn already joins two straight ends.
+                    if (wheelBonus()) {
+                        edges.push_back({{x, y + 16}, {x + 16, y + 16}});
+                        edges.push_back({{x + 16, y + 16}, {x + 16, y}});
+                    }
+                    break;
                 case 5:
                     edges.push_back({{x, y + 16}, {x + 16, y + 16}});
                     break;
@@ -12045,7 +12059,7 @@ void Course::prepareTileTracks() {
     };
     auto rail = liftTracks.begin();
     for (const auto &lift : lifts) {
-        if (lift.axis != Lift::Track) {
+        if (lift.axis != Lift::Track && lift.axis != Lift::Frame) {
             continue;
         }
         auto &at = *rail++;
@@ -16989,6 +17003,12 @@ void Stage::step(Controls input) {
         }
         if (platforms & hasLift) {
             advanceLifts(old.x, before.y);
+            if (course->wheelBonus()) {
+                contactFrames(before, !wallCooldown && !pounding && !guided ? input.direction : 0);
+                if (deathTicks) {
+                    return;
+                }
+            }
             // Apply the same ceiling trap as a rising stone. Test the
             // carried position, after the old floor has been sampled.
             if (riding && course->liftTower() && p.y < before.y && (flags(p.x, p.y - height()) & solid)) {

@@ -6,6 +6,7 @@
 #include "drain_secret.hpp"
 #include "relay_secret.hpp"
 #include "tower_passage.hpp"
+#include "wheel_bonus.hpp"
 #include "skyway_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
@@ -3047,7 +3048,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool driftRun = mode == "--verify-drift-run";
     bool blocks = mode == "--verify-blocks";
     bool blocksRun = mode == "--verify-blocks-run";
-    bool wheels = mode == "--verify-wheels";
+    bool wheelBonusMode = mode == "--verify-wheel-bonus";
+    bool wheels = wheelBonusMode || mode == "--verify-wheels";
     bool wheelsRun = mode == "--verify-wheels-run";
     bool oasis = mode == "--verify-oasis";
     bool oasisRun = mode == "--verify-oasis-run";
@@ -3464,6 +3466,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : vault      ? Controls::castle
                     : summit     ? Controls::ascent
                                  : Controls::canopy;
+    if (wheelBonusMode) {
+        ticks = wheelBonusTicks;
+        controls = wheelBonus;
+    }
     if (towerPassageMode) {
         ticks = towerPassageTicks;
         controls = towerPassage;
@@ -4314,6 +4320,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.completedStars == (blocksRun ? 14u : 0u) && !stage.starCoinMask);
         CHECK(stage.coins == (blocksRun ? 48u : 17u) && stage.extraLives == (blocksRun ? 3u : 0u));
         CHECK(!stage.stomps && stage.player.column() == 1256 && stage.player.row() == 480);
+    } else if (wheelBonusMode) {
+        CHECK(stage.cleared() && !stage.atCheckpoint() && stage.transfers == 1 && stage.doors == 3);
+        CHECK(stage.room().secondTower() && stage.room().address.area == 3 && stage.boss.phase == TowerBoss::Gone);
+        CHECK(stage.goal.timeBonus == 10550 && !stage.seconds() && stage.ticks == 4589);
+        CHECK(stage.starCoinMask == 2 && stage.coins == 17 && !stage.extraLives && stage.stomps == 2);
     } else if (wheels || wheelsRun) {
         CHECK(stage.cleared() && stage.atCheckpoint() && stage.transfers == 2 && stage.doors == 1);
         CHECK(stage.room().secondTower() && stage.room().address.area == 3 && stage.boss.phase == TowerBoss::Gone);
@@ -4628,6 +4639,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-drain-run",
     "--verify-oasis",
     "--verify-oasis-run",
+    "--verify-wheel-bonus",
     "--verify-wheels",
     "--verify-wheels-run",
     "--verify-blocks",

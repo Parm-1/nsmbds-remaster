@@ -165,7 +165,7 @@ class Models {
         g3::Actor head{}, body{};
         std::array<g3::Actor, 6> spiny{};
         std::array<g3::Actor, 5> stacks{};
-        g3::Actor feet{}, boomerang{};
+        g3::Actor feet{}, boomerang{}, frame{}, frameHub{};
         std::array<g3::Actor, 8> thrower{}, fireBro{}, sledge{};
         g3::Actor hammer{};
         // Width in 16-pixel quads, including the two end caps.

@@ -6,6 +6,7 @@
 #include "drain_secret.hpp"
 #include "relay_secret.hpp"
 #include "tower_passage.hpp"
+#include "wheel_bonus.hpp"
 #include "skyway_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
@@ -79,6 +80,7 @@ constexpr Route routes[] = {
     {"drain-run", Controls::drainRun, Controls::drainRunTicks, "1-1", 9},
     {"oasis", Controls::oasis, Controls::oasisTicks, "2-4"},
     {"oasis-run", Controls::oasisRun, Controls::oasisRunTicks, "1-1", 10},
+    {"wheel-bonus", native::wheelBonus, native::wheelBonusTicks, "2-8"},
     {"wheels", Controls::wheels, Controls::wheelsTicks, "2-8"},
     {"wheels-run", Controls::wheelsRun, Controls::wheelsRunTicks, "1-1", 11},
     {"blocks", Controls::blocks, Controls::blocksTicks, "2-5"},
@@ -319,7 +321,7 @@ struct Options {
                         "walls, tower-passage, duel, ridge, ridge-stars, sky, castle, castle-clear, hall, bridge, "
                         "castle-stars, desert, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, "
-                        "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
+                        "oasis-run, wheels, wheel-bonus, wheels-run, blocks, blocks-run, drift, drift-run, "
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-pipe, mini-castle, "
                         "mummy-run, shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
                         "treetops-run, skyway, skyway-secret, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
@@ -524,7 +526,7 @@ struct Options {
                        "spire|walls|tower-passage|duel|ridge|ridge-stars|sky|castle|castle-clear|hall|bridge|castle-stars|"
                        "desert|dunes|cloud|cloud-stars|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-secret|drain-run|"
                        "oasis|oasis-run|"
-                       "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
+                       "wheels|wheel-bonus|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mini-pipe|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|"
                        "coast|coast-run|"
                        "treetops|treetops-run|skyway|skyway-secret|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"

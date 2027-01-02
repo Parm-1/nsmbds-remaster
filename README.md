@@ -30,6 +30,8 @@ The linked replay clears seven in World 1, eight in World 2, six in World 3, sev
 
 The [World 1-2 secret exit](renderer/course/README.md#world-1-2-secret-exit) leads straight to the World 1 Tower. Use the last seesaw to reach the ceiling route. The `relay-secret` replay starts in World 1-1 and takes five Star Coins to the red flag.
 
+The [World 2 Tower bonus room](renderer/course/README.md#world-2-tower-rail-frames) is playable from the course entrance. Use `--play --course 2-8` for manual control or `--play --route wheel-bonus` to see the second Star Coin route through the boss.
+
 In the [World 1 Tower](renderer/course/README.md#world-1-tower-hidden-passage), jump through the upper gap in the moving-block room. The ceiling pipe returns to the upper shaft. The `tower-passage` replay takes this shortcut, beats Bowser Jr. and continues toward World 1-4. The Blue Shell path to the red flag remains unfinished.
 
 [World 2-3](renderer/course/README.md#world-2-3-secret-exit) has two verified exits. Hit the ceiling switch while the sewer is flooded to reach the high passage. The red flag opens World 2-A (slot 2-7). The normal exit continues to World 2-4.
