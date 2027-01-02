@@ -1,3 +1,4 @@
+#include "crusher_stars.hpp"
 #include "door_detours.hpp"
 #include "dry_stars.hpp"
 #include "moray_stars.hpp"
@@ -2992,7 +2993,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool scuttle = miniScuttleMode || mode == "--verify-scuttle" || mode == "--verify-scuttle-run";
     bool morayAll = mode == "--verify-moray-stars";
     bool moray = morayAll || mode == "--verify-moray" || mode == "--verify-moray-run";
-    bool crusher = mode == "--verify-crusher-tower" || mode == "--verify-crusher-tower-run";
+    bool crusherAll = mode == "--verify-crusher-stars";
+    bool crusher = crusherAll || mode == "--verify-crusher-tower" || mode == "--verify-crusher-tower-run";
     bool miniGlideMode = mode == "--verify-mini-glide";
     bool miniCisternMode = mode == "--verify-mini-cistern";
     bool cisternStarsMode = mode == "--verify-cistern-stars";
@@ -3345,6 +3347,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : scuttle    ? (fenceRun ? Controls::scuttleRunTicks : Controls::scuttleTicks)
                  : morayAll   ? native::morayStarsTicks
                  : moray      ? (fenceRun ? Controls::morayRunTicks : Controls::morayTicks)
+                 : crusherAll ? native::crusherStarsTicks
                  : crusher    ? (fenceRun ? Controls::crusherTowerRunTicks : Controls::crusherTowerTicks)
                  : cistern    ? (fenceRun ? Controls::cisternRunTicks : Controls::cisternTicks)
                  : allStars   ? (fenceRun ? Controls::graveyardStarsRunTicks : Controls::graveyardStarsTicks)
@@ -3457,6 +3460,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : scuttle    ? (fenceRun ? Controls::scuttleRun : Controls::scuttle)
                     : morayAll   ? native::morayStars
                     : moray      ? (fenceRun ? Controls::morayRun : Controls::moray)
+                    : crusherAll ? native::crusherStars
                     : crusher    ? (fenceRun ? Controls::crusherTowerRun : Controls::crusherTower)
                     : cistern    ? (fenceRun ? Controls::cisternRun : Controls::cistern)
                     : allStars   ? (fenceRun ? Controls::graveyardStarsRun : Controls::graveyardStars)
@@ -4182,10 +4186,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.cleared() && !stage.deaths && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().crusherArena() && stage.boss.phase == TowerBoss::Gone && stage.boss.damage == 0x90);
         CHECK(stage.doors == 1 && !stage.transfers && !stage.sideExits && stage.form == Form::Small);
-        CHECK(stage.player.column() == 424 && stage.player.row() == 432 && stage.stomps == 8);
-        CHECK(stage.coins == (fenceRun ? 94u : 22u) && stage.extraLives == (fenceRun ? 8u : 0u));
-        CHECK(!stage.starCoinMask && stage.completedStars == (fenceRun ? 31u : 0u));
-        CHECK(stage.goal.timeBonus == 19150 && !stage.goal.points);
+        CHECK(stage.player.column() == 424 && stage.player.row() == 432 && stage.stomps == (crusherAll ? 7u : 8u));
+        CHECK(stage.coins == (fenceRun ? 94u : crusherAll ? 25u : 22u) && stage.extraLives == (fenceRun ? 8u : 0u));
+        CHECK(stage.starCoinMask == (crusherAll ? 7u : 0u) && stage.completedStars == (fenceRun ? 31u : 0u));
+        CHECK(stage.goal.timeBonus == (crusherAll ? 18500 : 19150) && !stage.goal.points);
     } else if (cisternStarsMode) {
         CHECK(stage.cleared() && !stage.deaths && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.form == Form::Mini && stage.starCoinMask == 7 && stage.transfers == 6);
@@ -5086,6 +5090,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-moray-stars",
     "--verify-moray-run",
     "--verify-crusher-tower",
+    "--verify-crusher-stars",
     "--verify-crusher-tower-run",
     "--verify-cistern",
     "--verify-mini-cistern",

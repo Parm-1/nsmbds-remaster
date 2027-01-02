@@ -806,6 +806,9 @@ assert mini_cistern[:1557] == cistern[:1557] and mini_cistern[3199:3429] == cist
 cistern_run = route('cistern-run')
 assert len(cistern) == 5492 and cistern_run == graveyard_run + cistern
 crusher = route('crusher-tower')
+crusher_stars = route('crusher-stars')
+assert len(crusher_stars) == 6722 and crusher_stars == route('crusher-stars', '--course', '8-9')
+assert crusher_stars[:194] == crusher[:194] and crusher_stars[4901:] == crusher[4353:-4]
 crusher_run = route('crusher-tower-run')
 assert len(crusher) == 6178 and crusher_run == cistern_run + crusher
 moray = route('moray')
@@ -1566,6 +1569,8 @@ skyway_stars = route('skyway-stars')
 assert coast_stars[:2292] == coast[:2292] and coast_stars == route('coast-stars', '--course', '3-1')
 assert skyway_stars[:750] == skyway[:750] and skyway_stars == route('skyway-stars', '--course', '3-2')
 for name, fields in (
+        ('crusher-stars', dict(player='424,432', coins='25', stomps='7', form='small', final_course='8-9',
+                               final_view='0', pipes='0', goal_points='0', time_bonus='18500')),
         ('dry-stars', dict(player='1288,464', coins='12', stomps='0', form='small', final_course='8-11',
                            final_view='0', pipes='0', goal_points='0', time_bonus='20850')),
         ('moray-stars', dict(player='632,240', coins='15', stomps='0', form='small', final_course='8-3',
@@ -1577,9 +1582,9 @@ for name, fields in (
         ('skyway-stars', dict(player='5320,480', coins='10', stomps='2', form='small', final_course='3-2',
                               final_view='0', pipes='2', goal_points='800', time_bonus='17200'))):
     is_tower_stars = name == 'tower3-stars'
-    fields.update(deaths='0', bonus_lives='0', final_area='2' if name in ('tower3-stars', 'dry-stars') else '1', cleared='1',
-                  checkpoint='0' if is_tower_stars else '1', star_mask='7', side_exits='0',
-                  doors='3' if is_tower_stars else '1' if name == 'dry-stars' else '0')
+    doors = 3 if is_tower_stars else 1 if name in ('dry-stars', 'crusher-stars') else 0
+    fields.update(deaths='0', bonus_lives='0', final_area='2' if doors else '1', cleared='1',
+                  checkpoint='0' if is_tower_stars else '1', star_mask='7', side_exits='0', doors=str(doors))
     check_course_result(name, fields)
     for key in fields:
         try:
@@ -1896,6 +1901,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (mini_battery, 0x77861a9e), (mini_scuttle, 0xce02be2c), (mini_eruption, 0x15277423), (scuttle, 0xfd9d243d), (scuttle_run, 0x3779e12d),
                        (moray_stars, 0xe9d2198a),
                        (moray, 0x84a35297), (moray_run, 0x88fe7d55),
+                       (crusher_stars, 0xb60ab043),
                        (crusher, 0x8f0a6201), (crusher_run, 0x7e8d74f3),
                        (cistern, 0x171af910), (cistern_run, 0xb1522927),
                        (graveyard, 0x7c61f97b), (graveyard_run, 0x271e5aca),

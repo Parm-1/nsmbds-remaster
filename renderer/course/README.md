@@ -502,9 +502,9 @@ The USA tests check 49 cues across four runs, including an 8,000-update loop tes
 
 ### Moving walls on Vulkan
 
-The tower and first castle reuse the same nine stone tiles and four spike strips. The [loader](stone_textures.hpp) expands them once when the first room with moving stones loads. It resolves each 4 × 4 block's palette selector and interpolation mode, rounds the final channels to RGBA8 and preserves transparent spike pixels. Each visible wall still uses up to nine quads and two spike strips.
+Moving walls share nine stone tiles. The [model loader](models.cpp) checks all rooms in the linked route for spikes and expands only the strips those walls use. Meshes keep the same four edge slots. Each used slot points to a [packed tile](stone_textures.hpp) after the nine faces. The loader resolves each 4 × 4 block's palette selector and interpolation mode, rounds the final channels to RGBA8 and preserves transparent spike pixels. Each visible wall still uses up to nine quads and two spike strips.
 
-The 13 tiles occupy 13,312 bytes starting at byte `0x72000` in the existing texture buffer. They replace 2,000 bytes of packed images, selectors and palettes. One upload covers every room in the route. The [fragment shader](../shaders/g3.frag) reads a single word per sample, with no palette lookup. In the native actor path, texture format zero and palette value `0x4001` select a 16 × 16 tile that repeats in both directions. The lava surface uses `0x4000` to clamp Y. These values apply to the translated Metal shader too.
+The bank starts at byte `0x72000` in the existing texture buffer. The standalone World 8 first tower uses 9,216 bytes with no spike strips. The World 4 frame tower uses 10,240 bytes with one strip. A route with all four directions uses 13,312 bytes. One upload covers every room in the route. The [fragment shader](../shaders/g3.frag) reads a single word per sample, with no palette lookup. In the native actor path, texture format zero and palette value `0x4001` select a 16 × 16 tile that repeats in both directions. The lava surface uses `0x4000` to clamp Y. These values apply to the translated Metal shader too.
 
 #### Tower camera during pipe launches
 
@@ -2225,9 +2225,19 @@ build/linux/course/g3_course_core_tests --benchmark-crusher-tower "$rom"
 | Replay | Start | Ticks | Unchanged frames | Coins | Extra lives | Star Coins |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `crusher-tower` | 8-9 | 6,178 | 797 | 22 | 0 | 0 |
+| `crusher-stars` | 8-9 | 6,722 | 773 | 25 | 0 | 3 |
 | `crusher-tower-run` | 1-1 | 180,982 | 16,707 | 94 | 8 | 31 |
 
-Both replays use one door, avoid the shell, land three stomps on the boss and earn a 19,150-point time bonus. The linked run keeps all 31 earlier Star Coins. Neither replay collects the tower’s three Star Coins. A separate test takes a hit and checks that the checkpoint reloads the hall without the boss or shell. A second test jumps on the incoming shell, kicks it back and checks both outcomes. The boss takes damage from a stomp while stunned or recovers after 256 ticks if the player waits. Other attack sequences and optional encounters still need comparison with the original.
+`crusher-tower` and `crusher-tower-run` skip the tower’s Star Coins and earn a 19,150-point time bonus. The linked run keeps all 31 earlier Star Coins.
+
+The [three-coin replay](crusher_stars.hpp) starts Small with an empty reserve. Jump from the left end of the moving slab to the first coin. Below the checkpoint, jump into the narrow pocket from the right for the second. Near the boss door, hit the hidden block above the left side of the doorway. Run left, jump and kick off the wall to land on that block. Jump right to the last coin, then return to the door. The route finishes without a death and earns an 18,500-point time bonus.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route crusher-stars --window-height 720
+build/linux/course/g3_course_tests --verify-crusher-stars "$rom" --scale 4 --compact
+```
+
+A separate test takes a hit and checks that the checkpoint reloads the hall without the boss or shell. A second test jumps on the incoming shell, kicks it back and checks both outcomes. The boss takes damage from a stomp while stunned or recovers after 256 ticks if the player waits. Other attack sequences and optional encounters still need comparison with the original.
 
 ### World 8-2 cistern
 

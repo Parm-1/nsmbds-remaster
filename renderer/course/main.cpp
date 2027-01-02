@@ -1,4 +1,5 @@
 #include "course_session.hpp"
+#include "crusher_stars.hpp"
 #include "door_detours.hpp"
 #include "dry_stars.hpp"
 #include "moray_stars.hpp"
@@ -277,6 +278,7 @@ constexpr Route routes[] = {
      native::morayStarsRelease, native::Reward::Mushroom},
     {"moray-run", Controls::morayRun, Controls::morayRunTicks, "1-1", 40},
     {"crusher-tower", Controls::crusherTower, Controls::crusherTowerTicks, "8-9"},
+    {"crusher-stars", native::crusherStars, native::crusherStarsTicks, "8-9"},
     {"crusher-tower-run", Controls::crusherTowerRun, Controls::crusherTowerRunTicks, "1-1", 39},
     {"cistern", Controls::cistern, Controls::cisternTicks, "8-2"},
     {"mini-cistern", native::miniCistern, native::miniCisternTicks, "8-2", 0, native::Form::Small,
@@ -412,7 +414,7 @@ struct Options {
                         "caps-run, petey, petey-run, cliff, cliff-hang, mini-cliff, cliff-run, tide, tide-clouds, tide-run, tower6, tower6-run, forest, "
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
-                        "graveyard-stars, graveyard-stars-run, cistern, mini-cistern, cistern-stars, cistern-run, crusher-tower, crusher-tower-run, "
+                        "graveyard-stars, graveyard-stars-run, cistern, mini-cistern, cistern-stars, cistern-run, crusher-tower, crusher-stars, crusher-tower-run, "
                         "sand-spin, sand-stars, swing-path, swamp-ride, swamp-secret, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, bomb-passage, bomb-stars, "
                         "deep-swamp, bomb-battery, mini-battery, mega-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, ghost-return, mini-haunt, "
                         "finger-house, "
@@ -616,7 +618,7 @@ struct Options {
                        "tower5-run|manor|manor-secret|manor-stars|manor-run|caps|caps-run|petey|petey-run|cliff|cliff-hang|mini-cliff|cliff-run|tide|tide-clouds|tide-run|tower6|"
                        "tower6-run|forest|forest-run|firebars|firebars-run|lava-tower|lava-tower-run|whirlpool|"
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
-                       "graveyard-stars|graveyard-stars-run|cistern|mini-cistern|cistern-stars|cistern-run|crusher-tower|crusher-tower-run|moray|"
+                       "graveyard-stars|graveyard-stars-run|cistern|mini-cistern|cistern-stars|cistern-run|crusher-tower|crusher-stars|crusher-tower-run|moray|"
                        "moray-stars|moray-run|scuttle|mini-scuttle|scuttle-run|dry-castle|dry-stars|dry-castle-run|balance|balance-toss|balance-run|"
                        "volcano|volcano-"
                        "run|brigade|brigade-run|eruption|mini-eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"

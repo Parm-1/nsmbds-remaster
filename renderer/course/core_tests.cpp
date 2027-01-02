@@ -1,3 +1,4 @@
+#include "crusher_stars.hpp"
 #include "door_detours.hpp"
 #include "dry_stars.hpp"
 #include "moray_stars.hpp"
@@ -2758,6 +2759,14 @@ struct Resources : g3::ActorUpload {
         size_t begin, end;
     };
     std::vector<Range> textures, palettes;
+    size_t stoneBytes() const {
+        for (auto range : textures) {
+            if (range.begin == StoneTextures::base) {
+                return range.end - range.begin;
+            }
+        }
+        return 0;
+    }
     // Linked rooms are all resident. A later upload must never overwrite
     // a color or compression selector still referenced in a different room.
     static void record(std::vector<Range> &bank, size_t offset, size_t length, size_t capacity) {
@@ -11557,6 +11566,8 @@ static Address crusherTowerRoute(const Cartridge &cart, bool linked) {
     Stage s(level);
     Resources gpu;
     Models models(cart, gpu, level);
+    // The linked route includes two spike directions in previous rooms.
+    CHECK(gpu.stoneBytes() == (StoneTextures::faces + (linked ? 2 : 0)) * sizeof(StoneTextures::Tile));
     if (linked) {
         for (unsigned t = 0; t < Controls::cisternRunTicks; ++t) {
             if (Controls::startsNextCourse(t)) {
@@ -11606,6 +11617,28 @@ static Address crusherTowerRoute(const Cartridge &cart, bool linked) {
     CHECK(!s.starCoinMask && s.completedStars == (linked ? 31u : 0u));
     CHECK(!s.goal.points && s.goal.timeBonus == 19150 && s.stomps == 8);
     return s.room().address;
+}
+
+static void crusherTowerStars(const Cartridge &cart) {
+    Level level(cart, {8, 9, 1});
+    Stage s(level);
+    const auto &hidden = level.start().terrain.cells[1296 / 16][608 / 16];
+    CHECK(hidden == 0xb3);
+    for (unsigned t = 0; t < crusherStarsTicks; ++t) {
+        s.step(crusherStars(t));
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == crusherStarsTicks));
+        CHECK(s.starCoinMask == (t < 351 ? 0u : t < 2897 ? 1u : t < 4805 ? 3u : 7u));
+        CHECK(s.atCheckpoint() == (t >= 3403));
+        if (t == 4781) {
+            // A wall kick lands on the block revealed above the door.
+            CHECK(hidden != 0xb3 && s.player.grounded && s.player.column() == 624 && s.player.row() == 1296);
+        }
+    }
+    CHECK(s.room().crusherArena() && s.doors == 1 && !s.transfers && !s.sideExits);
+    CHECK(s.boss.phase == TowerBoss::Gone && s.boss.damage == 0x90 && s.stomps == 7);
+    CHECK(s.goal.timeBonus == 18500 && s.coins == 25 && s.form == Form::Small);
+    s.restart();
+    CHECK(s.room().crusherTower() && hidden == 0xb3 && !s.starCoinMask);
 }
 
 static void crusherTowerRetry(const Cartridge &cart) {
@@ -14712,6 +14745,7 @@ static Address frameTowerRoute(const Cartridge &cart) {
     CHECK(level.areas().size() == 3 && hall.stones.size() == 12 && hall.viewId == 1);
     Resources gpu;
     Models models(cart, gpu, level);
+    CHECK(gpu.stoneBytes() == (StoneTextures::faces + 1) * sizeof(StoneTextures::Tile));
     Stage s(level);
     for (unsigned t = 1; t <= Controls::frameTowerTicks; ++t) {
         s.step(Controls::frameTower(t - 1));
@@ -15346,6 +15380,7 @@ static Address stoneTowerRoute(const Cartridge &cart) {
     Stage s(level);
     Resources gpu;
     Models models(cart, gpu, level);
+    CHECK(gpu.stoneBytes() == sizeof(StoneTextures));
     constexpr unsigned walls[] = {5, 33, 0, 37, 4};
     for (unsigned t = 1; t <= Controls::stoneTowerTicks; ++t) {
         s.step(Controls::stoneTower(t - 1));
@@ -16975,6 +17010,7 @@ static void courseCoverage(const Cartridge &cart) {
     cisternRetry(cart);
     crusherTowerRoute(cart, false);
     clears.push_back(crusherTowerRoute(cart, true));
+    crusherTowerStars(cart);
     crusherTowerRetry(cart);
     morayRoute(cart, false);
     clears.push_back(morayRoute(cart, true));

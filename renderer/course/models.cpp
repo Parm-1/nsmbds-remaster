@@ -342,7 +342,7 @@ struct Material {
 
 using StoneMaterials = std::array<Material, StoneTextures::count>;
 
-StoneMaterials loadStones(g3::ActorUpload &gpu, Bytes faces, std::array<Bytes, 4> spikes) {
+StoneMaterials loadStones(g3::ActorUpload &gpu, unsigned edges, const auto &file) {
     static_assert(WaveTexture::base + sizeof(WaveTexture) <= StoneTextures::base);
     StoneTextures pages;
     auto load = [&](Bytes file, unsigned first, unsigned count) {
@@ -371,15 +371,27 @@ StoneMaterials loadStones(g3::ActorUpload &gpu, Bytes faces, std::array<Bytes, 4
             }
         }
     };
-    load(faces, 0, StoneTextures::faces);
-    for (unsigned i = 0; i < spikes.size(); ++i) {
-        load(spikes[i], StoneTextures::faces + i, 1);
-    }
-    gpu.writeTexture(StoneTextures::base, std::as_bytes(std::span(pages.tiles)));
-    StoneMaterials materials;
-    for (unsigned i = 0; i < materials.size(); ++i) {
+    load(file(0x618), 0, StoneTextures::faces);
+    StoneMaterials materials{};
+    for (unsigned i = 0; i < StoneTextures::faces; ++i) {
         materials[i] = {StoneTextures::address(i), StoneTextures::material};
     }
+    // Keep the mesh's bottom/top/left/right slots stable. Only the
+    // backing tiles are packed, so unused strips need no file or upload.
+    using S = Course::Stone;
+    constexpr unsigned directions[] = {S::Bottom, S::Top, S::Left, S::Right};
+    constexpr unsigned files[] = {0x557, 0x558, 0x555, 0x556};
+    static_assert(std::size(directions) == std::size(files) &&
+                  StoneTextures::faces + std::size(files) == StoneTextures::count);
+    unsigned used = StoneTextures::faces;
+    for (unsigned i = 0; i < std::size(files); ++i) {
+        if (edges & directions[i]) {
+            load(file(files[i]), used, 1);
+            materials[StoneTextures::faces + i] = {StoneTextures::address(used), StoneTextures::material};
+            ++used;
+        }
+    }
+    gpu.writeTexture(StoneTextures::base, std::as_bytes(std::span(pages.tiles).first(used)));
     return materials;
 }
 
@@ -1753,7 +1765,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     bool hasPokeys = false, hasSpinies = false, cloudActors = false, pipeActors = false, chute = false, stairs = false,
          groundPlants = false;
     unsigned warpWorld = 0;
-    unsigned dunes = 0, dipDepth = 0;
+    unsigned dunes = 0, dipDepth = 0, stoneEdges = 0;
     bool hasWaveFloor = false;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool railFrames = false;
@@ -1775,6 +1787,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                 shellPrize |= !room->roulette->mini;
             }
             launches |= !room->launchers.empty();
+            // The same stone bank serves every room in the linked route.
+            for (const auto &stone : room->stones) {
+                stoneEdges |= stone.spikes;
+            }
             if (room->warp) {
                 warpWorld = room->warp->world;
             }
@@ -4508,9 +4524,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         for (auto &room : at->areas()) {
             if (!room->stones.empty()) {
                 if (!stoneMaterials[0].texture) {
-                    stoneMaterials =
-                        loadStones(gpu, cart.file(0x618),
-                                   {cart.file(0x557), cart.file(0x558), cart.file(0x555), cart.file(0x556)});
+                    stoneMaterials = loadStones(gpu, stoneEdges, [&](unsigned id) { return cart.file(id); });
                 }
                 auto &set = stoneSets.emplace_back(room.get());
                 set.poses.reserve(room->stones.size());
