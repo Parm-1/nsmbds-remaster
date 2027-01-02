@@ -725,6 +725,20 @@ cliff_run = route('cliff-run')
 assert len(cliff) == 2302 and len(cliff_run) == 122545
 assert cliff_run[:120259] == petey_run
 tide = route('tide')
+tide_clouds = route('tide-clouds')
+assert len(tide_clouds) == 8112 and tide_clouds[:1780] == tide[:1780]
+assert tide_clouds[7211:] == tide[3740:]
+cloud_exit = dict(player='2536,208', coins='30', stomps='0', deaths='0', form='small', bonus_lives='1',
+                  final_course='6-2', final_area='1', final_view='2', cleared='1', checkpoint='1', star_mask='0',
+                  total_star_coins='0', pipes='3', doors='0', side_exits='1', goal_points='1000', goal_one_up='0',
+                  seconds='0', time_bonus='17350')
+assert check_course_result('tide-clouds', cloud_exit)[-2:] == ('0', '17350')
+for field in cloud_exit:
+    try:
+        check_course_result('tide-clouds', dict(cloud_exit, **{field: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {field} for tide-clouds')
 tide_run = route('tide-run')
 assert len(tide) == 4641 and len(tide_run) == 127212
 assert tide_run[:122545] == cliff_run
@@ -1486,6 +1500,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('petey', '5-10', 5890, petey),
                                     ('cliff', '6-1', 2302, cliff),
                                     ('tide', '6-2', 4641, tide),
+                                    ('tide-clouds', '6-2', 8112, tide_clouds),
                                     ('tower6', '6-9', 4097, tower6),
                                     ('forest', '6-3', 4141, forest),
                                     ('firebars', '6-4', 5572, firebars),
@@ -1602,7 +1617,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (caps, 0x28a73df5), (caps_run, 0x7d80afab), (ice_gate, 0xdd4e7d45),
                        (petey, 0xbf67e489), (petey_run, 0x8563558d),
                        (cliff, 0x55cba55a), (cliff_run, 0xfb9d80e2),
-                       (tide, 0x1db531c4), (tide_run, 0xe2ba8fc8),
+                       (tide_clouds, 0x31b1f468), (tide, 0x1db531c4), (tide_run, 0xe2ba8fc8),
                        (tower6, 0x2bab0628), (tower6_run, 0xd51ca04b),
                        (forest, 0x98281f82), (forest_run, 0x7adef0c8),
                        (firebars, 0x7cc85bf0), (firebars_run, 0xe66f21cf),

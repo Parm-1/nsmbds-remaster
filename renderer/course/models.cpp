@@ -1875,7 +1875,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             hasBrothers |= !room->brothers.empty();
             hasThrower |= room->boomerangBro.has_value() || !room->brothers.empty();
             winterRoom |= room->snow.has_value();
-            hasFlyingCoin |= room->flyingCoin.has_value();
+            hasFlyingCoin |= room->flyingCoin.has_value() || !room->flyingRow.empty();
             hasTurntables |= !room->turntables.empty();
             hasBalloons |= !room->balloons.empty();
             hasFingers |= !room->fingers.empty();
@@ -1945,6 +1945,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                     room->groundPlants.size() + (room->hasPlantShots() ? Stage::maxPlantShots : 0) +
                     3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
                     room->turntables.size() + room->balloons.size() + room->fingers.size() + bool(room->flyingSwitch || room->flyingCoin) +
+                    std::min<std::size_t>(room->flyingRow.size(), 23) +
                     3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch) + bool(room->upperWaterSwitch));
         }
@@ -5378,6 +5379,10 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
             drawSnow(stage, view);
         } else if (stage.room().flyingCoin) {
             drawFlyingCoin(stage.snow.flying, view);
+        } else {
+            for (const auto &block : stage.flyingRow) {
+                drawFlyingCoin(block, view);
+            }
         }
         if (stage.boardMotion.active) {
             const auto &at = stage.boardMotion.body;

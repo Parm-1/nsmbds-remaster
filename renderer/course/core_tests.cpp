@@ -5,6 +5,7 @@
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
 #include "swamp_secret.hpp"
+#include "tide_clouds.hpp"
 #include "world_one_stars.hpp"
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
@@ -16340,6 +16341,52 @@ static void cloudStarsRoute(const Cartridge &cart) {
     CHECK(s.room().goal && !s.room().goal->secret && s.player.column() == 5048 && s.player.row() == 944);
 }
 
+static void tideCloudsRoute(const Cartridge &cart) {
+    for (bool fall : {false, true}) {
+        Level level(cart, {6, 2, 1});
+        auto *upper = level.destination(2, 6);
+        CHECK(upper && upper->tideClouds() && upper->lifts.size() == 1 && !upper->scrollPath.empty());
+        CHECK(upper->cloudSpans.size() == 3 && upper->entranceZones.size() == 11);
+        CHECK(upper->flyingRow.size() == 128);
+        unsigned lives = 0;
+        for (int i = 0; i < 128; ++i) {
+            auto block = upper->flyingRow[i];
+            CHECK(block.x == 520 + i * 16 && block.y == 320);
+            lives += block.life;
+        }
+        CHECK(lives == 8);
+        Stage s(level);
+        unsigned back = fall ? 2392 : 5237;
+        for (unsigned t = 0; t < tideCloudsTicks; ++t) {
+            s.step(fall && t >= 2240 ? Controls{1, true} : tideClouds(t));
+            s.dirty.clear();
+            CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == tideCloudsTicks));
+            CHECK((&s.room() == upper) == (t >= 2102 && t < back));
+            CHECK(s.flyingRow.size() <= 34);
+            if (t == 2102) {
+                CHECK(s.player.column() == 88 && s.sideExits == 1 && s.transfers == 1);
+            } else if (t == back) {
+                CHECK(s.room().tideCourse() && s.room().viewId == 1 && s.flyingRow.empty() && !s.nextFlyingBlock);
+                if (fall) {
+                    CHECK(s.player.column() == 1912 && s.sideExits == 2 && s.transfers == 1);
+                    break;
+                }
+                CHECK(s.player.column() == 2672 && s.sideExits == 1 && s.transfers == 2);
+            } else if (t == 2548) {
+                CHECK(s.coins == 23 && !s.extraLives && !s.flyingRow.empty());
+            } else if (t == 2922) {
+                CHECK(s.extraLives == 1 && s.player.grounded);
+            } else if (t == 4802) {
+                CHECK(s.nextFlyingBlock == 128 && s.flyingRow.empty() && s.player.row() == 400);
+            }
+        }
+        if (!fall) {
+            CHECK(s.atCheckpoint() && s.transfers == 3 && s.coins == 30 && s.extraLives == 1);
+            CHECK(s.goal.timeBonus == 17350 && s.goal.points == 1000);
+        }
+    }
+}
+
 static void openingVineRoute(const Cartridge &cart) {
     // Take both return zones from a fresh start. A fall at the far
     // edge skips the pipe, while the inner gap permits all three coins.
@@ -16430,6 +16477,7 @@ static void castleStarsClearRoute(const Cartridge &cart) {
 }
 
 static void courseCoverage(const Cartridge &cart) {
+    tideCloudsRoute(cart);
     openingVineRoute(cart);
     relayStarsRoute(cart, false);
     relayStarsRoute(cart, true);

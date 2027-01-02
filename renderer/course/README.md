@@ -2318,6 +2318,8 @@ Press Enter after the 6-1 time bonus or load 6-2 directly. Hold Right while stan
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 6-2 --window-height 720 --scale 4
 build/linux/course/g3_course --rom "$rom" --play --headless --route tide --frames 4641 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route tide-clouds --frames 8112 --skip-unchanged
+build/linux/course/g3_course_tests --verify-tide-clouds "$rom" --scale 4 --compact
 build/linux/course/g3_course --rom "$rom" --play --headless --route tide-run --frames 127212 --skip-unchanged
 build/linux/course/g3_course_tests --verify-tide "$rom" --scale 4 --compact
 build/linux/course/g3_course_core_tests --benchmark-tide "$rom"
@@ -2326,13 +2328,18 @@ build/linux/course/g3_course_core_tests --benchmark-tide "$rom"
 | Replay | Form entering 6-2 | Course ticks | Total ticks | Coins at exit | Time bonus |
 |---|---|---:|---:|---:|---:|
 | `tide` | Small | 4,641 | 4,641 | 28 | 20,800 |
+| `tide-clouds` | Small | 8,112 | 8,112 | 30 | 17,350 |
 | `tide-run` | Super | 4,667 | 127,212 | 90 | 20,750 |
 
-Both routes pass the checkpoint, use two side pipes and clear the normal flag without a death. The linked run retains six extra lives and 22 Star Coins. Neither route collects a Star Coin in 6-2.
+All three routes pass the checkpoint, use both side pipes and clear the normal flag without a death. The linked run retains six extra lives and 22 Star Coins. The replays skip the three Star Coins in 6-2.
+
+For the [cloud detour](tide_clouds.hpp), hold Down on the **first vertical launcher**. The [entrance collider](../../src/ov054/entrance_collider.cpp) waits longer during a pipe launch. Land on the moving lift, jump under a winged block and turn back to catch the falling 1-Up. Near the end, step left off the lift onto the green pipe and press Down. Falling through the cloud gap instead sends you back to the water before the checkpoint. The controller tests exercise both returns.
+
+The cartridge places 120 coin blocks and eight 1-Up blocks along the scrolling path. The loader orders the row once by horizontal position. The one-way camera lets the [simulation](snow.cpp) activate blocks as they approach and retire them behind the player. The renderer reuses the [flying block](../../src/ov054/flying_block.cpp) poses from the other courses.
 
 The [water simulation](sewer.cpp) follows [Surface::AdvanceWave](../../src/ov054/surface.cpp). Each view starts its own cycle. The middle view moves the surface by eight tiles. Swimming and rendering share the fixed-point height, with a two-pixel offset for the visible crest. The [loader](port.py) reads the launch parameters from [CarryingSegmentChain](../../src/ov010/carrying_segment_chain.cpp). The [renderer](models.cpp) prepares the bend angles once and reflects the same meshes for leftward shots.
 
-The tests cover the normal path. The optional upper room, flying blocks, map-dependent encounters, other launcher trajectories, collectible routes and frame-by-frame DS comparisons still need work.
+Map-dependent encounters, the remaining launcher trajectories, Star Coin routes and frame-by-frame DS comparisons still need work.
 
 ### World 6-A sand tornadoes
 

@@ -10,6 +10,7 @@
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
 #include "swamp_secret.hpp"
+#include "tide_clouds.hpp"
 #include "world_one_stars.hpp"
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
@@ -151,6 +152,7 @@ constexpr Route routes[] = {
     {"cliff", Controls::cliff, Controls::cliffTicks, "6-1"},
     {"cliff-run", Controls::cliffRun, Controls::cliffRunTicks, "1-1", 28},
     {"tide", Controls::tide, Controls::tideTicks, "6-2"},
+    {"tide-clouds", native::tideClouds, native::tideCloudsTicks, "6-2"},
     {"tide-run", Controls::tideRun, Controls::tideRunTicks, "1-1", 29},
     {"tower6", Controls::tower6, Controls::tower6Ticks, "6-9"},
     {"tower6-run", Controls::tower6Run, Controls::tower6RunTicks, "1-1", 30},
@@ -354,7 +356,7 @@ struct Options {
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
                         "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, skipper, skipper-run, snow, "
                         "snow-run, frost, frost-secret, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-secret, manor-stars, manor-run, caps, "
-                        "caps-run, petey, petey-run, cliff, cliff-run, tide, tide-run, tower6, tower6-run, forest, "
+                        "caps-run, petey, petey-run, cliff, cliff-run, tide, tide-clouds, tide-run, tower6, tower6-run, forest, "
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
@@ -558,7 +560,7 @@ struct Options {
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
                        "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-secret|frost-run|glide|glide-run|tower5|"
-                       "tower5-run|manor|manor-secret|manor-stars|manor-run|caps|caps-run|petey|petey-run|cliff|cliff-run|tide|tide-run|tower6|"
+                       "tower5-run|manor|manor-secret|manor-stars|manor-run|caps|caps-run|petey|petey-run|cliff|cliff-run|tide|tide-clouds|tide-run|tower6|"
                        "tower6-run|forest|forest-run|firebars|firebars-run|lava-tower|lava-tower-run|whirlpool|"
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"

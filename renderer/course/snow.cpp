@@ -237,8 +237,17 @@ void Stage::advanceBlocks(const Body &before, int view, bool diving) {
             contact(b.x, b.x, b.y - 16 * unit, b.y - 16 * unit, b.y, b.y, f.rider, true);
         }
     }
+    using Flying = Snowfield::FlyingCoin;
+    auto stepBlock = [&](Flying &f) {
+        auto &b = f.body;
+        int x = b.x, y = b.y;
+        f.advance();
+        if (contact(b.x, x, b.y - 15 * unit, y - 15 * unit, b.y, y, f.rider, true) && f.phase == Flying::Flight) {
+            f.strike(f.rider);
+            items.push_back({{b.x, b.y - (f.rider ? 0 : 3 * unit), 0, -0x3000}, f.life ? Reward::Life : Reward::Coin, 0});
+        }
+    };
     if (course->flyingCoin) {
-        using Flying = Snowfield::FlyingCoin;
         auto &f = snow.flying;
         auto &b = f.body;
         auto at = *course->flyingCoin;
@@ -254,12 +263,23 @@ void Stage::advanceBlocks(const Body &before, int view, bool diving) {
         if (f.phase == Flying::Flight && b.column() < view - 256 && at.x < view - 24) {
             f = {};
         } else if (f.phase != Flying::Waiting) {
-            int x = b.x, y = b.y;
-            f.advance();
-            if (contact(b.x, x, b.y - 15 * unit, y - 15 * unit, b.y, y, f.rider, true) && f.phase == Flying::Flight) {
-                f.strike(f.rider);
-                items.push_back({{b.x, b.y - (f.rider ? 0 : 3 * unit), 0, -0x3000}, Reward::Coin, 0});
-            }
+            stepBlock(f);
+        }
+    } else if (!course->flyingRow.empty()) {
+        // Unlike the reversing blocks, these fly left continuously.
+        // A struck block stops moving, so removal cannot assume X order.
+        std::erase_if(flyingRow, [view](const Flying &f) { return f.body.column() < view - 256; });
+        const auto &row = course->flyingRow;
+        while (nextFlyingBlock < row.size() && row[nextFlyingBlock].x <= view + 280) {
+            const auto &at = row[nextFlyingBlock++];
+            auto &f = flyingRow.emplace_back();
+            f.phase = Flying::Flight;
+            f.body = {at.x * unit, at.y * unit, -0xa00, 0};
+            f.base = f.body.y;
+            f.life = at.life;
+        }
+        for (auto &f : flyingRow) {
+            stepBlock(f);
         }
     }
     auto grow = [&](Course::Spawn at, Snowfield::Growing &g) {

@@ -11,6 +11,7 @@
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
 #include "swamp_secret.hpp"
+#include "tide_clouds.hpp"
 #include "world_one_stars.hpp"
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
@@ -2976,7 +2977,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool firebars = mode == "--verify-firebars" || mode == "--verify-firebars-run";
     bool forest = mode == "--verify-forest" || mode == "--verify-forest-run";
     bool tower6 = mode == "--verify-tower6" || mode == "--verify-tower6-run";
-    bool tide = mode == "--verify-tide" || mode == "--verify-tide-run";
+    bool tideCloudsMode = mode == "--verify-tide-clouds";
+    bool tide = tideCloudsMode || mode == "--verify-tide" || mode == "--verify-tide-run";
     bool cliff = mode == "--verify-cliff" || mode == "--verify-cliff-run";
     bool petey = mode == "--verify-petey" || mode == "--verify-petey-run";
     bool iceGate = mode == "--verify-ice-gate";
@@ -3501,6 +3503,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (towerPassageMode) {
         ticks = shellPassageMode ? shellPassageTicks : towerPassageTicks;
         controls = shellPassageMode ? shellPassage : towerPassage;
+    } else if (tideCloudsMode) {
+        ticks = tideCloudsTicks;
+        controls = tideClouds;
     } else if (firstVine) {
         ticks = openingVineTicks;
         controls = openingVine;
@@ -4115,6 +4120,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.form == (fenceRun ? Form::Super : Form::Small) && stage.stomps == 3);
         CHECK(stage.coins == (fenceRun ? 5u : 12u) && stage.completedStars == (fenceRun ? 22u : 0u));
         CHECK(!stage.starCoinMask && !stage.remainingFixed() && stage.goal.timeBonus == (fenceRun ? 21350 : 21850));
+    } else if (tideCloudsMode) {
+        CHECK(stage.room().tideCourse() && stage.cleared() && !stage.deaths && stage.atCheckpoint());
+        CHECK(stage.player.column() == 2536 && stage.player.row() == 208 && stage.transfers == 3);
+        CHECK(stage.sideExits == 1 && stage.form == Form::Small && stage.coins == 30 && stage.extraLives == 1);
+        CHECK(!stage.starCoinMask && !stage.remainingFixed() && stage.goal.timeBonus == 17350);
     } else if (tide) {
         CHECK(stage.room().tideCourse() && stage.cleared() && !stage.deaths && stage.atCheckpoint());
         CHECK(stage.player.column() == 2536 && stage.player.row() == 208 && stage.transfers == 2);
@@ -4910,6 +4920,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-tower6",
     "--verify-tower6-run",
     "--verify-tide",
+    "--verify-tide-clouds",
     "--verify-tide-run",
     "--verify-cliff",
     "--verify-cliff-run",

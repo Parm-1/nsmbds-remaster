@@ -46,7 +46,7 @@ Press Enter after 5-4 or start [World 5 Castle](renderer/course/README.md#world-
 
 Press Enter after the castle to reach [World 6-1](renderer/course/README.md#world-6-1-cliff-ledges), or start with `--play --course 6-1`. Press Up to climb from a hanging ledge and Down to lower yourself. Use `--route cliff --frames 2302` for this level or `--route cliff-run --frames 122545` for the first 29 clears.
 
-[World 6-2](renderer/course/README.md#world-6-2-tides-and-pipe-launchers) follows the cliff. Start with `--play --course 6-2` or press Enter after the 6-1 time bonus. Swim through the flooded passages and press Down on the second launcher to cross the high wall. Use `--route tide --frames 4641` for this course or `--route tide-run --frames 127212` for the first 30 clears.
+[World 6-2](renderer/course/README.md#world-6-2-tides-and-pipe-launchers) follows the cliff. Start with `--play --course 6-2` or press Enter after the 6-1 time bonus. Swim through the flooded passages and press Down on the second launcher to cross the high wall. For the cloud room, press Down on the first vertical launcher instead. Ride the moving lift, jump into the winged blocks and take the pipe back to the water. Use `--play --route tide-clouds` to replay that detour, `--route tide --frames 4641` for this course or `--route tide-run --frames 127212` for the first 30 clears.
 
 The [first World 6 Tower](renderer/course/README.md#world-6-first-tower) is slot `6-9`. Press Enter after 6-2 or use `--play --course 6-9`. Climb between the moving spikes, press Up at the doors and defeat Bowser Jr. on a tilting platform. Replay this tower with `--route tower6 --frames 4097` or the first 31 clears with `--route tower6-run --frames 131747`.
 
@@ -90,7 +90,7 @@ To play the tower, use `--play --course 3-8`. Launch from the middle pipe, hold 
 
 In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The route collects four coins and takes the overhead pipe back to dry land. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
 
-The loader reads all 176 areas across eight worlds. A course can contain several areas, and a clear verifies one path through it. Later worlds, alternate exits, some enemy interactions, menus, map animation, sound, DS save compatibility and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
+Starting each course in area 1 now loads all 268 views across 176 areas in eight worlds. Native tests have stepped the player in 246 views across 164 areas. A course can contain several areas, and a clear verifies one path through it. Later worlds, alternate exits, some enemy interactions, menus, map animation, sound, DS save compatibility and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
 
 ### Required ROM
 
@@ -295,6 +295,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`cliff`](renderer/course/README.md#world-6-1-cliff-ledges) | World 6-1 through the rotating cannons to the flag | 2,302 |
 | [`cliff-run`](renderer/course/README.md#world-6-1-cliff-ledges) | World 1-1 through 29 native clears | 122,545 |
 | [`tide`](renderer/course/README.md#world-6-2-tides-and-pipe-launchers) | World 6-2 through the flooded passages and angled launcher | 4,641 |
+| [`tide-clouds`](renderer/course/README.md#world-6-2-tides-and-pipe-launchers) | World 6-2 through the cloud room with a coin and a 1-Up from flying blocks | 8,112 |
 | [`tide-run`](renderer/course/README.md#world-6-2-tides-and-pipe-launchers) | World 1-1 through 30 native clears | 127,212 |
 | [`tower6`](renderer/course/README.md#world-6-first-tower) | First World 6 Tower through Bowser Jr. | 4,097 |
 | [`tower6-run`](renderer/course/README.md#world-6-first-tower) | World 1-1 through 31 native clears | 131,747 |

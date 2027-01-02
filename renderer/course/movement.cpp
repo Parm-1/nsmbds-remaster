@@ -790,6 +790,13 @@ void Stage::place(const Course::Entrance *entry) {
     miniSurfaceTicks = 0;
     waterRise = sewerRiseStep = 0;
     growingBlocks.assign(course->growingBlocks.size(), {});
+    nextFlyingBlock = 0;
+    flyingRow.clear();
+    if (!course->flyingRow.empty()) {
+        // A block enters at +280 and retires at -256. The scroll is
+        // one-way and blocks only travel left, one spawn per tile.
+        flyingRow.reserve(1 + (280 + 256) / 16);
+    }
     barrels.clear();
     barrels.reserve(course->barrelCenters.size());
     for (int x : course->barrelCenters) {
@@ -1027,7 +1034,7 @@ void Stage::place(const Course::Entrance *entry) {
         (!ropes.empty() ? hasRope : noPlatforms) | (!course->lifts.empty() ? hasLift : noPlatforms) |
         (!wheels.empty() ? hasWheel : noPlatforms) | (!squares.empty() ? hasSquareLift : noPlatforms) |
         (!hoppers.empty() ? hasBlockhopper : noPlatforms) | (!course->pulses.empty() ? hasPulse : noPlatforms) |
-        (course->snow ? hasSnow : course->flyingCoin ? hasFlyingCoin : noPlatforms) |
+        (course->snow ? hasSnow : (course->flyingCoin || !course->flyingRow.empty()) ? hasFlyingCoin : noPlatforms) |
         (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) |
         (course->tiltPlatform ? hasTilt : noPlatforms) | (!islets.empty() ? hasIslets : noPlatforms) |
         (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
@@ -1083,7 +1090,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.mechanisms = (!course->snake.cells.empty() ? SnakeBlocks : 0u) |
                            (!chainChomps.empty() ? ChainPosts : 0u) | (!firebars.empty() ? Firebars : 0u) |
                            (!burners.empty() ? Burners : 0u) |
-                           (course->snow || course->flyingCoin || course->shaftLift || course->shiftingShaft() ||
+                           (course->snow || course->flyingCoin || !course->flyingRow.empty() || course->shaftLift || course->shiftingShaft() ||
                                     course->jumpBoard ||
                                     !squares.empty() || roomRules.chains
                                 ? SnowAndLifts
@@ -1156,7 +1163,8 @@ void Stage::place(const Course::Entrance *entry) {
         cameraLead -= unit / 2;
         entranceStep = false;
     }
-    if ((course->liftTower() || course->mushroomRun() || course->switchbackCourse()) && !course->scrollPath.empty()) {
+    if ((course->liftTower() || course->mushroomRun() || course->switchbackCourse() || course->tideClouds()) &&
+        !course->scrollPath.empty()) {
         if (course->retrySegment && entry && course->checkpoint && entry->id == course->checkpoint->entry) {
             scroll.segment = course->retrySegment;
         }
@@ -2705,7 +2713,11 @@ bool Stage::enterZone() {
             transit.destination = target;
             transit.exit = target->find(zone.entry);
             transit.sideExit = true;
-            transit.wait = transit.sideDelay() + (zone.immediate ? 0 : 9);
+            // EntranceCollider condition 3 ignores the immediate bit.
+            // Its timer starts at 88 during shoot flight or 10 otherwise
+            // and transfers on the update that reaches one.
+            unsigned delay = zone.timedShot ? (cannon.phase == Cannon::Launch ? 87u : 9u) : zone.immediate ? 0u : 9u;
+            transit.wait = transit.sideDelay() + delay;
             player.vx = player.vy = 0;
             return true;
         }

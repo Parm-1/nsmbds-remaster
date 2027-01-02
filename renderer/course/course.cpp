@@ -927,6 +927,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.fingers.clear();
     c.flyingSwitch.reset();
     c.flyingCoin.reset();
+    c.flyingRow.clear();
     unsigned doorEvent = 0;
     unsigned placed = 0;
     for (size_t i = 0; i < c.objects; ++i) {
@@ -991,7 +992,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // The hidden vine in 1-1 enables climbing only after the block
         // is hit. Its overhead destination still needs to load at startup.
         if (((address.world == 8 && address.course == 1) || c.volcanoShaft() || c.hasVine() || c.tornadoCourse() ||
-             c.springBonus() || (c.openingCourse() && address.area == 1)) &&
+             c.springBonus() || (c.openingCourse() && address.area == 1) || c.tideClouds() ||
+             (c.tideCourse() && c.viewId == 1)) &&
             word(entry, 0) == 0x9b && !word(entry, 6)) {
             auto param = dword(entry, 8);
             unsigned target = (param >> 20) & 15;
@@ -1003,7 +1005,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             if (drop || (address.area == 1 && target == 2 && bottom <= c.top) ||
                 (address.area == 2 && target == 1 && y >= c.top + c.height)) {
                 c.entranceZones.push_back({x, y, right, bottom, target, param & 15, bool(param & 0xf000000),
-                                           ((param >> 16) & 3) == 1, drop || target == 1});
+                                           ((param >> 16) & 3) == 1, drop || target == 1,
+                                           ((param >> 16) & 3) == 3});
             }
             continue;
         }
@@ -1037,6 +1040,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0x122 && c.skySpin() && !word(entry, 6) && dword(entry, 8) == 0x2000 &&
             x >= c.left && x < c.left + c.width && y >= c.top && y < c.top + c.height) {
             c.flyingCoin = {{x + 8, y + 16}, true};
+        }
+        if (kind == 0x122 && c.tideClouds() && !word(entry, 6) && (dword(entry, 8) == 0 || dword(entry, 8) == 3)) {
+            // FlyingBlock kind 0 gives a coin, kind 3 gives a 1-Up.
+            c.flyingRow.push_back({{x + 8, y + 16}, dword(entry, 8) == 3});
+            continue;
         }
         if (c.turntableHouse()) {
             if (x < c.left || x >= c.left + c.width || y < c.top || y >= c.top + c.height) {
@@ -1094,7 +1102,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // CloudPlatform's first control point lies eight pixels left of
         // the sprite. The wide landing cloud begins outside the view.
-        if (kind == 0x143 && (c.vineRoom() || c.railClouds() || c.switchbackCourse() || c.treetopBonus()) &&
+        if (kind == 0x143 && (c.vineRoom() || c.railClouds() || c.switchbackCourse() || c.treetopBonus() || c.tideClouds()) &&
             !word(entry, 6) && dword(entry, 8) <= 15) {
             unsigned spans = 4 + 2 * dword(entry, 8);
             if (y >= c.top && y < c.top + c.height && x - 8 < c.left + c.width && x + int(spans) * 16 + 4 > c.left) {
@@ -1683,7 +1691,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.retrySegment = entry[11];
         }
         if (kind == 0xda && !word(entry, 6) &&
-            (((c.skyLiftCourse() || c.mushroomRun() || c.switchbackCourse()) && dword(entry, 8) == 0x20101) ||
+            (((c.skyLiftCourse() || c.mushroomRun() || c.switchbackCourse() || c.tideClouds()) &&
+              dword(entry, 8) == 0x20101) ||
              (c.liftTower() && dword(entry, 8) == 0x20000) || (c.eelCourse() && dword(entry, 8) == 0x20100))) {
             // StartPathScroll selects a path by ID. Block 9 contains
             // progress markers, while blocks 10 and 12 drive the camera.
@@ -2033,7 +2042,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             kind == 0x44 && ((c.brothersCourse() && (dword(entry, 8) == 0x802 || dword(entry, 8) == 0x804)) ||
                              (c.ghostHouse() && dword(entry, 8) == 0xc03) ||
                              (c.firebarCourse() && (dword(entry, 8) & ~0x10f00u) == 0x1000003));
-        if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() || c.switchbackCourse() ||
+        if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() || c.switchbackCourse() || c.tideClouds() ||
              ((c.tideCourse() || c.volcanoShaft() || c.tornadoBonus()) && kind == 0x25) || hallLift) &&
             !word(entry, 6)) {
             unsigned param = dword(entry, 8);
@@ -2044,7 +2053,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.boomerangBro = {x + 8, y + 16};
             } else if (kind == 0x88 || (kind == 0x25 && !param)) {
                 c.spiked.push_back({x + 8, y + 16, kind == 0x25 ? 1 : int(param & 7) + 2});
-            } else if (kind == 0x4e && c.skyLiftCourse() && (param & ~0x300000fu) == 0x20000) {
+            } else if (kind == 0x4e && (c.skyLiftCourse() || c.tideClouds()) && (param & ~0x300000fu) == 0x20000) {
                 // RiderStartedQuad is placed at its centre, unlike the reciprocating lifts.
                 int width = std::max(2, int(param & 15) + 1) * 16;
                 int speed = 0x1000 >> std::min(2u, param >> 24);
@@ -2624,6 +2633,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // a strike, even when no vine exists at the entrance.
     static_assert(gTileFlagsBelow100[0x48] == 0x50008 && gTileFlagsBelow100[0x56] == 0x100006 &&
                   gTileFlagsBelow100[0xb4] == 0x20040034);
+    if (!c.flyingRow.empty()) {
+        std::ranges::sort(c.flyingRow, {}, &Course::FlyingBlock::x);
+    }
     c.vineBlock = !c.climbingTower() && (writer.used[0x48] || writer.used[0x56] || writer.used[0xb4]);
     // ContentBlock::CreateTripleEmittersAndObject creates a JumpStep
     // above the spent block. Reserve its model before the first hit.

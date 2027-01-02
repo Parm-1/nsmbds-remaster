@@ -94,6 +94,9 @@ struct Course {
     bool tideCourse() const {
         return address.world == 6 && address.course == 2 && address.area == 1;
     }
+    bool tideClouds() const {
+        return address.world == 6 && address.course == 2 && address.area == 2;
+    }
     bool pipeForest() const {
         return address.world == 6 && address.course == 3;
     }
@@ -443,6 +446,7 @@ struct Course {
         int left, top, right, bottom;
         unsigned area, entry;
         bool immediate, climbing, standing;
+        bool timedShot = false;
     };
     std::vector<EntranceZone> entranceZones;
     struct SideExit {
@@ -508,6 +512,11 @@ struct Course {
         bool stationary;
     };
     std::optional<FlyingCoin> flyingCoin;
+    struct FlyingBlock : Spawn {
+        bool life;
+    };
+    // Ordered by spawn X for the one-way camera in the 6-2 cloud room.
+    std::vector<FlyingBlock> flyingRow;
     std::vector<std::array<std::uint16_t, 6>> doorBackgrounds;
     // Indices into entrances, in cartridge order. The rest are still
     // needed for arrivals, including doors that lead to another view.

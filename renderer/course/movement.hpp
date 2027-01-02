@@ -5506,7 +5506,7 @@ struct Snowfield {
         Body body;
         int base = 0;
         unsigned wave = 0, hold = 0, animation = 0;
-        bool rider = false;
+        bool rider = false, life = false;
         void advance();
         void strike(bool fromAbove);
     } flying;
@@ -6791,6 +6791,8 @@ public:
     };
     std::vector<Barrel> barrels;
     std::vector<Snowfield::Growing> growingBlocks;
+    std::vector<Snowfield::FlyingCoin> flyingRow;
+    std::size_t nextFlyingBlock = 0;
     void advanceBarrels(const Body &before);
     struct Tide {
         enum Phase : unsigned char { Cycle, Move, Damp, Hold } phase = Cycle;
