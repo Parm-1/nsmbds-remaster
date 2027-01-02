@@ -140,6 +140,8 @@ Each of the eight World 1 courses with Star Coins now has a tested three-coin cl
 
 Watch [World 1-5’s bonus room](renderer/course/README.md#world-1-5-spring-bonus) with `--play --route sky-stars`. The replay uses the pulley lifts to reach the ceiling pipe and returns to the main course with all three Star Coins.
 
+Use `--play --route oasis-stars` to watch a [three-Star-Coin clear of World 2-4](renderer/course/README.md#world-2-4-underwater-room). Small Mario swims through the underwater room, returns for the second Star Coin and takes the normal flag to the World 2 Tower.
+
 Use `--play --route mini-oasis` to watch the [World 2-4 secret exit](renderer/course/README.md#world-2-4-secret-exit). This practice replay starts in Mini form, runs left across the water and takes the short pipe to the red flag. That exit leads to World 2-6.
 
 [Revisiting a course](renderer/course/README.md#revisiting-a-course) shows a different model for Star Coins you already earned. They count once, even if you follow the World 7 loop or press Home after a clear.

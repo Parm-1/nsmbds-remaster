@@ -607,6 +607,18 @@ for field in secret:
     else:
         raise AssertionError(f'Accepted incorrect {field} for mini-oasis')
 oasis = route('oasis')
+oasis_stars = route('oasis-stars')
+assert oasis_stars[:381] == oasis[:381] and oasis_stars[5067:] == oasis[2661:]
+oasis_exit = dict(secret, player='4696,480', coins='4', stomps='4', form='small', final_view='0',
+                  checkpoint='1', star_mask='7', pipes='2', goal_points='400', time_bonus='14550')
+assert check_course_result('oasis-stars', oasis_exit)[-2:] == ('0', '14550')
+for field in oasis_exit:
+    try:
+        check_course_result('oasis-stars', dict(oasis_exit, **{field: 'wrong'}))
+    except SystemExit as error:
+        assert 'World 2-4 three-coin' in str(error)
+    else:
+        raise AssertionError(f'Accepted incorrect {field} for oasis-stars')
 oasis_run = route('oasis-run')
 assert oasis_run == drain_run + oasis and len(oasis_run) == 36324
 wheels = route('wheels')
@@ -1540,6 +1552,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('flood', '2-3', 3424, flood),
                                     ('drain', '2-3', 5305, drain),
                                     ('oasis', '2-4', 3382, oasis),
+                                    ('oasis-stars', '2-4', 5788, oasis_stars),
                                     ('wheel-bonus', '2-8', 5466, wheel_bonus),
                                     ('wheels', '2-8', 4575, wheels),
                                     ('blocks', '2-5', 2247, blocks),
@@ -1661,7 +1674,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (sewer, 0xf55ae1a2), (sewer_run, 0xd9bddb81),
                        (flood, 0xf807cf66), (flood_run, 0x9ed04601),
                        (drain, 0x221f8463), (drain_secret, 0x401b57a3), (drain_run, 0xb4875442),
-                       (mini_oasis, 0xc7c9b57e), (oasis, 0xdd1c386d), (oasis_run, 0xc66b9606),
+                       (mini_oasis, 0xc7c9b57e), (oasis, 0xdd1c386d), (oasis_stars, 0x452f6ca4), (oasis_run, 0xc66b9606),
                        (wheel_bonus, 0x1652a07c),
                        (wheels, 0x7dfa1d8e), (wheels_run, 0x16256707),
                        (blocks, 0x54002e02), (blocks_run, 0x6484ec4c),

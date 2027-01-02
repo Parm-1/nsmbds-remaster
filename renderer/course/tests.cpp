@@ -2,6 +2,7 @@
 #include "course_session.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "oasis_stars.hpp"
 #include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "mini_haunt.hpp"
@@ -3078,7 +3079,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool wheels = wheelBonusMode || mode == "--verify-wheels";
     bool wheelsRun = mode == "--verify-wheels-run";
     bool tinyOasis = mode == "--verify-mini-oasis";
-    bool oasis = tinyOasis || mode == "--verify-oasis";
+    bool starsOasis = mode == "--verify-oasis-stars";
+    bool oasis = starsOasis || tinyOasis || mode == "--verify-oasis";
     bool oasisRun = mode == "--verify-oasis-run";
     bool drainSecretMode = mode == "--verify-drain-secret";
     bool drain = mode == "--verify-drain";
@@ -3666,6 +3668,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (frostSecretMode) {
         ticks = frostSecretTicks;
         controls = frostSecret;
+    } else if (starsOasis) {
+        ticks = oasisStarsTicks;
+        controls = oasisStars;
     } else if (tinyOasis) {
         ticks = miniOasisTicks;
         controls = miniOasis;
@@ -4496,6 +4501,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.transfers == 1 && stage.room().viewId == 1 && !stage.deaths && stage.goal.points == 800);
         auto next = stage.nextAddress();
         CHECK(next && next->world == 2 && next->course == 6);
+    } else if (starsOasis) {
+        CHECK(stage.cleared() && !stage.alternateExit() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.transfers == 2 && stage.room().address.area == 1 && stage.room().viewId == 0);
+        CHECK(stage.starCoinMask == 7 && stage.totalStars() == 3 && stage.coins == 4 && stage.stomps == 4);
+        CHECK(stage.goal.points == 400 && stage.goal.timeBonus == 14550 && stage.ticks == 5326);
+        CHECK(stage.player.column() == 4696 && stage.player.row() == 480 && stage.form == Form::Small);
     } else if (oasis || oasisRun) {
         CHECK(stage.room().duneCourse() && stage.cleared() && stage.atCheckpoint() && !stage.transfers);
         CHECK(stage.goal.points == 400 && stage.goal.timeBonus == 16750 && !stage.seconds() && stage.ticks == 3381);
@@ -4817,6 +4828,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-drain-run",
     "--verify-mini-oasis",
     "--verify-oasis",
+    "--verify-oasis-stars",
     "--verify-oasis-run",
     "--verify-wheel-bonus",
     "--verify-wheels",

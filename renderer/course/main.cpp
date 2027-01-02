@@ -2,6 +2,7 @@
 #include "progress.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "oasis_stars.hpp"
 #include "coin_passages.hpp"
 #include "sky_stars.hpp"
 #include "mini_haunt.hpp"
@@ -97,6 +98,7 @@ constexpr Route routes[] = {
     {"drain-secret", native::drainSecret, native::drainSecretTicks, "2-3"},
     {"drain-run", Controls::drainRun, Controls::drainRunTicks, "1-1", 9},
     {"mini-oasis", native::miniOasis, native::miniOasisTicks, "2-4", 0, native::Form::Mini},
+    {"oasis-stars", native::oasisStars, native::oasisStarsTicks, "2-4"},
     {"oasis", Controls::oasis, Controls::oasisTicks, "2-4"},
     {"oasis-run", Controls::oasisRun, Controls::oasisRunTicks, "1-1", 10},
     {"wheel-bonus", native::wheelBonus, native::wheelBonusTicks, "2-8"},
@@ -364,7 +366,7 @@ struct Options {
                         "finish, fire, stars, opening-vine, relay, relay-secret, relay-stars, relay-bonus, canopy, summit, tower, ascent, vault, spire, "
                         "walls, tower-passage, shell-passage, duel, ridge, ridge-stars, sky, sky-stars, castle, castle-clear, hall, bridge, "
                         "castle-stars, castle-stars-clear, desert, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
-                        "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, mini-oasis, "
+                        "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, oasis-stars, mini-oasis, "
                         "oasis-run, wheels, wheel-bonus, wheels-run, blocks, blocks-run, drift, drift-run, "
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-pipe, mini-castle, "
                         "mummy-run, shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
@@ -569,7 +571,7 @@ struct Options {
                        "tower|ascent|vault|"
                        "spire|walls|tower-passage|shell-passage|duel|ridge|ridge-stars|sky|sky-stars|castle|castle-clear|hall|bridge|castle-stars|castle-stars-clear|"
                        "desert|dunes|cloud|cloud-stars|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-secret|drain-run|"
-                       "oasis|mini-oasis|oasis-run|"
+                       "oasis|oasis-stars|mini-oasis|oasis-run|"
                        "wheels|wheel-bonus|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mini-pipe|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|"
                        "coast|coast-run|"

@@ -1539,6 +1539,35 @@ The cartridge test checks the linked route against USA frames 48,354–51,735 in
 
 Vulkan draws a flat sand surface and its fill with two quads. Once a switch moves the surface, the same textures feed a resident strip mesh. The vertex shader scales the rise at each point using one height parameter per hill. The simulation uses the same [surface profile](../../src/ov097/suna_surface.cpp) for the player's feet. All four pipe orientations share the same plant meshes. Winged sprites are assembled from the cartridge once at load time.
 
+### World 2-4 underwater room
+
+The [`oasis-stars` replay](oasis_stars.hpp) starts at the regular entrance as Small Mario. It collects all three Star Coins in a single visit. The submerged room connects two parts of the main area. The second Star Coin is back in the main area, left of the return pipe.
+
+1. Run underneath the first low roof and wall jump twice up the narrow shaft. Wait for the plant to retreat, drop down and climb back over the roof from the left.
+2. Swim right below the wall. Paddle over the tall pipe, settle on the next opening and hold Down. In the second area, stay below the low ceiling and swim up the right shaft while holding Up.
+3. From the return pipe, go left and jump over the step. Collect the second Star Coin at the far end. Run right again, turn on the raised step and chain three jumps to the left. Land on the platform above the tunnel and turn right toward the checkpoint.
+4. Raise the sand hills as on the ordinary route. Land between the two rows of bricks, jump for the last Star Coin and finish at the normal flag.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route oasis-stars --window-height 1080 --scale 4
+build/linux/course/g3_course_tests --verify-oasis-stars "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom "$rom" --route oasis-stars --scale 1 --compare-redraw --runs 3
+```
+
+The [progress test](selector_tests.cpp) checks the following zero-based updates using ordinary controls. The [Vulkan test](tests.cpp) compares incremental rendering with full redraws.
+
+| Event | Update |
+| --- | ---: |
+| First Star Coin | 546 |
+| Enter area 2 | 2,358 |
+| Return to area 1 | 3,214 |
+| Second Star Coin | 3,586 |
+| Checkpoint | 4,635 |
+| Third Star Coin | 4,951 |
+| Normal clear | 5,787 |
+
+After 5,788 updates the player has four regular coins, four stomps, no deaths, 400 flag points and a 14,550 time bonus. Native progress saves all three Star Coins and selects the World 2 Tower (slot `2-8`). The route has no matching DS capture yet. The original `oasis` and `oasis-run` comparisons above still use their original inputs.
+
 ### World 2-4 secret exit
 
 Enter in Mini form. Cross the first two gaps, bounce high over the first pipe plant and run to the high wall. Wait for the plants below to retreat. Turn left just long enough to drop into the gap, then steer right down the steps. Reverse before reaching the water. Keep holding Left and Run across the surface to enter the short pipe. Jump right over the pipe in the next room and jump again for the red flag. The normal flag leads to the Tower. The red flag leads to World 2-6.

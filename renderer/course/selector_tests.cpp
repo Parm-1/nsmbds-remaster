@@ -2,6 +2,7 @@
 #include "selector.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "oasis_stars.hpp"
 #include "mini_haunt.hpp"
 #include "mini_maze.hpp"
 #include "mini_sky.hpp"
@@ -1030,6 +1031,32 @@ void miniKabombContact(const Cartridge &cart) {
     }
 }
 
+void oasisStarsCourse(const Cartridge &cart) {
+    Level level(cart, {2, 4, 1});
+    Stage s(level);
+    for (unsigned t = 0; t < oasisStarsTicks; ++t) {
+        s.step(oasisStars(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == oasisStarsTicks));
+        CHECK(s.starCoinMask == (t < 546 ? 0 : t < 3586 ? 1 : t < 4951 ? 3 : 7));
+        CHECK(s.transfers == unsigned(t >= 2358) + unsigned(t >= 3214));
+        CHECK(s.room().address.area == (t >= 2358 && t < 3214 ? 2u : 1u));
+        CHECK(s.room().viewId == 0 && s.atCheckpoint() == (t >= 4635));
+        if (t == 2460 || t == 3333) {
+            CHECK(s.pipe() == Pipe::None);
+            CHECK(s.player.column() == (t == 2460 ? 32 : 2752));
+            CHECK(s.player.row() == (t == 2460 ? 116 : 432));
+        }
+    }
+    CHECK(!s.alternateExit() && s.coins == 4 && s.stomps == 4 && s.goal.timeBonus == 14550);
+    CourseProgress saved;
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.next.world == 2 && resume.next.course == 8 && resume.earned() == 3);
+    CHECK(resume.coins == 4 && resume.form == Form::Small);
+    std::cout << "oasis_stars_clear=2-4 earned=3 next=2-8 ticks=" << oasisStarsTicks << '\n';
+}
+
 void miniEruptionCourse(const Cartridge &cart) {
     Level level(cart, {8, 8, 1});
     Stage s(level);
@@ -1101,6 +1128,7 @@ void miniEruptionPassage(const Cartridge &cart) {
 }
 
 void miniPipeCourse(const Cartridge &cart) {
+    oasisStarsCourse(cart);
     miniEruptionPassage(cart);
     miniEruptionCourse(cart);
     miniScuttleCourse(cart);
