@@ -341,6 +341,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`brigade`](renderer/course/README.md#world-8-7-brothers-and-lifts) | World 8-7 with all three Star Coins and eight red coins | 3,618 |
 | [`brigade-run`](renderer/course/README.md#world-8-7-brothers-and-lifts) | World 1-1 through 46 native clears | 204,419 |
 | [`eruption`](renderer/course/README.md#world-8-8-eruptions) | World 8-8 with two Star Coins | 3,360 |
+| [`mini-eruption`](renderer/course/README.md#world-8-8-eruptions) | World 8-8 with a Mini Mushroom in reserve, the lower maze and all three Star Coins | 5,405 |
 | [`eruption-run`](renderer/course/README.md#world-8-8-eruptions) | World 1-1 through 47 native clears | 207,779 |
 | [`snake`](renderer/course/README.md#world-8-second-tower) | Second World 8 tower with all three Star Coins | 9,086 |
 | [`snake-run`](renderer/course/README.md#world-8-second-tower) | World 1-1 through 48 native clears | 216,865 |

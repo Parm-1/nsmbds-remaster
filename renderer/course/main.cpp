@@ -231,6 +231,8 @@ constexpr Route routes[] = {
     {"snake", Controls::snake, Controls::snakeTicks, "8-10"},
     {"snake-run", Controls::snakeRun, Controls::snakeRunTicks, "1-1", 47},
     {"eruption", Controls::eruption, Controls::eruptionTicks, "8-8"},
+    {"mini-eruption", native::miniEruption, native::miniEruptionTicks, "8-8", 0, native::Form::Small,
+     native::miniEruptionRelease, native::Reward::Mini},
     {"eruption-run", Controls::eruptionRun, Controls::eruptionRunTicks, "1-1", 46},
     {"brigade", Controls::brigade, Controls::brigadeTicks, "8-7"},
     {"brigade-run", Controls::brigadeRun, Controls::brigadeRunTicks, "1-1", 45},
@@ -400,7 +402,7 @@ struct Options {
                         "rescue, "
                         "rescue-run, "
                         "snake, snake-run, "
-                        "eruption, "
+                        "eruption, mini-eruption, "
                         "eruption-run, brigade, "
                         "brigade-run, "
                         "volcano, "
@@ -582,7 +584,7 @@ struct Options {
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|mini-scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-toss|balance-run|"
                        "volcano|volcano-"
-                       "run|brigade|brigade-run|eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"
+                       "run|brigade|brigade-run|eruption|mini-eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|bomb-passage|bomb-stars|deep-swamp|bomb-battery|mini-battery|mega-battery|bomb-battery-secret|stone-"
                        "thunder-castle|tower|frame-tower|swing-castle|turntable-house|mini-haunt|finger-house|finger-house-secret|"
                        "sky-pipes|wave-"

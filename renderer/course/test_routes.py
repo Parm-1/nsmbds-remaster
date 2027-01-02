@@ -821,6 +821,17 @@ assert len(brigade) == 3618 and brigade_run[:-len(brigade)] == volcano_run
 assert [(i, a ^ b) for i, (a, b) in enumerate(zip(brigade, brigade_run[-len(brigade):])) if a != b] == [
     (318, 2048), (350, 2048), (628, 2048), (646, 2048), (647, 2048), (649, 16), (657, 16)]
 eruption = route('eruption')
+mini_eruption = route('mini-eruption')
+assert mini_eruption[:1375] == eruption[:1375] and len(mini_eruption) == 5405
+eruption_exit = dict(maze_exit, player='3880,464', coins='21', stomps='2', final_course='8-8',
+                     time_bonus='14900', goal_points='800')
+assert check_course_result('mini-eruption', eruption_exit)[-2:] == ('0', '14900')
+for field in eruption_exit:
+    try:
+        check_course_result('mini-eruption', dict(eruption_exit, **{field: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {field} for mini-eruption')
 eruption_run = route('eruption-run')
 assert len(eruption) == 3360 and eruption_run == brigade_run + eruption
 mirror = route('mirror')
@@ -1588,6 +1599,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('volcano', '8-6', 3798, volcano),
                                     ('brigade', '8-7', 3618, brigade),
                                     ('eruption', '8-8', 3360, eruption),
+                                    ('mini-eruption', '8-8', 5405, mini_eruption),
                                     ('mirror', '8-12', 1450, mirror),
                                     ('burner', '8-12', 5030, burner),
                                     ('maze', '8-12', 8150, maze),
@@ -1739,7 +1751,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (volcano, 0xe71ddd86), (volcano_run, 0xa1505a54),
                        (balance, 0xa46c3a0c), (balance_toss, 0xff8a9a0c), (balance_run, 0x2e2b7d03),
                        (dry_castle, 0xb1acd89e), (dry_castle_run, 0x12cfe546),
-                       (mini_battery, 0x77861a9e), (mini_scuttle, 0xce02be2c), (scuttle, 0xfd9d243d), (scuttle_run, 0x3779e12d),
+                       (mini_battery, 0x77861a9e), (mini_scuttle, 0xce02be2c), (mini_eruption, 0x15277423), (scuttle, 0xfd9d243d), (scuttle_run, 0x3779e12d),
                        (moray, 0x84a35297), (moray_run, 0x88fe7d55),
                        (crusher, 0x8f0a6201), (crusher_run, 0x7e8d74f3),
                        (cistern, 0x171af910), (cistern_run, 0xb1522927),

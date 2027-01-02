@@ -1980,18 +1980,29 @@ The tower uses the ordinary route without roaming map encounters. Exact DS colli
 
 ### World 8-8 eruptions
 
-Start with `--play --course 8-8`. Jump onto the high platform for the first Star Coin. Watch for falling rocks that break blocks and light the Kab-ombs. Past the checkpoint, go over the brick enclosure and drop down to collect the third Star Coin. The second coin is in a separate room behind a Mini Mario pipe. Both ends of the Mini pipe route have contact checks. The second coin still needs a complete replay.
+Start with `--play --course 8-8`. Jump onto the high platform for the first Star Coin. Watch for falling rocks that break blocks and light the Kab-ombs. Past the checkpoint, go over the brick enclosure and drop down to collect the third Star Coin. The second coin is in a separate room behind a Mini Mario pipe.
+
+For **all three Star Coins**, start with `--play --course 8-8 --mini-reserve`. At the checkpoint, move back to the left and press **R** to release the reserve. Wait for a rock to break the cover over the small pipe. Hold Down to enter. Cross the upper passage to the left and drop through the narrow shaft. Follow the vertical line of coins down and turn right along the bottom. Jump up the small steps toward the center of the maze to reach the middle coin. Return to the upper left and jump while holding Up into the ceiling pipe.
+
+The pipe brings you back before the checkpoint. Let the nearby Kab-omb move away, jump out of the shaft and head right. Mini Mario can bounce off the same Kab-omb more than once. A ground pound defeats it. Shelter under the brick enclosure until a rock opens its floor, then jump through the opening to collect the last Star Coin.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route mini-eruption --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-mini-eruption "$rom" --compact --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route mini-eruption --compare-redraw --runs 3
+```
 
 | Replay | Ticks | Coins | Total Star Coins | Time bonus |
 | --- | ---: | ---: | ---: | ---: |
 | `eruption` | 3,360 | 23 | 2 | 16,750 |
+| `mini-eruption` | 5,405 | 21 | 3 | 14,900 |
 | `eruption-run` | 207,779 | 3 | 46 | 16,750 |
 
-The linked replay arrives as Super Mario with 79 coins and earns an extra life in 8-8. The standalone replay picks up a mushroom. The transformation changes when the rocks land relative to Mario. Both runs reach the flag with six stomps and no deaths. [Core tests](core_tests.cpp) cover both starting states, rock impacts, fuse and blast timing, and checkpoint recovery.
+The linked replay arrives as Super Mario with 79 coins and earns an extra life in 8-8. The regular standalone replay picks up a mushroom. The transformation changes when the rocks land relative to Mario. Both runs reach the flag with six stomps and no deaths. [Core tests](core_tests.cpp) cover both starting states, rock impacts, fuse and blast timing, and checkpoint recovery.
 
 The native simulation reads [BG3 timing](../../src/ov000/tile_map_view_ov000.cpp), [rock patterns](../../src/ov054/w_yougan.cpp) and [Kab-omb velocities](../../src/ov026/hanabi.cpp) from the decomp at build time. The spray follows the scrolling background. Falling rocks use world coordinates for collision. The two phases reuse ten slots. [Models](models.cpp) caches joint poses from the supplied ROM and submits visible actors through the existing Vulkan path.
 
-The [Mini pipe test](selector_tests.cpp) starts with a Mini Mushroom in reserve and waits for an eruption to break the block above the pipe. It enters the maze, crosses its upper passage and takes the left pipe back to the main area. The test ends on the return pipe. The second Star Coin in the lower maze still needs a verified route.
+The [Mini replay tests](selector_tests.cpp) check both the upper shortcut and the lower maze. The full replay starts in Small form and releases the practice reserve at update 1,420. The exported movement masks omit that separate reserve action. The two scored stomps happen before the maze. The four later bounces follow [ResolveStompContact](../../src/ov000/reactive_object.cpp) and leave the Kab-ombs alive. The save test verifies three earned Star Coins and Mini form on the way to 8-10.
 
 The eruption uses a local random sequence. Exact DS timing and random choices remain unverified. The fire effect, turns and rock rotation are approximations. Sparks, camera shake and background flashes are incomplete.
 

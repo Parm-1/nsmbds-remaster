@@ -68,4 +68,40 @@ inline Controls megaBattery(unsigned tick) {
     unsigned t = tick - rejoin;
     return Controls::bombBattery(t + (t < 720 ? 1060 : 1020));
 }
+
+// World 8-8. The regular route and the Mini detour share the approach
+// to the checkpoint. The reserve is released just after the fork.
+constexpr unsigned miniEruptionRelease = 1420, miniEruptionTicks = 5405;
+inline Controls miniEruption(unsigned tick) {
+    constexpr unsigned fork = 1375;
+    if (tick < fork) {
+        return Controls::eruption(tick);
+    }
+    static constexpr Controls::Run inputs[] = {
+        // Use the reserve and let the eruption expose the pipe.
+        {35, -1}, {266, 0}, {6, 1, true}, {43, 1}, {245, 0, false, 1},
+        // Cross the roof and drop into the first narrow shaft on the left.
+        {48, -1}, {18, -1, true}, {79, -1}, {45, -1, true}, {5, 0}, {45, 1}, {20, -1}, {35, -1, true},
+        {25, 1}, {10, -1, true}, {5, 0}, {5, 1, true}, {10, -1},
+        // Descend the coin column. Climb the steps to the lower chamber.
+        {5, -1}, {5, 1, true}, {5, -1, true}, {5, 1}, {20, -1}, {5, -1, true}, {5, 0}, {10, 1, true}, {5, -1},
+        {45, 1}, {10, 1, true}, {5, 1}, {40, 1, true}, {5, 1}, {20, 1, true}, {5, -1, true}, {25, 1, true},
+        {10, 0}, {5, -1, true}, {10, 1}, {5, 0}, {5, -1, true}, {20, 1}, {5, 1, true}, {20, -1, true},
+        {40, 1}, {25, 1, true}, {5, 1}, {20, 1, true}, {5, -1},
+        // Retrace the turns to the ceiling pipe on the left.
+        {5, -1}, {5, 0}, {20, -1}, {15, -1, true}, {5, 1, true}, {40, -1}, {5, 1, true}, {15, -1},
+        {20, -1, true}, {10, 1}, {20, -1}, {5, -1, true}, {20, 1, true}, {15, -1}, {20, 0, true}, {35, -1},
+        {15, -1, true}, {5, 1}, {10, -1, true}, {5, -1}, {35, -1, true}, {15, 1}, {25, -1, true}, {10, 0},
+        {5, 1, true}, {40, 1}, {5, -1, true}, {15, 1}, {10, 1, true}, {5, 0}, {5, -1, true}, {15, 1},
+        {10, 0, true}, {5, 1}, {5, 1, true}, {15, 0}, {40, -1, true}, {5, -1}, {30, -1, true}, {5, -1},
+        // Return before the checkpoint. Let the Kab-omb pass overhead.
+        {35, 0, true, -1}, {340, 0},
+        // Bounce off the patrol twice and wait below the brick enclosure.
+        {61, 1, true}, {47, 1}, {53, 1, true}, {97, 1}, {1, 1, true}, {157, 1}, {320, 0},
+        // Jump through the opening, then cross the final gaps.
+        {60, 0, true}, {35, 0}, {27, 1}, {48, 1, true}, {49, 1}, {58, 1, true}, {169, 1}, {49, 1, true},
+        {494, 1},
+    };
+    return Controls::sprint<inputs>(tick - fork);
+}
 } // namespace native

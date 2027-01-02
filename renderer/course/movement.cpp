@@ -13425,6 +13425,25 @@ void Stage::advanceEruption(Course::ViewOrigin view, int halfWidth, int halfHeig
         if (!touches({b.x, b.y - 8 * unit}, (burst ? 18 : 8) * unit)) {
             continue;
         }
+        // Hanabi accepts only result 1 from ResolveStompContact. A
+        // normal Mini jump returns 2, leaving the enemy and its fuse
+        // active. A diving Mini player gets the scored stomp instead.
+        if (!burst && !star && form == Form::Mini) {
+            int overlap = player.y - (b.y - 16 * unit);
+            if (diving) {
+                pound = {};
+                scoreStomp();
+                bounceFromEnemy();
+                enter(K::Defeated);
+                b.vy = -0xc00;
+            } else if (!player.grounded && overlap / 2 > 0 &&
+                       overlap < gStompReachLimits[player.vy >= 0 || afterStomp][0]) {
+                bounceFromEnemy();
+            } else {
+                hitHazard();
+            }
+            continue;
+        }
         if (!burst && (star || diving || (!player.grounded && player.vy > 0 && player.y < b.y - 10 * unit))) {
             if (star) {
                 advanceChain(starChainCount);

@@ -2964,7 +2964,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool burner = mode == "--verify-burner";
     bool mirror = maze || burner || mode == "--verify-mirror";
     bool snake = rescueRun || mode == "--verify-snake" || mode == "--verify-snake-run";
-    bool eruption = mode == "--verify-eruption" || mode == "--verify-eruption-run";
+    bool miniEruptionMode = mode == "--verify-mini-eruption";
+    bool eruption = miniEruptionMode || mode == "--verify-eruption" || mode == "--verify-eruption-run";
     bool brigade = mode == "--verify-brigade" || mode == "--verify-brigade-run";
     bool volcano = mode == "--verify-volcano" || mode == "--verify-volcano-run";
     bool toss = mode == "--verify-balance-toss";
@@ -3267,7 +3268,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (withShell) {
         CourseProgress{.reserve = Reward::Shell}.restore(stage);
     }
-    if (miniScuttleMode || miniBatteryMode) {
+    if (miniScuttleMode || miniBatteryMode || miniEruptionMode) {
         CourseProgress{.reserve = Reward::Mini}.restore(stage);
     }
     if (tinyOasis || tinyHaunt || tinySky) {
@@ -3514,6 +3515,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (towerPassageMode) {
         ticks = shellPassageMode ? shellPassageTicks : towerPassageTicks;
         controls = shellPassageMode ? shellPassage : towerPassage;
+    } else if (miniEruptionMode) {
+        ticks = miniEruptionTicks;
+        controls = miniEruption;
     } else if (miniScuttleMode) {
         ticks = miniScuttleTicks;
         controls = miniScuttle;
@@ -3684,7 +3688,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     for (unsigned i = 0; i < ticks; ++i) {
         if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick) ||
             (iceShellMode && i == iceShellReleaseTick) || (miniScuttleMode && i == miniScuttleRelease) ||
-            (miniBatteryMode && i == miniBatteryRelease)) {
+            (miniBatteryMode && i == miniBatteryRelease) || (miniEruptionMode && i == miniEruptionRelease)) {
             CHECK(stage.useReserve());
         }
         // The bonus-room detour in 8-1 runs past the normal flag time.
@@ -4032,6 +4036,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.coins == (fenceRun ? 33u : 27u) && stage.extraLives == (fenceRun ? 10u : 0u));
         CHECK(stage.starCoinMask == 7 && stage.completedStars == (fenceRun ? 46u : 0u));
         CHECK(stage.goal.timeBonus == 15850 && stage.goal.points == 0);
+    } else if (miniEruptionMode) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
+        CHECK(stage.room().eruptionCourse() && stage.transfers == 2 && stage.starCoinMask == 7);
+        CHECK(stage.form == Form::Mini && stage.coins == 21 && stage.stomps == 2);
+        CHECK(stage.goal.points == 800 && stage.goal.timeBonus == 14900 && stage.storedPower() == Reward::None);
     } else if (eruption) {
         CHECK(stage.cleared() && !stage.deaths && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.area == 1 && !stage.transfers && !stage.sideExits && !stage.doors);
@@ -4936,6 +4945,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-snake",
     "--verify-snake-run",
     "--verify-eruption",
+    "--verify-mini-eruption",
     "--verify-eruption-run",
     "--verify-brigade",
     "--verify-brigade-run",

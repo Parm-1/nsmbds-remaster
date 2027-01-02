@@ -1008,6 +1008,64 @@ void miniScuttleCourse(const Cartridge &cart) {
     std::cout << "mini_scuttle=8-4 earned=3 next=8-11 ticks=" << miniScuttleTicks << '\n';
 }
 
+void miniKabombContact(const Cartridge &cart) {
+    Level level(cart, {8, 8, 1});
+    Stage s(level);
+    constexpr int u = Body::unit;
+    for (bool dive : {false, true}) {
+        CourseProgress{.form = Form::Mini}.restore(s);
+        auto &enemy = s.kabombs.front();
+        enemy.body = {136 * u, 464 * u};
+        enemy.phase = Kabomb::Stand;
+        enemy.fuse = 24;
+        s.player = {136 * u, 447 * u, 0, 3 * u};
+        if (dive) {
+            s.pound.phase = GroundPound::Phase::Dive;
+        }
+        s.step({});
+        CHECK(!s.dying() && !s.player.grounded && s.player.vy == -0x3330);
+        CHECK(s.pound.phase == GroundPound::Phase::None && s.stomps == unsigned(dive));
+        CHECK(enemy.phase == (dive ? Kabomb::Defeated : Kabomb::Stand));
+        CHECK(enemy.fuse == 23);
+    }
+}
+
+void miniEruptionCourse(const Cartridge &cart) {
+    Level level(cart, {8, 8, 1});
+    Stage s(level);
+    CourseProgress saved{.reserve = Reward::Mini};
+    saved.restore(s);
+    for (unsigned t = 0; t < miniEruptionTicks; ++t) {
+        if (t == miniEruptionRelease) {
+            CHECK(s.form == Form::Super && s.useReserve());
+        }
+        s.step(miniEruption(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == miniEruptionTicks));
+        CHECK(s.starCoinMask == (t < 380 ? 0 : t < 2699 ? 1 : t < 4456 ? 3 : 7));
+        CHECK(s.transfers == unsigned(t >= 1871) + unsigned(t >= 3409));
+        CHECK(s.room().miniMaze == (t >= 1871 && t < 3409));
+        if (t >= 1600) {
+            CHECK(s.form == Form::Mini && s.stomps == 2 && s.atCheckpoint());
+        }
+        if (t == 2699) {
+            CHECK(s.player.column() == 243 && s.player.row() == 414 && s.coins == 17);
+        }
+        if (t == 3883 || t == 4022 || t == 4711 || t == 4774) {
+            CHECK(!s.player.grounded && s.player.vy == -0x3330);
+        }
+        if (t == 4375 || t == 4376) {
+            CHECK(bool(s.room().terrain.cells[24][158]) == (t == 4375));
+        }
+    }
+    CHECK(s.coins == 21 && !s.extraLives && s.goal.points == 800 && s.goal.timeBonus == 14900);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.next.world == 8 && resume.next.course == 10 && resume.form == Form::Mini);
+    CHECK(resume.earned() == 3 && resume.coins == 21 && resume.reserve == Reward::None);
+    std::cout << "mini_eruption_clear=8-8 earned=3 next=8-10 ticks=" << miniEruptionTicks << '\n';
+}
+
 void miniEruptionPassage(const Cartridge &cart) {
     Level level(cart, {8, 8, 1});
     Stage s(level);
@@ -1044,6 +1102,7 @@ void miniEruptionPassage(const Cartridge &cart) {
 
 void miniPipeCourse(const Cartridge &cart) {
     miniEruptionPassage(cart);
+    miniEruptionCourse(cart);
     miniScuttleCourse(cart);
     miniBatteryCourse(cart);
     megaBatteryCourse(cart);
@@ -1202,6 +1261,7 @@ int main(int argc, char **argv) try {
         Cartridge cart(argv[1]);
         cartridge(cart);
         miniPipeContacts(cart);
+        miniKabombContact(cart);
         miniPipeCourse(cart);
         miniClears(cart);
         miniWaterCourses(cart);
