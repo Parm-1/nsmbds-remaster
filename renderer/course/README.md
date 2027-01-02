@@ -188,6 +188,8 @@ The two seesaws tilt under the player. Cross the first by running along the top 
 
 **Tower side room** — After the first Star Coin, head left to the green launch pipe. Stand near the middle and hold Down. Steer left near the top of the launch and hold toward the wall to slide. Jump to kick away or slide down to collect the coins that appeared after the launch. Stand in front of the door and hold Up without moving sideways. Jump across the moving blocks to the second Star Coin, then use the door on the right to return. The `vault` replay stops on your return. Both doors lead to other views of the same area.
 
+**Hidden passage** — Jump through the upper right gap above the return door. See the [Tower passage replay](#world-1-tower-hidden-passage) for the return pipe and boss fight.
+
 **Upper tower** — The `spire` replay continues from the return door. Climb the moving steps to the right of the first launch pipe for the third Star Coin. Wait for the blocks overhead to open, then jump through the gap. Jump again as each pair closes beneath you. Climb the ledges on the right, jump onto the second green pipe and press Down. The launch takes you to the boss door. This is where `spire` stops.
 
 **First tower boss** — Stand still at the red door and press Up. You drop into a separate room. When the boss starts moving, jump so you land on his exposed head. Stay clear of the shell while he guards. Three stomps win the fight. If you die, the checkpoint returns you to the tower with the Star Coins you had at the flag. Press Enter after the boss escapes to carry your progress into World 1-4.
@@ -1196,6 +1198,20 @@ python3 renderer/course/benchmark.py --rom "$rom" --route relay-secret --runs 3
 ```
 
 The [replay](relay_secret.hpp) follows `relay` from 1-1 until the player brakes on the seesaw. It carries three Star Coins into 1-2 and collects the first and third there. Both flags are in area 2. The secret route ends in view 1 with 49 coins, one bonus life and zero deaths. The flag awards 200 points and the clock adds 16,800.
+
+### World 1 Tower hidden passage
+
+Start with `--play --course 1-7`. After the first Star Coin, use the launch pipe and slide down the left wall to the door. In the moving-block room collect the second Star Coin, then jump right above the return door as the stones open. The gap is three tiles high. In the next room jump over the step, stand under the ceiling pipe and jump while holding Up. The pipe leads back to the upper shaft. Jump left onto the last launch pipe and hold Down to reach the boss door.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route tower-passage --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-tower-passage "$rom" --scale 1 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --route tower-passage --runs 3
+```
+
+The [5,601-input replay](tower_passage.hpp) starts with fresh counters and uses the first 2,924 inputs of `walls`. It clears the Tower with the first two Star Coins, 29 coins and a 20,200-point time bonus. The third Star Coin is on the staircase this route skips. Press Enter after the boss in live play to continue to 1-4.
+
+The loader follows both pipes from the hidden room. Breaking through to the right pipe still needs Blue Shell gameplay. The red flag and its path to the cannon remain unverified from the Tower entrance.
 
 ### World 1-A shark passage
 
@@ -3543,6 +3559,8 @@ The `tower` route adds a 1,033-tick map transition and measures DS frames 15,657
 The `ascent` route extends the same DS segment through frame 18,437 inclusive. Its input checksum is `e71b99fc`. All 2,781 tower ticks match the tower-entry replay with state checksum `d205cfb3`. The clean boot differs on the same single sample, giving `297d7013`. After removing the map transitions, the DS and native checkpoints activate on zero-based ticks 4,538, 7,274 and 10,987 in World 1-2, World 1-3 and the tower. The underground detour bypasses the World 1-1 flag.
 
 The `vault` route measures DS frames 15,657 through 18,777 for the tower. The input checksum is `8b7debf2`. The tower-entry replay and native run agree on all 3,121 player samples, including the two door transitions, with state checksum `52a50dee`. The clean boot differs at tower tick 384 as above and gives `7a5fc94e`. A separate test jumps from the wall at tower tick 2,580 and checks the next 55 samples through landing against `d6ecbee7`. A 322-tick continuation in the portable test climbs to the high Star Coin after the return door. All 3,443 tower samples match the tower-entry replay with checksum `9748d9b8`. This leaves the player with all three tower Star Coins and 11 regular coins. The `spire` benchmark includes that continuation.
+
+The `tower-passage` comparison uses DS frames 15,657 through 21,257 inclusive. Its input checksum is `a9db759b`. The original game enters with 78 coins, so compare the change in the coin counter modulo 100. Position, velocity, form, coin counts and countdown agree on 5,600 of 5,601 updates. The single difference is the repeated sample at tick 384 on the common climb. The [core test](core_tests.cpp) checks the passage from tick 2,924 through 4,064 against checksum `d1b0259f` with fresh native counters.
 
 The `spire` route measures DS frames 15,657 through 20,196 inclusive for the tower. The input checksum is `a5bcf7fd`. The tower-entry replay and native run agree on all 4,540 player samples with state checksum `c69d9ed0`. The clean boot repeats the previous position and velocity at tower ticks 384 and 4,121 while advancing the clock. The next sample matches again in each case. Its checksum is `92d17000`. A second test holds Down through landing, then turns left. Its 4,551 samples give `707d2c60`.
 

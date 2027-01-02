@@ -30,6 +30,8 @@ The linked replay clears seven in World 1, eight in World 2, six in World 3, sev
 
 The [World 1-2 secret exit](renderer/course/README.md#world-1-2-secret-exit) leads straight to the World 1 Tower. Use the last seesaw to reach the ceiling route. The `relay-secret` replay starts in World 1-1 and takes five Star Coins to the red flag.
 
+In the [World 1 Tower](renderer/course/README.md#world-1-tower-hidden-passage), jump through the upper gap in the moving-block room. The ceiling pipe returns to the upper shaft. The `tower-passage` replay takes this shortcut, beats Bowser Jr. and continues toward World 1-4. The Blue Shell path to the red flag remains unfinished.
+
 [World 2-3](renderer/course/README.md#world-2-3-secret-exit) has two verified exits. Hit the ceiling switch while the sewer is flooded to reach the high passage. The red flag opens World 2-A (slot 2-7). The normal exit continues to World 2-4.
 
 Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) with `--play --course 5-8` or press Enter after 5-3. Lure the Broozers into punching through the bricks, climb the stairwell and ride the lift to the normal exit. Watch from the entrance with `--route manor --frames 4945` or replay the first 26 clears with `--route manor-run --frames 105504`. For the secret flag, use `--route manor-secret`. It follows the hidden vine from the main hall, takes the alternate lift and collects the third Star Coin before opening the route to the World 5 cannon. Use `--route manor-stars` for all three Star Coins and the secret flag. The shorter `shaft` replay begins inside the second area.

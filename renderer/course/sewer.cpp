@@ -678,7 +678,7 @@ void Stage::crossSideExit(const Body &before) {
         bool reached = exit.left ? player.x < (course->left + reach) * unit
                                  : player.x >= (course->left + course->width - reach) * unit;
         if (!reached || exit.left != (before.vx < 0) || player.y <= exit.top * unit ||
-            player.y > (exit.top + 32) * unit) {
+            player.y > (exit.top + exit.height) * unit) {
             continue;
         }
         if (auto target = level->destination(exit.area, exit.entry, !exit.pipe)) {

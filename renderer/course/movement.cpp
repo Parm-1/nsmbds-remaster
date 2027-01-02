@@ -536,7 +536,8 @@ void Stage::place(const Course::Entrance *entry) {
                         (course->beachCourse() && !course->striderCourse() && course->address.area == 1) ||
                         (course->coastCourse() && course->underwater);
     roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon && !roomRules.nets;
-    roomRules.insetProbes = roomRules.walkingBounds || roomRules.sewer;
+    roomRules.insetProbes = roomRules.walkingBounds || roomRules.sewer ||
+                            (course->firstTower() && course->viewId == 2);
     roomRules.funnels = !course->whirlpools.empty();
     roomRules.aquatic = !course->striders.empty() || !course->surfaceJumpers.empty() ||
                         !course->spinyFishZones.empty() || course->morays || !course->bumpers.empty() ||
@@ -2798,11 +2799,20 @@ g3::Camera Stage::camera(bool collision) const {
         }
     } else if (transit.wait) {
         bool closing = transit.destination != nullptr;
-        int phase = closing ? int(transit.timing(*transit.destination).close - transit.wait) : int(transit.wait) - 35;
+        const auto &target = closing ? *transit.destination : *course;
+        if (target.towerPipeExit()) {
+            // A same-area pipe keeps the screen and reopens the iris
+            // in the new view before the first step out of the pipe.
+            unsigned phase = closing ? transit.timing(target).close - transit.wait : transit.wait;
+            if (phase) {
+                view.setIris(std::min(phase, g3::Camera::blackPhase));
+                return view;
+            }
+        }
+        int phase = closing ? int(transit.timing(target).close - transit.wait) : int(transit.wait) - 35;
         if (closing && transit.wait == 1) {
             // These exits latch the new scroll registers during the
             // last fully black frame before the player changes rooms.
-            const auto &target = *transit.destination;
             if (target.openingCourse() || (target.coastCourse() && target.goal) || target.treetopBonus() ||
                 Transit::skywayExit(target)) {
                 view =
@@ -5731,7 +5741,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             for (auto &exit : course->sideExits) {
                 // Use the feet before gravity. The floor correction
                 // below has not run yet on a grounded step.
-                if (b.y <= exit.top * unit || b.y > (exit.top + 32) * unit) {
+                if (b.y <= exit.top * unit || b.y > (exit.top + exit.height) * unit) {
                     continue;
                 }
                 if (exit.left) {
@@ -17177,9 +17187,6 @@ void Stage::step(Controls input) {
     }
     if (roomRules.sewer) {
         followChute(old.y, before, gateContact);
-        if (!course->sideExits.empty()) {
-            crossSideExit(before);
-        }
     } else if (!course->scrollPath.empty()) {
         scroll.advance(*course);
         cameraX = scroll.x.pos >> 12;
@@ -17198,9 +17205,6 @@ void Stage::step(Controls input) {
                 x = tileX;
             }
             followHall(x, before.x, roomRules.walkingBounds || roomRules.opening ? before.vx : p.vx);
-        }
-        if (!course->sideExits.empty()) {
-            crossSideExit(before);
         }
         if (roomRules.followHeight) {
             int row = pendulum.following ? pendulum.viewY >> 12 : p.row();
@@ -17233,6 +17237,9 @@ void Stage::step(Controls input) {
         // jump to the overhead pipe also engages the upper line.
         int y = input.vertical < 0 ? std::min(old.y, p.row() - course->walking.upper) : old.y;
         cameraY = std::max(y, p.row() - course->walking.lower);
+    }
+    if (!course->sideExits.empty()) {
+        crossSideExit(before);
     }
     if (course->ring) {
         updateRing();

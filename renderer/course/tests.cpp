@@ -5,6 +5,7 @@
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
 #include "relay_secret.hpp"
+#include "tower_passage.hpp"
 #include "skyway_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
@@ -3062,7 +3063,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool clear = mode == "--verify-castle-clear";
     bool bridge = mode == "--verify-bridge";
     bool hall = mode == "--verify-hall" || stars || bridge;
-    bool walls = mode == "--verify-walls";
+    bool towerPassageMode = mode == "--verify-tower-passage";
+    bool walls = towerPassageMode || mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
     bool fire = mode == "--verify-fire";
     bool isolated = narrow || thunderCastle || swingCastle || frameTower || turntableHouse || fingerHouse || skyPipes ||
@@ -3462,7 +3464,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : vault      ? Controls::castle
                     : summit     ? Controls::ascent
                                  : Controls::canopy;
-    if (relaySecretMode) {
+    if (towerPassageMode) {
+        ticks = towerPassageTicks;
+        controls = towerPassage;
+    } else if (relaySecretMode) {
         ticks = relaySecretTicks;
         controls = relaySecret;
     } else if (swingPath) {
@@ -4405,6 +4410,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.cleared() && stage.starCoinMask == 7 && stage.completedStars == 7 && stage.coins == 17 &&
               stage.doors == 3 && stage.room().address.area == 2 && stage.boss.phase == TowerBoss::Gone &&
               stage.stomps == 4 && stage.goal.timeBonus == 19600);
+    } else if (towerPassageMode) {
+        CHECK(stage.cleared() && !stage.alternateExit() && stage.atCheckpoint() && stage.starCoinMask == 3);
+        CHECK(stage.coins == 29 && stage.doors == 2 && stage.transfers == 1 && stage.sideExits == 1);
+        CHECK(stage.boss.phase == TowerBoss::Gone && stage.stomps == 4 && stage.goal.timeBonus == 20200);
     } else if (spire || walls) {
         CHECK(stage.completedStars == (walls ? 0u : 7u) && stage.coins == (walls ? 39u : 17u));
         CHECK(!stage.cleared() && stage.starCoinMask == 7 && stage.seconds() == 406 && stage.atCheckpoint() &&
@@ -4593,6 +4602,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-vault",
     "--verify-spire",
     "--verify-walls",
+    "--verify-tower-passage",
     "--verify-duel",
     "--verify-ridge",
     "--verify-sky",

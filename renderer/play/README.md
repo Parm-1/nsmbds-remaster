@@ -180,6 +180,8 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 
 The benchmark checks that `walls` matches the last 4,540 inputs of `spire`. The DS core replays the first 15,657 frames from a temporary clean save before timing starts. The native player starts directly in slot 1-7 with fresh counters and finishes with 39 regular coins, three Star Coins and no bonus lives. Both runs exclude the boss fight. The DS core simulates both screens and the complete game. The native timing covers the implemented gameplay systems and one 4:3 Vulkan view.
 
+Use `--native-route tower-passage` to compare the [hidden passage and boss clear](../course/README.md#world-1-tower-hidden-passage). The DS movie uses the `summit` route and map inputs to reach the Tower. Timing starts at DS frame 15,657 and covers 5,601 updates. The standalone player starts at the Tower with fresh counters. The test checks the side passage, return pipe, two doors and the bonus after the boss fight.
+
 With the [corrected tower camera](../course/README.md#tower-camera-during-pipe-launches), two alternating headless pairs on the Linux x86-64 VM gave the following median microseconds per tick at 1×. The DS core used the JIT and single-threaded software graphics. The standalone port used Vulkan with Mesa llvmpipe and two graphics workers. Both runs of the DS player ended with matching RAM (`248a9d3f`), top screen (`24ad90df`) and bottom screen (`e703a1d0`) checksums. The native runs matched each other in final state and pixels.
 
 | Metric | melonDS 1.1 | Standalone |

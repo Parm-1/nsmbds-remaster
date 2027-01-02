@@ -10,6 +10,20 @@ from benchmark_cpu import parse_replay
 
 player = sys.argv[1:]
 
+# The Tower passage returns to the normal boss through a ceiling pipe.
+passage = dict(player='353,496', coins='29', stomps='4', deaths='0', form='small', bonus_lives='0',
+               cleared='1', final_course='1-7', final_area='2', final_view='0', pipes='1', doors='2',
+               side_exits='1', total_star_coins='2', star_mask='3', goal_points='0', goal_one_up='0',
+               checkpoint='1', seconds='0', time_bonus='20200')
+assert check_course_result('tower-passage', passage)[-2:] == ('0', '20200')
+for field in ('doors', 'side_exits', 'checkpoint', 'pipes', 'time_bonus'):
+    try:
+        check_course_result('tower-passage', dict(passage, **{field: '0'}))
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError(f'Accepted the wrong {field} on the Tower passage')
+
 # Both World 1-2 flags are in area 2, in different views.
 secret = dict(player='1560,240', coins='49', stomps='0', deaths='0', form='small', bonus_lives='1',
               cleared='1', final_course='1-2', final_area='2', final_view='1', pipes='1',
@@ -472,6 +486,7 @@ canopy = route('canopy')
 summit = route('summit')
 tower = route('tower')
 ascent = route('ascent')
+tower_passage = route('tower-passage')
 vault = route('vault')
 spire = route('spire')
 duel = route('duel')
@@ -1338,6 +1353,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('haunt', '3-7', 7426, haunt),
                                     ('shortcut', '3-7', 6512, shortcut),
                                     ('skyway', '3-2', 2899, skyway),
+                                    ('tower-passage', '1-7', 5601, tower_passage),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
     assert route(name, '--course', start + '-1') == suffix
@@ -1349,6 +1365,8 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
         assert result.returncode != 0 and expected in result.stderr
 assert len(sky) == 19161 and sky[:len(ridge)] == ridge
 assert len(ridge) == 16553 and ridge[:len(duel)] == duel
+assert tower_passage[:2924] == spire[len(summit):len(summit)+2924]
+assert tower_passage[2924] != spire[len(summit)+2924]
 assert len(duel) == 14517 and duel[:len(spire)] == spire
 assert len(spire) == 12985 and spire[:len(vault)] == vault
 assert len(vault) == 11566 and vault[:10639] == ascent[:10639]
@@ -1368,6 +1386,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (pipe, 0xb19166b4), (finish, 0x1287d6eb), (fire, 0x35a247f9), (stars, 0xc5ddbf76), (relay, 0x3be86af4),
                        (relay_secret, 0x4f722f22),
                        (canopy, 0x547c28e8), (summit, 0x447a1a83), (tower, 0xdb8ae23e), (ascent, 0xe71b99fc),
+                       (tower_passage, 0xa9db759b),
                        (vault, 0x8b7debf2), (spire, 0xa5bcf7fd), (duel, 0x20ed5f41), (ridge, 0x67989659),
                        (mini_pipe, 0x6fae5b0e), (ridge_stars, 0xb6b94521),
                        (sky, 0x837ca492), (castle, 0x4f32eabd), (castle_stars, 0x4f7f951e), (bridge, 0xe7e9d384),

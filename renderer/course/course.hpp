@@ -353,8 +353,12 @@ struct Course {
     bool secondTower() const {
         return address.world == 2 && address.course == 8;
     }
+    bool firstTower() const {
+        return address.world == 1 && address.course == 7 && address.area == 1;
+    }
     bool towerPipeExit() const {
-        return secondTower() && address.area == 1 && (viewId == 1 || viewId == 2);
+        return (firstTower() && viewId == 0) ||
+               (secondTower() && address.area == 1 && (viewId == 1 || viewId == 2));
     }
     bool wheelRoom() const {
         return secondTower() && address.area == 1 && viewId == 0;
@@ -440,6 +444,7 @@ struct Course {
         bool left;
         unsigned area;
         bool pipe = false;
+        std::uint8_t height = 32;
     };
     std::vector<SideExit> sideExits;
     unsigned viewId = 0, spawnId = 0;

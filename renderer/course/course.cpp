@@ -1005,17 +1005,22 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // Side exits are placed one tile outside the view. Read these
         // before filtering ordinary in-view actors. The upper field
         // selects the destination area for a return through a pipe.
-        if ((c.sewerRoom() || c.blockCourse()) && word(entry, 0) == 0x9b && !word(entry, 6) &&
+        if (word(entry, 0) == 0x9b && !word(entry, 6) &&
             (x + 16 == c.left || x == c.left + c.width) && y >= c.top && y + 32 <= c.top + c.height) {
             unsigned param = dword(entry, 8), id = param & 15;
             auto exit = c.find(id);
-            if ((param >> 4) == 1 && exit && exit->type == 0 && exit->view != c.viewId) {
-                c.sideExits.push_back({y, id, x < c.left, address.area});
+            // Same-area walking exits encode height minus one in tiles.
+            // The Tower opening is three tiles tall, the sewer links two.
+            if (((param >> 4) == 1 || (param >> 4) == 2) && exit && exit->type == 0 && exit->view != c.viewId) {
+                auto height = std::uint8_t(16 * (1 + (param >> 4)));
+                if (y + height <= c.top + c.height) {
+                    c.sideExits.push_back({y, id, x < c.left, address.area, false, height});
+                }
             } else if (c.blockCourse() && (param >> 4) == 0x20001) {
                 // The path under the pipe opens onto a standing entrance
                 // in a different area, without a pipe traversal.
                 c.sideExits.push_back({y, id, x < c.left, param >> 20});
-            } else if ((param >> 4) == 0x10002 || (c.sewerRoom() && (param >> 4) == 0x10001)) {
+            } else if (c.sewerRoom() && ((param >> 4) == 0x10002 || (param >> 4) == 0x10001)) {
                 // The upper sewer exit is two tiles high. Its destination
                 // is a pipe in area 1, just like the three-tile lower exit.
                 c.sideExits.push_back({y, id, x < c.left, param >> 20, true});

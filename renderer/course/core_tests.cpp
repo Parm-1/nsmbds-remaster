@@ -3,6 +3,7 @@
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
 #include "relay_secret.hpp"
+#include "tower_passage.hpp"
 #include "skyway_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
@@ -6352,6 +6353,43 @@ static std::uint32_t towerSample(std::uint32_t hash, const Stage &stage) {
         hash = (hash ^ std::uint32_t(v)) * 16777619u;
     }
     return hash;
+}
+
+static void towerPassageRoute(const Cartridge &cart) {
+    Level level(cart, {1, 7, 1});
+    auto *blocks = level.destination(1, 4, true);
+    auto *passage = level.destination(1, 7, true);
+    auto *outside = level.destination(3, 10);
+    CHECK(level.size() == 5 && blocks && passage && outside);
+    CHECK(blocks->viewId == 1 && blocks->sideExits.size() == 1 && blocks->sideExits[0].height == 48);
+    CHECK(passage->viewId == 2 && passage->passages.size() == 2 && level.destination(1, 9) == &level.start());
+    CHECK(outside->goal && outside->goal->secret && outside->find(10)->pipe() == Pipe::Down);
+    Stage s(level);
+    std::uint32_t hash = 2166136261u;
+    for (unsigned i = 0; i < towerPassageTicks; ++i) {
+        s.step(towerPassage(i));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (i + 1 == towerPassageTicks));
+        CHECK(s.room().viewId == (i < 2774 ? 0u : i < 3025 ? 1u : i < 3253 ? 2u : 0u));
+        CHECK(s.sideExits == unsigned(i >= 3025) && s.transfers == unsigned(i >= 3253));
+        if (i == 2981) {
+            // The last 16 pixels of the three-tile opening are required.
+            CHECK(s.player.column() == 1022 && s.player.row() == 2448 && s.starCoinMask == 3);
+        } else if (i == 3190) {
+            CHECK(s.pipe() == Pipe::Down);
+        } else if (i == 3252 || i == 3253) {
+            CHECK(s.camera().iris());
+        } else if (i == 3320) {
+            CHECK(s.pipe() == Pipe::None && s.player.column() == 472 && s.player.vy == 1408);
+        }
+        if (i >= 2924 && i < 4065) {
+            hash = towerSample(hash, s);
+        }
+    }
+    CHECK(hash == 0xd1b0259fu && s.atCheckpoint() && s.coins == 29 && s.starCoinMask == 3);
+    CHECK(s.doors == 2 && s.boss.phase == TowerBoss::Gone && s.stomps == 4 && s.goal.timeBonus == 20200);
+    auto next = s.nextAddress();
+    CHECK(!s.alternateExit() && next && next->world == 1 && next->course == 4);
 }
 
 static void bossContacts(Course &room) {
@@ -16095,6 +16133,7 @@ static void courseCoverage(const Cartridge &cart) {
     manorSecretRoute(cart);
     drainSecretRoute(cart);
     relaySecretRoute(cart);
+    towerPassageRoute(cart);
     skywaySecretRoute(cart);
     manorStarsRoute(cart);
     tower5Retry(cart);

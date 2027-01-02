@@ -14,7 +14,7 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'relay': 6072, 'relay-secret': 6685, 'canopy': 7873, 'summit': 8445,
                 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
                 'sky': 19161, 'castle': 21149, 'castle-clear': 23384, 'hall': 1988, 'castle-stars': 3189, 'bridge': 4223,
-                'walls': 4540, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637,
+                'walls': 4540, 'tower-passage': 5601, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637,
                 'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061,
                 'drain': 5305, 'drain-secret': 4335, 'drain-run': 32942, 'oasis': 3382, 'oasis-run': 36324,
                 'wheels': 4575, 'wheels-run': 40899, 'blocks': 2247, 'blocks-run': 43146, 'drift': 8756, 'drift-run': 51902,
@@ -77,6 +77,7 @@ ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8
             'sewer': ('sewer-run', 'cloud-run', '2-3'),
             'cloud': ('cloud-run', 'dunes', '2-2'),
             'desert': ('dunes', 'castle-clear', '2-1'),
+            'tower-passage': (None, 'summit', '1-7'),
             'walls': ('spire', 'summit', '1-7')}
 # Native tick and number of intervening DS world-map ticks at each exit.
 HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989),
@@ -485,6 +486,7 @@ def compare_course(args, player, movie):
               'castle-stars': 'First castle via all three Star Coins to the boss door',
               'duel': 'World 1-1 through the first tower fight',
               'spire': 'World 1-1 to the first tower boss door',
+              'tower-passage': 'First tower via the hidden passage and ceiling pipe',
               'walls': 'First tower entrance to the boss door',
               'vault': 'World 1-1 through both tower doors',
               'ascent': 'World 1-1 past the tower checkpoint'}.get(route, 'World 1-1')
@@ -662,6 +664,7 @@ def compare_course(args, player, movie):
                     'castle-stars': ('4278,432', '20', '0', 'small', '2', '7', '2'),
                     'duel': ('353,496', '17', '0', 'small', '4', '7', '0'),
                     'spire': ('327,224', '17', '0', 'small', '1', '7', '0'),
+                    'tower-passage': ('353,496', '29', '0', 'small', '4', '3', '1'),
                     'walls': ('327,224', '39', '0', 'small', '1', '7', '0'),
                     'vault': ('472,1344', '7', '0', 'small', '1', '3', '0'),
                     'ascent': ('430,1040', '99', '0', 'small', '1', '5', '0'),
@@ -765,6 +768,7 @@ def compare_course(args, player, movie):
                         'bridge': ('1', '1-8', '3', '1', '0', '22350', '0', '0', '0'),
                         'castle-stars': ('0', '1-8', '1', '3', '0', '0', '0', '0', '438'),
                         'spire': ('0', '1-7', '1', '10', '2', '0', '0', '0', '406'),
+                        'tower-passage': ('1', '1-7', '2', '2', '0', '20200', '0', '0', '0'),
                         'walls': ('0', '1-7', '1', '3', '0', '0', '0', '0', '406'),
                         'vault': ('0', '1-7', '1', '9', '2', '0', '0', '0', '437'),
                         'ascent': ('0', '1-7', '1', '9', '1', '0', '0', '0', '438'),
@@ -773,6 +777,10 @@ def compare_course(args, player, movie):
                     }[route]
                     if goal != castle:
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
+                if route == 'tower-passage':
+                    room = tuple(fields.get(k) for k in ('checkpoint', 'doors', 'side_exits', 'final_view'))
+                    if room != ('1', '2', '1', '0'):
+                        raise SystemExit('Unexpected Tower passage or boss room')
                 if route == 'relay-secret' and fields.get('final_view') != '1':
                     raise SystemExit('Expected the secret flag in World 1-2')
                 if state != target:
