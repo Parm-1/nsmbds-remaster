@@ -4955,6 +4955,68 @@ static void coveredScroll() {
     }
 }
 
+static void wipeDamage() {
+    // Reference the terrain shader per pixel. Include abrupt seeks in
+    // both directions as well as the cached eight-pixel advances.
+    auto terrain = std::make_unique<g3::Terrain>();
+    auto sample = [](const g3::Terrain &t, unsigned phase, bool bottom, int x, int y) -> int {
+        if (!phase) {
+            return 255;
+        }
+        int dy = (bottom ? 191 - y : y) - 8 * int(phase) + (bottom ? 38 : 37);
+        if (dy < 0 || dy >= 31) {
+            return dy < 0 ? 0 : 255;
+        }
+        int u = ((x * 4 + (x >= 128)) / 9 + 7) % 32;
+        return t.wipe[(dy * 9 + 239) / 16][u < 16 ? u : 31 - u];
+    };
+    std::optional<FrameChanges> changes;
+    auto check = [&](const g3::Terrain &t, bool bottom) {
+        FrameChanges::enter(changes, t);
+        g3::Camera view{};
+        view.setWipe(bottom, 0);
+        CHECK(changes->updateScene(view, {}, false));
+        auto step = [&](unsigned phase) {
+            unsigned before = view.wipePhase();
+            view.setWipe(bottom, phase);
+            changes->updateScene(view, {}, false);
+            const auto &actual = changes->sceneryDamage().tiles;
+            g3::TerrainDamage expected;
+            for (int y = 0; y < 192; ++y) {
+                for (int x = 0; x < 256; ++x) {
+                    if (sample(t, before, bottom, x, y) != sample(t, phase, bottom, x, y)) {
+                        expected.tiles[y / 8] |= 1u << (x / 8);
+                    }
+                }
+                CHECK(!(expected.tiles[y / 8] & ~actual[y / 8]));
+            }
+            if (before && phase && (before + 1 == phase || phase + 1 == before)) {
+                CHECK(actual == expected.tiles);
+            }
+        };
+        for (unsigned i = 1; i <= g3::Camera::blackPhase; ++i) {
+            step(i);
+        }
+        for (unsigned i = g3::Camera::blackPhase; i; --i) {
+            step(i - 1);
+        }
+        step(12);
+        step(27);
+        step(4);
+    };
+    for (unsigned y = 0; y < 32; ++y) {
+        for (unsigned x = 0; x < 16; ++x) {
+            terrain->wipe[y][x] = x < 6 ? 0 : x < 12 ? 255 : (x * 5 + y * 3) % 256;
+        }
+    }
+    check(*terrain, false);
+    auto other = std::make_unique<g3::Terrain>(*terrain);
+    check(*other, true);
+    std::memset(other->wipe, 255, sizeof(other->wipe));
+    check(*other, false);
+    check(*terrain, true);
+}
+
 static void irisDamage() {
     auto terrain = std::make_unique<g3::Terrain>();
     // Test a lopsided aperture with translucent edges and a hole in
@@ -18800,6 +18862,7 @@ int main(int argc, char **argv) {
     retainedBackdrop(true);
     stationaryParallax();
     coveredScroll();
+    wipeDamage();
     irisDamage();
     animationEdges();
     stationaryAfterPan();

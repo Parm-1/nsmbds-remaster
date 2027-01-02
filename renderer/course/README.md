@@ -1807,9 +1807,25 @@ The linked replay matches the clean USA reference for player position, velocity,
 
 #### Door transition cost
 
-The [change tracker](frame_changes.hpp) reads the iris texture in eight-line bands. It marks tiles where transmission can change while retaining tiles that are entirely black or fully open in both frames. Moving actors and animated scenery still contribute their own updates. With the same castle replay, projecting the iris saved 30,276 terrain workgroups. The renderer dispatched 1,675,903 groups, down from 1,706,179 with square bounds. Full redraws used 4,045,824. The 1× and 4× software Vulkan checks compare every pixel against a full redraw of the same native scene. Workgroup counts do not measure frame time or energy use.
+The [change tracker](frame_changes.hpp) records the visible and fully opaque intervals of each of the 128 iris texture rows. It projects those intervals onto pixel centers using integer arithmetic. When a center falls on a texel boundary, the bounds allow either result from the shader’s floating-point calculation. A tile that stays black or fully open can keep its pixels unless an actor or the scenery changes.
 
-Opening and closing a door touch the same tiles between adjacent phases. The tracker caches those 28 masks as needed and adds fresh animation and scrolling changes on each update. It computes skipped phases directly. Entering another room with identical iris pixels keeps the cache. A different texture or reloading a room in place forces a fresh scan. The [core tests](core_tests.cpp) exercise both kinds of invalidation.
+Opening and closing a door touch the same tiles between adjacent phases. The tracker caches up to 28 masks as needed. For a jump between phases it computes the bounds directly. Entering another room with identical iris pixels keeps the cache. Changing the texture or reloading a room in place forces a fresh scan.
+
+For pipe wipes the [shader](../shaders/terrain.comp) moves the edge eight pixels per phase. The CPU compares neighboring phases of the 16×32 texture once and stores six 32-bit tile rows for each direction. Top and bottom have different sample offsets. Moving the edge shifts the row masks. A jump between phases uses the whole swept band. Neither effect adds a texture upload or a rendering pass.
+
+On the 227,692-update `rescue-run`, the following counts cover adjacent transition phases at fixed camera positions in the same room. They compare scenery masks against [f3a6495](https://github.com/Parm-1/nsmbds-remaster/commit/f3a64951c0aa59c2bc7e948ba66de4c840a24417). Actor coverage and explicit cell edits contribute separately to the final dispatch.
+
+| Transition | Updates | Previous tiles | Current tiles | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| Pipe wipe | 2,133 | 356,448 | 185,250 | 48.0% |
+| Door iris | 2,250 | 345,990 | 224,780 | 35.0% |
+
+Both versions skipped 20,221 unchanged images. The counts describe work during transitions. They do not predict whole-game frame time or energy use. The [core tests](core_tests.cpp) check every pixel of synthetic wipes, including reverse motion, skipped phases and mask changes between rooms. Compare incremental and full Vulkan images with the following commands.
+
+```sh
+build/linux/course/g3_course_tests --verify-sewer "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-doorway "$rom" --scale 4 --compact
+```
 
 A Linux x86-64 Callgrind comparison of `stairwell-run` counted 313,143,722 instructions before caching and 303,601,956 after, a 3.0% reduction. The measured loop included simulation, camera updates, model selection and scenery tracking over 79,521 updates. It excluded loading and Vulkan submission. The tracker grew by 2,696 bytes on this build. Treat this as a CPU instruction count. Frame time and energy use depend on the device.
 

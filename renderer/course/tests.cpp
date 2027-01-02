@@ -251,6 +251,8 @@ static void rewards() {
 
 static void changes() {
     auto t = std::make_unique<g3::Terrain>();
+    // Constant alpha changes only at the leading and trailing edges.
+    std::memset(t->wipe, 128, sizeof(t->wipe));
     // Repeated map entry zero contains a horizontal pattern.
     t->characters[32768] = 1;
     t->layers[0].rows[0].velocity = 1024;
@@ -277,6 +279,7 @@ static void changes() {
     CHECK(check.update(hud, {}, false) && check.sceneryRows() == 104);
     CHECK(!check.sceneryDamage().tiles[6] && check.sceneryDamage().tiles[7] == ~0u);
     CHECK(check.sceneryDamage().tiles[12] == ~0u && !check.sceneryDamage().tiles[13]);
+    CHECK(!check.sceneryDamage().tiles[9] && !check.sceneryDamage().tiles[10]);
     hud.setWipe(false, 12);
     CHECK(check.update(hud, {}, false) && check.sceneryRows() == 104);
     CHECK(!check.update(hud, {}, false));
