@@ -796,7 +796,7 @@ struct Course {
         unsigned short resetDelay = 0; // Block::AdvanceHoldThenReset after the flag expires.
         bool inverted = false;
     };
-    std::optional<WaterSwitch> waterSwitch;
+    std::optional<WaterSwitch> waterSwitch, upperWaterSwitch;
     // SunaSurface and its controlling switch share a course event.
     std::vector<Switch> dunes;
     struct SandSwitch : Switch {
@@ -1262,7 +1262,7 @@ struct Course {
     // This also covers undoing edits when retrying from a checkpoint.
     void storeTile(unsigned column, unsigned row, std::uint16_t id) {
         terrain.cells[row][column] = id;
-        if (id == 0x20 || (id < std::size(terrain.flags) && (terrain.flags[id] & 0xffff0000u) == coinFlags)) {
+        if ((id & ~1u) == 0x20 || (id < std::size(terrain.flags) && (terrain.flags[id] & 0xffff0000u) == coinFlags)) {
             pickups.include(column, row);
         }
     }

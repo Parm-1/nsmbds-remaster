@@ -916,6 +916,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.growingBlocks.clear();
     c.underwater = false;
     c.waterSwitch.reset();
+    c.upperWaterSwitch.reset();
     c.dunes.clear();
     c.sandSwitches.clear();
     c.bricks = {};
@@ -1014,7 +1015,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 // The path under the pipe opens onto a standing entrance
                 // in a different area, without a pipe traversal.
                 c.sideExits.push_back({y, id, x < c.left, param >> 20});
-            } else if ((param >> 4) == 0x10002) {
+            } else if ((param >> 4) == 0x10002 || (c.sewerRoom() && (param >> 4) == 0x10001)) {
+                // The upper sewer exit is two tiles high. Its destination
+                // is a pipe in area 1, just like the three-tile lower exit.
                 c.sideExits.push_back({y, id, x < c.left, param >> 20, true});
             }
         }
@@ -1230,7 +1233,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.redSwitch = {x, y};
             }
         }
-        if ((c.spikeTower() || c.snakeTower()) && kind == 0x114 && !word(entry, 6) &&
+        if ((c.spikeTower() || c.snakeTower() || c.sewerRoom()) && kind == 0x114 && !word(entry, 6) &&
             (dword(entry, 8) & ~0xff0u) == 1) {
             // ScrollEdgeMarker limits the left edge only across its own rows.
             c.leftStops.push_back({x - 1, std::max(c.top, y - int(dword(entry, 8) & 0xff0)), y});
@@ -1867,9 +1870,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.waterSwitch = {{x, y, word(entry, 6)}, gHoldTimerStartValues[param >> 24], bool(param & 1)};
             }
         }
-        // Upright, unshifted floor switch with no prerequisite flag.
-        if (c.sewerRoom() && kind == 0x6b && word(entry, 6) < 256 && dword(entry, 8) == 0x2f000200) {
-            c.waterSwitch = {{x, y, word(entry, 6)}};
+        // Block stores the flag it writes first and the enabling flag second.
+        // In the sewer the ceiling cap is visible only while the floor flag is set.
+        if (c.sewerRoom() && kind == 0x6b && (dword(entry, 8) & ~1u) == 0x2f000200) {
+            unsigned event = entry[6], required = entry[7];
+            bool inverted = entry[8] & 1;
+            require(event && event <= 64 && (inverted ? required && required + 1 == event : !required),
+                    "Invalid sewer water switch flags");
+            auto &button = inverted ? c.upperWaterSwitch : c.waterSwitch;
+            button = {{x, y, event}, gHoldTimerStartValues[entry[11] & 7], inverted};
         }
         // Both switches clear an initially set current flag for the
         // standard timed interval. Bit zero mounts the cap upside down.
@@ -2304,6 +2313,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.goal = Course::Goal{x, y, (entry[11] >> 4) != 0};
         }
     }
+    require(!c.upperWaterSwitch || (c.water && c.waterSwitch && c.water->event == c.waterSwitch->event &&
+                                    c.upperWaterSwitch->event == c.water->event + 1),
+            "Missing lower sewer switch or water surface");
     require(!c.striderCourse() || c.water || (c.wheels.empty() && c.striders.empty() && c.barrelCenters.empty()),
             "Missing river surface");
     require(c.striderCourse() || c.barrelCenters.empty() ||

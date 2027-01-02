@@ -500,6 +500,9 @@ flood = route('flood')
 flood_run = route('flood-run')
 assert flood[:len(sewer)] == sewer and flood_run == cloud_run + flood and len(flood_run) == 31061
 drain = route('drain')
+drain_secret = route('drain-secret')
+assert len(drain_secret) == 4335 and drain_secret[:3080] == drain[:3080]
+assert route('drain-secret', '--course', '2-3') == drain_secret
 drain_run = route('drain-run')
 assert drain[:len(flood)] == flood and drain_run == cloud_run + drain and len(drain_run) == 32942
 oasis = route('oasis')
@@ -589,6 +592,9 @@ result = dict(player='712,240', coins='22', stomps='2', deaths='0', form='small'
               final_course='5-8', final_area='3', final_view='1', cleared='1', doors='2', star_mask='4',
               goal_points='400', time_bonus='14650')
 for name, expected in (
+        ('drain-secret', dict(player='1672,240', coins='22', stomps='0', deaths='0', form='small', bonus_lives='0',
+                              final_course='2-3', final_area='1', final_view='2', cleared='1', checkpoint='1',
+                              pipes='1', side_exits='2', star_mask='0', goal_points='800', time_bonus='21200')),
         ('manor-secret', result),
         ('manor-stars', dict(result, coins='21', stomps='5', doors='4', star_mask='7', time_bonus='13000'))):
     check_course_result(name, expected)
@@ -1348,7 +1354,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (chute, 0xbec3d3a0), (chute_run, 0x61fbdf41),
                        (sewer, 0xf55ae1a2), (sewer_run, 0xd9bddb81),
                        (flood, 0xf807cf66), (flood_run, 0x9ed04601),
-                       (drain, 0x221f8463), (drain_run, 0xb4875442),
+                       (drain, 0x221f8463), (drain_secret, 0x401b57a3), (drain_run, 0xb4875442),
                        (oasis, 0xdd1c386d), (oasis_run, 0xc66b9606),
                        (wheels, 0x7dfa1d8e), (wheels_run, 0x16256707),
                        (blocks, 0x54002e02), (blocks_run, 0x6484ec4c),

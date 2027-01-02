@@ -3,6 +3,7 @@
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
+#include "drain_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
 #include "stone_textures.hpp"
@@ -3046,13 +3047,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool wheelsRun = mode == "--verify-wheels-run";
     bool oasis = mode == "--verify-oasis";
     bool oasisRun = mode == "--verify-oasis-run";
+    bool drainSecretMode = mode == "--verify-drain-secret";
     bool drain = mode == "--verify-drain";
     bool drainRun = mode == "--verify-drain-run";
     bool flood = mode == "--verify-flood";
     bool floodRun = mode == "--verify-flood-run";
     bool sewer = mode == "--verify-sewer";
     bool sewerRun = mode == "--verify-sewer-run";
-    bool chute = mode == "--verify-chute" || sewer || flood || drain;
+    bool chute = mode == "--verify-chute" || sewer || flood || drain || drainSecretMode;
     bool chuteRun = mode == "--verify-chute-run" || sewerRun || floodRun || drainRun;
     bool clear = mode == "--verify-castle-clear";
     bool bridge = mode == "--verify-bridge";
@@ -3327,6 +3329,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : oasisRun   ? Controls::oasisRunTicks
                  : oasis      ? Controls::oasisTicks
                  : drainRun   ? Controls::drainRunTicks
+                 : drainSecretMode ? native::drainSecretTicks
                  : drain      ? Controls::drainTicks
                  : floodRun   ? Controls::floodRunTicks
                  : flood      ? Controls::floodTicks
@@ -3432,6 +3435,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : oasisRun   ? Controls::oasisRun
                     : oasis      ? Controls::oasis
                     : drainRun   ? Controls::drainRun
+                    : drainSecretMode ? native::drainSecret
                     : drain      ? Controls::drain
                     : floodRun   ? Controls::floodRun
                     : flood      ? Controls::flood
@@ -4301,6 +4305,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.completedStars == (oasisRun ? 14u : 0u) && !stage.starCoinMask);
         CHECK(stage.coins == (oasisRun ? 8u : 2u) && stage.extraLives == (oasisRun ? 3u : 0u));
         CHECK(stage.stomps == 5 && stage.player.column() == 4696 && stage.player.row() == 480);
+    } else if (drainSecretMode) {
+        CHECK(stage.cleared() && stage.alternateExit() && stage.atCheckpoint());
+        CHECK(stage.room().address.area == 1 && stage.room().viewId == 2);
+        CHECK(stage.transfers == 1 && stage.sideExits == 2 && !stage.starCoinMask);
+        CHECK(stage.coins == 22 && !stage.extraLives && !stage.stomps && !stage.deaths);
+        CHECK(stage.goal.points == 800 && stage.goal.timeBonus == 21200);
     } else if (drain || drainRun) {
         CHECK(stage.cleared() && stage.atCheckpoint() && stage.transfers == 1 && stage.sideExits == 3);
         CHECK(stage.room().sewerCourse() && stage.room().address.area == 1 && stage.room().viewId == 1);
@@ -4572,6 +4582,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-flood",
     "--verify-flood-run",
     "--verify-drain",
+    "--verify-drain-secret",
     "--verify-drain-run",
     "--verify-oasis",
     "--verify-oasis-run",

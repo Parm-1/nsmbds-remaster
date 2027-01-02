@@ -558,6 +558,15 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 `drain-run` measures 32,942 ticks across ten main-path clears, excluding 4,200 boot frames and 10,305 map and transition frames. It carries 87 coins into World 2-3 and finishes with six coins, fourteen Star Coins and three bonus lives. Both modes use the same DS movie. The standalone player renders one gameplay view and retains the full frame during the victory pose. The DS core also runs audio and the second screen.
 
+#### World 2-3 secret exit
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route drain-secret --runs 2
+```
+
+The DS replay plays through World 2-2 from a clean save, then measures frames 42,142 through 46,476 inclusive. Both players receive 4,335 identical gameplay inputs for World 2-3. The route takes the high passage to the secret flag and skips the lower loop. The native run starts with fresh counters and finishes with 22 coins in area 1, view 2. The DS enters with 87 coins and rolls over to nine. Compare timings with care. The native player renders one view and implements part of the game. The melonDS software path runs the full DS program.
+
 #### World 2-3 through the flooded passage
 
 ```sh

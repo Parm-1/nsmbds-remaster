@@ -1933,7 +1933,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                     3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
                     room->turntables.size() + room->balloons.size() + room->fingers.size() + bool(room->flyingSwitch) +
                     3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
-                    bool(room->waterSwitch || room->redSwitch));
+                    bool(room->waterSwitch || room->redSwitch) + bool(room->upperWaterSwitch));
         }
     }
     if (winterRoom) {
@@ -7014,20 +7014,25 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 }
             }
         }
-        if ((room.redSwitch && !outside(*room.redSwitch, 24, 32)) ||
-            (room.waterSwitch && !outside(*room.waterSwitch, 24, 32))) {
-            unsigned state = stage.switchContacts < 3 ? 0 : stage.switchContacts < 5 ? 1 : 2;
-            auto &buttons = room.redSwitch ? sewer->redButton : sewer->button;
-            int x = room.redSwitch ? room.redSwitch->x : room.waterSwitch->x;
-            int y = room.redSwitch ? room.redSwitch->y : room.waterSwitch->y;
-            auto button = buttons[state];
-            if (room.redSwitch ? room.redSwitch->inverted : room.waterSwitch->inverted) {
+        auto drawButton = [&](const auto &at, const auto &buttons, unsigned contacts) {
+            if (outside(at, 24, 32)) {
+                return;
+            }
+            auto button = buttons[contacts < 3 ? 0 : contacts < 5 ? 1 : 2];
+            if (at.inverted) {
                 button.rotateZ = true;
                 button.turn = {-4096, 0};
-            } else {
-                y += 16;
             }
-            add(button, {(x + 8) * Body::unit, y * Body::unit}, 1, 0.43f);
+            int y = at.y + (at.inverted ? 0 : 16);
+            add(button, {(at.x + 8) * Body::unit, y * Body::unit}, 1, 0.43f);
+        };
+        if (room.redSwitch) {
+            drawButton(*room.redSwitch, sewer->redButton, stage.switchContacts);
+        } else if (room.waterSwitch) {
+            drawButton(*room.waterSwitch, sewer->button, stage.switchContacts);
+            if (stage.upperSwitchVisible()) {
+                drawButton(*room.upperWaterSwitch, sewer->button, stage.upperSwitchContacts);
+            }
         }
         for (auto a : room.arrows) {
             if (outside(a, 16, 16)) {

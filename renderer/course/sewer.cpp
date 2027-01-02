@@ -345,20 +345,54 @@ void Stage::advanceBarrels(const Body &before) {
     }
 }
 
-void Stage::hitCeilingSwitch(const Body &before, int column, int row) {
+void Stage::hitCeilingSwitch(const Body &before, int column, int row, unsigned &contacts) {
     auto &p = player;
     int x = column * unit;
-    bool pressed = switchContacts >= 2;
+    bool pressed = contacts >= 2;
     // The switch is on the ceiling. A single underside hit starts
     // the animation, even when the player is swimming.
     int bottom = (row + (pressed ? 4 : 16)) * unit;
     if (p.vy < 0 && p.x >= x - 5 * unit && p.x < x + 21 * unit && before.y - height() >= bottom &&
         p.y - height() <= bottom) {
-        p.y = bottom + height();
-        p.vy = 0;
+        // ResolveBlockPlayerContact gives the inverted sewer cap a
+        // downward velocity and starts its first animation step on contact.
+        bool cap = course->upperWaterSwitch.has_value();
+        p.y = bottom + height() - (cap ? unit : 0);
+        p.vy = cap ? 2 * unit : 0;
         if (!pressed) {
-            switchContacts = 2;
+            contacts = cap ? 3 : 2;
         }
+    }
+}
+
+void Stage::advanceSewerWater(const Body &before) {
+    const auto &water = *course->water;
+    const auto &upper = *course->upperWaterSwitch;
+    auto flag = [](unsigned &contacts, unsigned short &timer, const Course::WaterSwitch &button) {
+        if (timer && !--timer) {
+            contacts = 0;
+        }
+        if (contacts >= 2 && contacts < 5 && ++contacts == 5) {
+            timer = 0x36 * 10 + button.resetDelay;
+        }
+        return timer > button.resetDelay;
+    };
+    bool lowerSet = flag(switchContacts, waterTimer, *course->waterSwitch);
+    bool upperSet = flag(upperSwitchContacts, upperWaterTimer, upper);
+
+    // Surface::AdvanceMoveByFlags finishes one full stroke before it
+    // samples another flag edge, even if a timer expired mid-stroke.
+    int step = water.rise * unit;
+    int target = ((raisedWaterFlags & 1) + (raisedWaterFlags >> 1)) * step;
+    if (waterRise != target) {
+        waterRise += std::clamp(target - waterRise, -water.speed, water.speed);
+    } else if (lowerSet != bool(raisedWaterFlags & 1)) {
+        raisedWaterFlags ^= 1;
+    } else if (raisedWaterFlags && upperSet != bool(raisedWaterFlags & 2)) {
+        raisedWaterFlags ^= 2;
+    }
+    if (lowerSet) {
+        hitCeilingSwitch(before, upper.x, upper.y, upperSwitchContacts);
     }
 }
 
@@ -379,35 +413,40 @@ void Stage::advanceWater(const Body &before) {
     // the floor after two contacts. Its two animation steps set the
     // event, then Surface::AdvanceMoveByFlags arms the rising edge.
     const auto &button = *course->waterSwitch;
-    if (waterTimer) {
-        --waterTimer;
-        // The falling edge arms the drain. The button stays down while
-        // the surface returns to its starting height.
-        if (waterTimer < button.resetDelay) {
-            waterRise = std::max(0, waterRise - water.speed);
-            if (!waterTimer) {
-                switchContacts = 0;
+    if (course->upperWaterSwitch) {
+        advanceSewerWater(before);
+    } else {
+        if (waterTimer) {
+            --waterTimer;
+            // The falling edge arms the drain. The button stays down while
+            // the surface returns to its starting height.
+            if (waterTimer < button.resetDelay) {
+                waterRise = std::max(0, waterRise - water.speed);
+                if (!waterTimer) {
+                    switchContacts = 0;
+                }
+            }
+        }
+        bool pressed = switchContacts >= 2;
+        if (pressed) {
+            if (switchContacts < 5) {
+                if (++switchContacts == 5 && button.resetDelay) {
+                    // WriteFlagAndFlagTimer counts in tens of gameplay ticks.
+                    waterTimer = 0x36 * 10 + button.resetDelay;
+                }
+            } else if (!button.resetDelay || waterTimer > button.resetDelay) {
+                waterRise = std::min(waterRise + water.speed, water.rise * unit);
             }
         }
     }
     bool pressed = switchContacts >= 2;
-    if (pressed) {
-        if (switchContacts < 5) {
-            if (++switchContacts == 5 && button.resetDelay) {
-                // WriteFlagAndFlagTimer counts in tens of gameplay ticks.
-                waterTimer = 0x36 * 10 + button.resetDelay;
-            }
-        } else if (!button.resetDelay || waterTimer > button.resetDelay) {
-            waterRise = std::min(waterRise + water.speed, water.rise * unit);
-        }
-    }
     if (!barrels.empty()) {
         advanceBarrels(before);
     }
     auto &p = player;
     int x = button.x * unit;
     if (button.inverted) {
-        hitCeilingSwitch(before, button.x, button.y);
+        hitCeilingSwitch(before, button.x, button.y, switchContacts);
         return;
     }
     int top = (button.y + (pressed ? 12 : 0)) * unit;
@@ -462,7 +501,7 @@ void Stage::advanceRedSwitch(const Body &before) {
     }
     auto at = *course->redSwitch;
     if (at.inverted) {
-        hitCeilingSwitch(before, at.x, at.y);
+        hitCeilingSwitch(before, at.x, at.y, switchContacts);
         return;
     }
     auto &p = player;
@@ -657,7 +696,10 @@ void Stage::followChute(int oldY, const Body &before, bool gateContact) {
         slideSide || gateContact || (button && (p.x == (button->x - 8) * unit || p.x == (button->x + 25) * unit));
     int vx = !p.vx && (p.x == before.x + before.vx || (blocked && p.x != before.x)) ? before.vx : p.vx;
     followHall(p.x, before.x, vx);
-    if (auto fence = course->cameraFence; fence && oldY <= fence->y && cameraX >= fence->x - 128) {
+    // The upper passage can rise above the fence after passing its
+    // right edge. Do not pull the camera back across the left stop.
+    if (auto fence = course->cameraFence; fence && oldY <= fence->y && cameraX >= fence->x - 128 &&
+                                         p.x < (fence->x + 128) * unit) {
         cameraX = fence->x - 128;
         leadLimited = true;
         cameraLead = std::max(0, fence->x * unit - p.x);

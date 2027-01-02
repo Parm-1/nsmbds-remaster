@@ -28,6 +28,8 @@ Both options share the goal of keeping every part of the original image visible 
 
 The linked replay clears seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and all twelve in World 8. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4 to Petey Piranha in the castle. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. Use `--play --course 6-12` to enter the [spare cannon room](renderer/course/README.md#warp-cannons) directly. Its native replay, `--route warp-6`, launches toward World 8 without changing the normal map route.
 
+[World 2-3](renderer/course/README.md#world-2-3-secret-exit) has two verified exits. Hit the ceiling switch while the sewer is flooded to reach the high passage. The red flag opens World 2-A (slot 2-7). The normal exit continues to World 2-4.
+
 Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) with `--play --course 5-8` or press Enter after 5-3. Lure the Broozers into punching through the bricks, climb the stairwell and ride the lift to the normal exit. Watch from the entrance with `--route manor --frames 4945` or replay the first 26 clears with `--route manor-run --frames 105504`. For the secret flag, use `--route manor-secret`. It follows the hidden vine from the main hall, takes the alternate lift and collects the third Star Coin before opening the route to the World 5 cannon. Use `--route manor-stars` for all three Star Coins and the secret flag. The shorter `shaft` replay begins inside the second area.
 
 Press Enter after the normal exit or start [World 5-4](renderer/course/README.md#world-5-4-moving-mushrooms) with `--play --course 5-4`. The camera moves continuously. Jump before the yellow caps sink and ride the rising caps to reach higher platforms. Bullet Bills aim at your height when they fire. Jump over them or land on top. Use `--route caps --frames 8848` to watch the crossing or `--route caps-run --frames 114351` to replay the first 27 clears from World 1-1.
@@ -178,6 +180,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | Route | Measured gameplay | Updates |
 | --- | --- | ---: |
 | [`fire`](renderer/course/README.md#fire-flower-and-fireballs) | World 1-1 with the Fire Flower, two fireballs, underground passage and 1-Up flag | 3,040 |
+| [`drain-secret`](renderer/play/README.md#world-2-3-secret-exit) | World 2-3 through the upper passage to the red flag | 4,335 |
 | [`mummy`](renderer/play/README.md#world-2-castle-boss-and-key) | World 2 castle entrance through the boss fight and exit | 5,268 |
 | [`mummy-run`](renderer/course/README.md#world-2-castle-boss-and-key) | World 1-1 through 15 consecutive clears | 57,170 |
 | [`shore`](renderer/play/README.md#world-3-1-beach-and-underwater-opening) | Beach entrance through the first swim | 600 |

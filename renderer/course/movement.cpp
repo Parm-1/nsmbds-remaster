@@ -778,7 +778,8 @@ void Stage::place(const Course::Entrance *entry) {
     if (!course->stairs.cells.empty()) {
         dirty.reserve(course->stairs.cells.size() + 12 + 8);
     }
-    waterTimer = currentPause = 0;
+    waterTimer = upperWaterTimer = currentPause = 0;
+    upperSwitchContacts = raisedWaterFlags = 0;
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
     swimming = swimRebound = false;
     miniSurfaceTicks = 0;
@@ -1312,6 +1313,9 @@ void Stage::place(const Course::Entrance *entry) {
         leadLimited = true;
         cameraX = at.x - 128;
         cameraY = entry->y - (roomRules.cloud ? course->walking.lower : 144);
+        if (course->sewerCourse() && course->goal && course->goal->secret) {
+            cameraY = course->top + course->height - 192;
+        }
         if (course->secondTower() && (entry->cameraOrigin.x || entry->cameraOrigin.y)) {
             cameraX = entry->cameraOrigin.x;
             cameraY = entry->cameraOrigin.y;
@@ -3096,7 +3100,7 @@ void Stage::advanceCurrentSwitch(const Body &before) {
         currentPause = currentPauseTicks;
     }
     if (at.inverted) {
-        hitCeilingSwitch(before, at.x, at.y);
+        hitCeilingSwitch(before, at.x, at.y, switchContacts);
         return;
     }
     auto &p = player;
@@ -13947,9 +13951,13 @@ void Stage::collectCoins(int contactX, int contactY) {
         if ((cellFlags(*course, column, row, id) & 0xffff0000) == Course::coinFlags) {
             replace(x, y, 0);
             addCoin();
-        } else if (id == 0x20) {
+        } else if (id == 0x20 || (id == 0x21 && course->upperWaterSwitch)) {
+            // TileMapView::QueueTileWriteWithTimer uses 0x38 for the
+            // second outline. A later, faster outline can finish first.
             if (std::none_of(outlines.begin(), outlines.end(), [=](auto &c) { return c.x == x && c.y == y; })) {
-                outlines.push_back({x, y, ticks + 30});
+                unsigned ready = ticks + (id == 0x21 ? 0x38 : 30);
+                auto where = std::ranges::upper_bound(outlines, ready, {}, &Outline::ready);
+                outlines.insert(where, Outline{x, y, ready});
             }
         }
     }
@@ -16480,11 +16488,14 @@ void Stage::step(Controls input) {
                     // AdvanceSquat starts turning on the release step.
                     turned = 0;
                     // Releasing a wall on a landing allows immediate acceleration.
-                    bool atWall = !p.vx && roomRules.sewer && (flags(p.x, p.y) & 0x80000000u) &&
+                    bool atWall = !p.vx && roomRules.sewer && !course->upperWaterSwitch &&
+                                  (flags(p.x, p.y) & 0x80000000u) &&
                                   (flags(p.x + (facing < 0 ? -9 : 8) * unit, p.y - 4 * unit) & solid);
                     if (!p.vx && course->ghostSideRoom() && course->viewId == 2) {
                         atWall = flags(p.x + (facing < 0 ? -9 : 8) * unit, p.y - 4 * unit) & solid;
                     }
+                    // On the flooded room's upper one-way ledge the player
+                    // turns in place before accelerating away from the wall.
                     turnTicks = atWall ? 0 : downHeld && !p.vx ? 2 : 3;
                 }
             }

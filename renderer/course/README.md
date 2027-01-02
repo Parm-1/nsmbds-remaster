@@ -1284,6 +1284,8 @@ build/linux/course/g3_course_tests --verify-flood "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-flood-run "$rom" --scale 1
 build/linux/course/g3_course --rom "$rom" --play --route drain --headless
 build/linux/course/g3_course --rom "$rom" --play --route drain-run --headless
+build/linux/course/g3_course --rom "$rom" --play --route drain-secret --headless
+build/linux/course/g3_course_tests --verify-drain-secret "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-drain "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-drain-run "$rom" --scale 1
 ```
@@ -1297,15 +1299,26 @@ build/linux/course/g3_course_tests --verify-drain-run "$rom" --scale 1
 | `flood` | 2-3 | 3,424 | 9 | 0 | 0 |
 | `flood-run` | 1-1 | 31,061 | 96 | 14 | 2 |
 | `drain` | 2-3 | 5,305 | 19 | 0 | 0 |
+| `drain-secret` | 2-3 | 4,335 | 22 | 0 | 0 |
 | `drain-run` | 1-1 | 32,942 | 6 | 14 | 3 |
 
-The two `chute` routes stop after the first gate with 483 seconds left. The two `sewer` routes finish just past the checkpoint, at (1858, 304) in area 2, view 1, with 460 seconds left. The `flood` routes finish through the second side exit at (1817, 1744) with 432 seconds left. The `drain` routes cross a third side exit and emerge from a horizontal pipe in area 1, view 1. They end at (936, 240) with 800 flagpole points and a 20,200-point time bonus. The combined route earns an extra life when its coin count reaches 100. All eight replays have zero deaths.
+The two `chute` routes stop after the first gate with 483 seconds left. The two `sewer` routes finish just past the checkpoint, at (1858, 304) in area 2, view 1, with 460 seconds left. The `flood` routes finish through the second side exit at (1817, 1744) with 432 seconds left. The `drain` and `drain-run` routes cross a third side exit and emerge from a horizontal pipe in area 1, view 1. They end at (936, 240) with 800 flagpole points and a 20,200-point time bonus. The combined route earns an extra life when its coin count reaches 100. All nine replays have zero deaths.
 
-The combined replay verifies the first ten main-path clears. Press Enter on the World 2-3 clear screen to continue into [World 2-4](#world-2-4). Alternate routes, the secret exit and remaining collectibles still need verification. Sliding dust, score popups and some enemy animations are incomplete.
+The combined replay verifies the first ten main-path clears. Press Enter on the World 2-3 clear screen to continue into [World 2-4](#world-2-4). The remaining collectibles still need verification. Sliding dust, score popups and some enemy animations are incomplete.
 
 The [sewer simulation](sewer.cpp) reads the cover positions, all eight gate orientations, paired camera stops and side passages from the course. The loader orders enemies by height for the descent. Each tick advances the spawn list only as new enemies reach the camera margin. The movement code uses fixed-point slope and ceiling profiles from the decompilation. Vulkan rotates a shared mesh around each gate hinge and draws signs from the ROM's sprite sheet. Each gate needs one byte of mutable state. The loader bakes bat and plant poses into the actor buffers. The port builds `ComputeAngleFromComponents`, its angle table and `ApproachTargetAngleByDivisorNoMin` from the decompiled source. The plant uses a single ratio lookup per turn. Its 454 sampled angles from activation to the room exit match the DS replay (checksum `641769e1`). The vertex shader handles their facing angles. Collision uses a 90-frame table of jaw offsets derived from the original joint animation so the CPU can test the bite without rebuilding the model or reading GPU memory.
 
 The giant and ordinary plants share their pose buffers. Vulkan applies the size and facing angle per instance. The giant has separate jaw and stalk hitboxes and takes three fireballs. The red switch uses the cartridge's alternate tile graphics. Changing the timer updates just the five affected cells on activation and expiry. The renderer reuses the resident terrain atlas between those events.
+
+#### World 2-3 secret exit
+
+Start at the front entrance in Small form. After the checkpoint, press the orange floor switch. Swim up the right side of the flooded chamber. Jump left onto the ledge and turn right to hit the ceiling switch before the first timer runs out. Let the water carry you into the upper passage, then run right. Jump for the red flag after landing outside the pipe. Press Enter to continue to World 2-A (slot 2-7).
+
+[`drain-secret`](drain_secret.hpp) follows the normal inputs through tick 3,080. The ceiling switch starts the second rise just before the first flag expires. The water finishes that stroke at row 224 and then drains. The replay collects five delayed coins on the return pass through the dotted outlines. The secret flag awards 800 points and a 21,200-point time bonus.
+
+The [paired benchmark](../play/README.md#world-2-3-secret-exit) uses the same inputs for both players. In a USA cartridge trace starting at course update 2,711, all regular coin changes matched after accounting for the initial inventory. The player positions agree through update 3,531 and again from 3,641 through the finish. The native player surfaces one update early. The clocks and camera also differ during parts of the exit. The main exit checksums below apply to the standard route.
+
+#### World 2-3 water and rendering
 
 The floor switch and water surface share an event in the room data. The simulation handles two contacts, the lowered button, the event delay and a 224-pixel rise. Submerging the player's centre changes the speed limit and gravity. The swimming pose lowers the centre sensor. The faster test cadence breaks the surface, strikes the ceiling and falls back into the water.
 

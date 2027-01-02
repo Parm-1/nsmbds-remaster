@@ -1,6 +1,7 @@
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
+#include "drain_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
 #include "final_castle.hpp"
@@ -6767,6 +6768,54 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
 
 // Clean USA boot, frames 42142..47446 inclusive. Continue the same stage
 // and hashes after the flood so the coin rollover also checks life carry.
+static void drainSecretRoute(const Cartridge &cart) {
+    Level level(cart, {2, 3, 1});
+    Stage s(level);
+    for (unsigned t = 1; t <= drainSecretTicks; ++t) {
+        s.step(drainSecret(t - 1));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == drainSecretTicks));
+        if (t == 2739) {
+            CHECK(s.room().upperWaterSwitch && !s.upperSwitchVisible());
+            CHECK(s.switchContacts == 2 && s.waterLevel() == 672);
+        } else if (t == 3277) {
+            CHECK(s.upperSwitchVisible() && s.upperSwitchContacts == 3 && s.waterLevel() == 448);
+            CHECK(s.player.row() == 335 && s.player.vy == 2 * Body::unit && s.camera().x == 2271);
+        } else if (t == 3280) {
+            CHECK(s.raisedWaterFlags == 3 && s.waterLevel() == 447);
+        } else if (t == 3294 || t == 3295 || t == 3438) {
+            // The delayed outlines are collectible on the return pass.
+            CHECK(s.coins == (t == 3294 ? 15u : t == 3295 ? 16u : 22u));
+        } else if (t == 3503) {
+            // The first timer has expired, but the second stroke finishes.
+            CHECK(!s.upperSwitchVisible() && s.upperSwitchContacts == 5 && s.waterLevel() == 224);
+            CHECK(s.camera().x >= 2271 && s.camera().y == 192);
+        } else if (t == 3505) {
+            CHECK(s.raisedWaterFlags == 2 && s.waterLevel() == 225);
+        } else if (t == 3840) {
+            CHECK(s.room().address.area == 1 && s.room().viewId == 2 && s.camera().y == 64);
+            CHECK(!s.upperWaterTimer && !s.raisedWaterFlags && !s.upperSwitchContacts);
+        }
+    }
+    CHECK(s.alternateExit() && s.atCheckpoint() && s.transfers == 1 && s.sideExits == 2);
+    CHECK(s.coins == 22 && !s.stomps && !s.starCoinMask && s.goal.points == 800 && s.goal.timeBonus == 21200);
+    auto next = s.nextAddress();
+    CHECK(next && next->world == 2 && next->course == 7 && next->area == 1);
+
+    // Miss the ceiling switch and wait for the floor switch to rearm.
+    s.restart();
+    for (unsigned t = 0; t < 3750; ++t) {
+        s.step(t < 2800 ? drainSecret(t) : Controls{0, true});
+        s.dirty.clear();
+        CHECK(!s.upperSwitchContacts && !s.upperWaterTimer);
+        if (t == 3100) {
+            CHECK(s.upperSwitchVisible() && s.waterLevel() == 448);
+        }
+    }
+    CHECK(s.room().upperWaterSwitch && s.waterLevel() == 672 && !s.upperSwitchVisible());
+    CHECK(!s.waterTimer && !s.switchContacts && !s.raisedWaterFlags && !s.deaths);
+}
+
 static void drainExit(Stage &s, Models &models, const Resources &gpu, std::uint32_t hash, std::uint32_t scroll) {
     auto &maze = s.room();
     CHECK(maze.redSwitch && maze.redTiles.size() == 5 && maze.groundPlants.size() == 3);
@@ -15896,6 +15945,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(frostRoute(cart, true));
     winterHouseRooms(cart);
     manorSecretRoute(cart);
+    drainSecretRoute(cart);
     manorStarsRoute(cart);
     tower5Retry(cart);
     tower5Route(cart, false);
@@ -16297,7 +16347,7 @@ static void chuteRun(const Cartridge &cart) {
         } else if (t >= 1984 && t <= 2061) {
             CHECK(s.ticks == 1764 && view.iris() == (t < 2061));
             if (t == 2027) {
-                CHECK(!view.irisRadius() && s.room().viewId == 1 && s.room().sideExits.size() == 2);
+                CHECK(!view.irisRadius() && s.room().viewId == 1 && s.room().sideExits.size() == 3);
                 CHECK(s.player.column() == 1800 && s.player.row() == 304 && s.gateAges.empty() && s.swoopers.empty());
             }
         }

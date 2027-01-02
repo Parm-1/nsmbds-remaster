@@ -5991,7 +5991,8 @@ class Stage {
     bool advanceChute(const Body &before, bool diving);
     void followChute(int oldY, const Body &before, bool gateContact);
     void crossSideExit(const Body &before);
-    void hitCeilingSwitch(const Body &before, int x, int y);
+    void hitCeilingSwitch(const Body &before, int x, int y, unsigned &contacts);
+    void advanceSewerWater(const Body &before);
     void advanceRedSwitch(const Body &before);
     void setRedTiles(bool solid);
     void setStairs(bool raised, unsigned step);
@@ -6663,7 +6664,12 @@ public:
     const Snowfield::FlyingCoin &hiddenBlock() const {
         return snow.flying;
     }
-    unsigned short waterTimer = 0;
+    unsigned short waterTimer = 0, upperWaterTimer = 0;
+    unsigned upperSwitchContacts = 0;
+    std::uint8_t raisedWaterFlags = 0;
+    bool upperSwitchVisible() const {
+        return course->upperWaterSwitch && waterTimer > course->waterSwitch->resetDelay;
+    }
     unsigned waterTicks = 0, switchContacts = 0, submergedTicks = 0;
     static constexpr unsigned currentPauseTicks = 0x36 * 10;
     unsigned currentPause = 0;
