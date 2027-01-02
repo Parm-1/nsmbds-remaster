@@ -2,6 +2,7 @@
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
+#include "frost_secret.hpp"
 #include "relay_secret.hpp"
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
@@ -13198,6 +13199,44 @@ static Address frostRoute(const Cartridge &cart, bool linked) {
     return s.room().address;
 }
 
+static void frostSecretRoute(const Cartridge &cart) {
+    Level level(cart, {5, 2, 1});
+    Stage s(level);
+    for (unsigned t = 0; t < frostSecretTicks; ++t) {
+        s.step(frostSecret(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.form == Form::Small);
+        CHECK(s.cleared() == (t + 1 == frostSecretTicks));
+        CHECK(s.atCheckpoint() == (t >= 2233));
+        CHECK(s.starCoinMask == (t < 1814 ? 0 : t < 2285 ? 2 : 6));
+        if (t == 1338) {
+            CHECK(s.room().viewId == 3 && s.room().address.area == 1 && s.transfers == 2);
+        } else if (t == 2042) {
+            CHECK(s.room().iceCave() && s.player.column() == 2192 && s.transfers == 3);
+        } else if (t == 2249) {
+            CHECK(s.jumpBoard.timer == 17 && s.player.column() == 1988);
+        } else if (t == 2266) {
+            CHECK(!s.jumpBoard.timer && s.player.vy == -0x4400);
+        } else if (t == 2574) {
+            // Running straight into the next pit loses only the coin
+            // collected after crossing the checkpoint from the right.
+            auto retry = s;
+            for (int i = 0; i < 100 && !retry.deaths; ++i) {
+                retry.step({1, true});
+            }
+            CHECK(retry.deaths == 1 && retry.atCheckpoint() && retry.starCoinMask == 2);
+        } else if (t == 3111) {
+            CHECK(s.pipe() == Pipe::Down && s.transfers == 3);
+        } else if (t == 3225) {
+            CHECK(s.room().viewId == 2 && s.room().address.area == 1 && s.transfers == 4);
+        }
+    }
+    CHECK(s.alternateExit() && s.goal.points == 800 && s.goal.timeBonus == 17150);
+    CHECK(s.stomps == 2 && s.coins == 2 && s.ticks == 3033);
+    auto next = s.nextAddress();
+    CHECK(next && next->world == 5 && next->course == 3 && next->area == 1);
+}
+
 static void frostRetry(const Cartridge &cart) {
     Level level(cart, {5, 2, 1});
     Stage s(level);
@@ -16242,6 +16281,7 @@ static void courseCoverage(const Cartridge &cart) {
     snowRoute(cart, false);
     clears.push_back(snowRoute(cart, true));
     frostRetry(cart);
+    frostSecretRoute(cart);
     frostRoute(cart, false);
     clears.push_back(frostRoute(cart, true));
     winterHouseRooms(cart);

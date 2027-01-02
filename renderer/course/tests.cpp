@@ -5,6 +5,7 @@
 #include "progress.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
+#include "frost_secret.hpp"
 #include "relay_secret.hpp"
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
@@ -2975,7 +2976,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  cistern || graveyard || tank || spinCliffs || whirlpool || lavaTower || firebars || forest || tower6 ||
                  tide || cliff || petey || caps || manor || tower5 || mode == "--verify-glide" ||
                  mode == "--verify-glide-run";
-    bool frost = glide || mode == "--verify-frost" || mode == "--verify-frost-run";
+    bool frostSecretMode = mode == "--verify-frost-secret";
+    bool frost = frostSecretMode || glide || mode == "--verify-frost" || mode == "--verify-frost-run";
     bool snow = frost || mode == "--verify-snow" || mode == "--verify-snow-run";
     bool skipper = snow || mode == "--verify-skipper" || mode == "--verify-skipper-run";
     bool castleGate = skipper || mode == "--verify-castle-gate" || mode == "--verify-castle-gate-run";
@@ -3590,7 +3592,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = burner ? Controls::burnerTicks : Controls::mirrorTicks;
         controls = burner ? Controls::burner : Controls::mirror;
     }
-    if (tinyOasis) {
+    if (frostSecretMode) {
+        ticks = frostSecretTicks;
+        controls = frostSecret;
+    } else if (tinyOasis) {
         ticks = miniOasisTicks;
         controls = miniOasis;
     } else if (narrow) {
@@ -4102,6 +4107,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.transfers == 0 && stage.form == (fenceRun ? Form::Super : Form::Small));
         CHECK(stage.coins == (fenceRun ? 84u : 7u) && stage.completedStars == (fenceRun ? 19u : 0u));
         CHECK(stage.starCoinMask == 1);
+    } else if (frostSecretMode) {
+        CHECK(stage.cleared() && stage.alternateExit() && stage.room().viewId == 2);
+        CHECK(stage.starCoinMask == 6 && stage.transfers == 4 && !stage.deaths);
+        CHECK(stage.goal.points == 800 && stage.goal.timeBonus == 17150);
+        auto next = stage.nextAddress();
+        CHECK(next && next->world == 5 && next->course == 3);
     } else if (frost) {
         CHECK(stage.room().frostCourse() && stage.room().viewId == 0 && stage.room().address.area == 1);
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && !stage.seconds());
@@ -4817,6 +4828,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-tower5-run",
     "--verify-glide",
     "--verify-glide-run",
+    "--verify-frost-secret",
     "--verify-frost",
     "--verify-frost-run",
     "--verify-snow",

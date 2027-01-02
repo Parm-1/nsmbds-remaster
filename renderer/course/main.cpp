@@ -4,6 +4,7 @@
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
+#include "frost_secret.hpp"
 #include "relay_secret.hpp"
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
@@ -233,6 +234,7 @@ constexpr Route routes[] = {
     {"tower5-run", Controls::tower5Run, Controls::tower5RunTicks, "1-1", 23},
     {"glide", Controls::glide, Controls::glideTicks, "5-3"},
     {"glide-run", Controls::glideRun, Controls::glideRunTicks, "1-1", 24},
+    {"frost-secret", native::frostSecret, native::frostSecretTicks, "5-2"},
     {"frost", Controls::frost, Controls::frostTicks, "5-2"},
     {"frost-run", Controls::frostRun, Controls::frostRunTicks, "1-1", 22},
     {"snow", Controls::snow, Controls::snowTicks, "5-1"},
@@ -331,7 +333,7 @@ struct Options {
                         "lagoon, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
                         "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, skipper, skipper-run, snow, "
-                        "snow-run, frost, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-secret, manor-stars, manor-run, caps, "
+                        "snow-run, frost, frost-secret, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-secret, manor-stars, manor-run, caps, "
                         "caps-run, petey, petey-run, cliff, cliff-run, tide, tide-run, tower6, tower6-run, forest, "
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
@@ -535,7 +537,7 @@ struct Options {
                        "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-"
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
-                       "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-run|glide|glide-run|tower5|"
+                       "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-secret|frost-run|glide|glide-run|tower5|"
                        "tower5-run|manor|manor-secret|manor-stars|manor-run|caps|caps-run|petey|petey-run|cliff|cliff-run|tide|tide-run|tower6|"
                        "tower6-run|forest|forest-run|firebars|firebars-run|lava-tower|lava-tower-run|whirlpool|"
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"

@@ -1209,6 +1209,21 @@ assert len(manor_run) == 105504 and manor_run[:len(glide_run)] == glide_run
 assert manor_run[len(glide_run):len(glide_run) + 520] == manor[:520]
 assert manor_run[len(glide_run) + 1780:] == manor[1780:-1]
 frost = route('frost')
+frost_secret = route('frost-secret')
+assert frost_secret == route('frost-secret', '--course', '5-2')
+assert frost_secret[:1213] == frost[:1213]
+assert frost_secret[2575:2950] == frost[1597:1972]
+ice_exit = dict(player='1656,992', coins='2', stomps='2', deaths='0', form='small', bonus_lives='0',
+                final_course='5-2', final_area='1', final_view='2', cleared='1', checkpoint='1', star_mask='6',
+                pipes='4', doors='0', side_exits='0', goal_points='800', goal_one_up='0', seconds='0', time_bonus='17150')
+assert check_course_result('frost-secret', ice_exit)[-2:] == ('0', '17150')
+for field in ice_exit:
+    try:
+        check_course_result('frost-secret', dict(ice_exit, **{field: 'wrong'}))
+    except SystemExit as error:
+        assert 'World 5-2 secret' in str(error)
+    else:
+        raise AssertionError(f'Accepted incorrect {field} for frost-secret')
 frost_run = route('frost-run')
 skipper = route('skipper')
 skipper_run = route('skipper-run')
@@ -1510,7 +1525,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (cistern, 0x171af910), (cistern_run, 0xb1522927),
                        (graveyard, 0x7c61f97b), (graveyard_run, 0x271e5aca),
                        (yard_stars, 0xe1da6827), (yard_stars_run, 0x4a5a238e),
-                       (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
+                       (frost_secret, 0x8fc8f4c2), (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),
                        (whomps, 0x53831b53), (whomps_run, 0xa85e6c9f),

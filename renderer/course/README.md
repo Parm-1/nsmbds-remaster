@@ -2745,7 +2745,24 @@ Both replays cross the checkpoint and take the normal flag with two stomps, zero
 | `frost` | 3,095 | World 5-2 | Small, 2 coins |
 | `frost-run` | 91,604 | World 1-1 | Super, 56 coins, 18 Star Coins |
 
-The two replays cover the normal flag. The secret exit, bonus room, hidden blocks, carrying the springboard and exact DS animation and collision timing still need work. The image checks compare incremental rendering with full native redraws.
+These two replays cover the normal flag, which leads to the Tower.
+
+### World 5-2 secret exit
+
+Start in Small form. Hold Up as you jump into the ceiling pipe before the checkpoint. In the bonus room, run right, jump the gaps and wall jump from the far wall for Star Coin 2. Take the floor pipe back to the cave. Run left across the checkpoint. Land on the springboard and press Jump as it compresses to reach Star Coin 3.
+
+Run right, coast under the low bricks and wait against the next step until the beetle moves away. Jump onto the step, turn left and jump back to the upper ledge. Hold Up on the next jump to enter the ceiling pipe. The red flag opens 5-3. Press Enter after the clear to continue there.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route frost-secret --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-frost-secret "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-frost-secret "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route frost-secret --runs 3
+```
+
+The [3,926-update replay](frost_secret.hpp) starts at the ordinary entrance. It finishes with four pipe transfers, two ordinary coins, Star Coins 2 and 3, 800 flag points and a 17,150-point time bonus. The [checkpoint test](core_tests.cpp) misses the jump after the springboard and checks that only Star Coin 2 survives the retry.
+
+The Vulkan comparisons use full native redraws as the reference. Star Coin 1, hidden blocks, carrying the springboard and exact DS timing in 5-2 still need verification.
 
 ### World 4-1 Dorrie
 

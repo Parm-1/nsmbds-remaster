@@ -340,6 +340,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`glide`](renderer/course/README.md#world-5-3-ice-hills) | World 5-3 through the normal flag | 2,312 |
 | [`glide-run`](renderer/course/README.md#world-5-3-ice-hills) | World 1-1 through 25 native clears | 100,560 |
 | [`frost`](renderer/course/README.md#world-5-2-ice-cave) | World 5-2 through the normal flag | 3,095 |
+| [`frost-secret`](renderer/course/README.md#world-5-2-secret-exit) | World 5-2 through the bonus room to the red flag and 5-3 | 3,926 |
 | [`frost-run`](renderer/course/README.md#world-5-2-ice-cave) | World 1-1 through 23 native clears | 91,604 |
 
 The [cannon replays](renderer/course/README.md#warp-cannons) use the native course benchmark. The five mapped rooms take 726 ticks each. The spare room takes 786.
