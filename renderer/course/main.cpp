@@ -10,7 +10,7 @@
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
 #include "swamp_secret.hpp"
-#include "relay_secret.hpp"
+#include "world_one_stars.hpp"
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
 #include "skyway_secret.hpp"
@@ -56,6 +56,7 @@ constexpr Route routes[] = {
     {"fire", Controls::fireRoute, Controls::fireTicks, "1-1"},
     {"stars", Controls::starRoute, Controls::starTicks, "1-1"},
     {"relay", Controls::relay, Controls::relayTicks, "1-1", 1},
+    {"relay-stars", native::relayStars, native::relayStarsTicks, "1-1", 1},
     {"relay-secret", native::relaySecret, native::relaySecretTicks, "1-1", 1},
     {"canopy", Controls::canopy, Controls::canopyTicks, "1-1", 2},
     {"summit", Controls::summit, Controls::summitTicks, "1-1", 2},
@@ -281,6 +282,7 @@ constexpr Route routes[] = {
     {"coast-run", Controls::coastRun, Controls::coastRunTicks, "1-1", 15},
     {"tomb", Controls::tomb, Controls::tombTicks, "2-9"},
     {"tomb-run", Controls::tombRun, Controls::tombRunTicks, "1-1", 14},
+    {"castle-stars-clear", native::castleStarsClear, native::castleStarsClearTicks, "1-8"},
     {"castle-stars", Controls::castleStars, Controls::castleStarTicks, "1-8"},
 };
 
@@ -337,9 +339,9 @@ struct Options {
                 if (route == std::end(routes)) {
                     throw std::invalid_argument(
                         "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                        "finish, fire, stars, relay, relay-secret, canopy, summit, tower, ascent, vault, spire, "
+                        "finish, fire, stars, relay, relay-secret, relay-stars, canopy, summit, tower, ascent, vault, spire, "
                         "walls, tower-passage, shell-passage, duel, ridge, ridge-stars, sky, sky-stars, castle, castle-clear, hall, bridge, "
-                        "castle-stars, desert, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
+                        "castle-stars, castle-stars-clear, desert, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, mini-oasis, "
                         "oasis-run, wheels, wheel-bonus, wheels-run, blocks, blocks-run, drift, drift-run, "
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-pipe, mini-castle, "
@@ -541,9 +543,9 @@ struct Options {
                        "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime] "
                        "[--skip-unchanged]"
                        "\n          [--route "
-                       "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|relay-secret|canopy|summit|"
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|relay-secret|relay-stars|canopy|summit|"
                        "tower|ascent|vault|"
-                       "spire|walls|tower-passage|shell-passage|duel|ridge|ridge-stars|sky|sky-stars|castle|castle-clear|hall|bridge|castle-stars|"
+                       "spire|walls|tower-passage|shell-passage|duel|ridge|ridge-stars|sky|sky-stars|castle|castle-clear|hall|bridge|castle-stars|castle-stars-clear|"
                        "desert|dunes|cloud|cloud-stars|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-secret|drain-run|"
                        "oasis|mini-oasis|oasis-run|"
                        "wheels|wheel-bonus|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"

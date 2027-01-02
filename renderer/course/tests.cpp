@@ -11,7 +11,7 @@
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
 #include "swamp_secret.hpp"
-#include "relay_secret.hpp"
+#include "world_one_stars.hpp"
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
 #include "skyway_secret.hpp"
@@ -3078,7 +3078,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool chute = mode == "--verify-chute" || sewer || flood || drain || drainSecretMode;
     bool chuteRun = mode == "--verify-chute-run" || sewerRun || floodRun || drainRun;
     bool clear = mode == "--verify-castle-clear";
-    bool bridge = mode == "--verify-bridge";
+    bool castleAll = mode == "--verify-castle-stars-clear";
+    bool bridge = castleAll || mode == "--verify-bridge";
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool shellPassageMode = mode == "--verify-shell-passage";
     bool towerPassageMode = shellPassageMode || mode == "--verify-tower-passage";
@@ -3105,7 +3106,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool ascent = vault || mode == "--verify-ascent";
     bool tower = ascent || mode == "--verify-tower";
     bool summit = tower || mode == "--verify-summit";
-    bool relaySecretMode = mode == "--verify-relay-secret";
+    bool relayAll = mode == "--verify-relay-stars";
+    bool relaySecretMode = relayAll || mode == "--verify-relay-secret";
     bool third = !isolated && !relaySecretMode && mode != "--verify-tiles";
     Cartridge cart(path);
     Level level(cart,
@@ -3498,8 +3500,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = shellPassageMode ? shellPassageTicks : towerPassageTicks;
         controls = shellPassageMode ? shellPassage : towerPassage;
     } else if (relaySecretMode) {
-        ticks = relaySecretTicks;
-        controls = relaySecret;
+        ticks = relayAll ? relayStarsTicks : relaySecretTicks;
+        controls = relayAll ? relayStars : relaySecret;
+    } else if (castleAll) {
+        ticks = castleStarsClearTicks;
+        controls = castleStarsClear;
     } else if (swingPath) {
         ticks = Controls::swingPathTicks;
         controls = Controls::swingPath;
@@ -4476,11 +4481,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         // survive partial redraws while the flag and player animate.
         CHECK(stats.partialActorPasses && stats.retainedActors);
     } else if (clear || bridge) {
-        CHECK(stage.cleared() && stage.atCheckpoint() && stage.doors == 1 && stage.starCoinMask == 2);
-        CHECK(stage.room().address.area == 3 && stage.coins == (clear ? 57u : 16u) && stage.stomps == 2 &&
+        CHECK(stage.cleared() && stage.atCheckpoint() && stage.doors == 1 && stage.starCoinMask == (castleAll ? 7u : 2u));
+        CHECK(stage.room().address.area == 3 && stage.coins == (clear ? 57u : castleAll ? 20u : 16u) && stage.stomps == 2 &&
               !stage.seconds());
         CHECK(stage.completedStars == (clear ? 12u : 0u) && stage.extraLives == (clear ? 2u : 0u));
-        CHECK(stage.goal.timeBonus == 22350 && stage.player.column() == 1288 && stage.player.row() == 464);
+        CHECK(stage.goal.timeBonus == (castleAll ? 21500 : 22350) && stage.player.column() == 1288 && stage.player.row() == 464);
         CHECK(stats.reusedActorMasks && stats.partialActorPasses && stats.retainedActors);
     } else if (stars) {
         CHECK(!stage.cleared() && stage.atCheckpoint() && stage.transfers == 2 && stage.starCoinMask == 7);
@@ -4527,7 +4532,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(!stage.cleared() && stage.starCoinMask == 1 && stage.completedStars == 7 && stage.coins == 96);
     } else if (relaySecretMode) {
         CHECK(stage.cleared() && stage.alternateExit() && stage.room().viewId == 1 && stage.transfers == 1);
-        CHECK(stage.starCoinMask == 5 && stage.totalStars() == 5 && stage.goal.timeBonus == 16800);
+        CHECK(stage.starCoinMask == (relayAll ? 7u : 5u) && stage.totalStars() == (relayAll ? 6u : 5u));
+        CHECK(stage.goal.timeBonus == (relayAll ? 16400 : 16800));
     } else {
         CHECK(stage.cleared() &&
               stage.starCoinMask == (summit  ? 7u
@@ -4692,6 +4698,7 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
 static constexpr std::string_view verificationModes[]{
     "--verify-tiles",
     "--verify-relay-secret",
+    "--verify-relay-stars",
     "--verify-reserve",
     "--verify-fire",
     "--verify-canopy",
@@ -4710,6 +4717,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-retained",
     "--verify-hall",
     "--verify-castle-stars",
+    "--verify-castle-stars-clear",
     "--verify-castle-clear",
     "--verify-bridge",
     "--verify-desert",

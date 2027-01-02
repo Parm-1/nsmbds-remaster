@@ -5,7 +5,7 @@
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
 #include "swamp_secret.hpp"
-#include "relay_secret.hpp"
+#include "world_one_stars.hpp"
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
 #include "skyway_secret.hpp"
@@ -16339,7 +16339,50 @@ static void cloudStarsRoute(const Cartridge &cart) {
     CHECK(s.room().goal && !s.room().goal->secret && s.player.column() == 5048 && s.player.row() == 944);
 }
 
+static void relayStarsRoute(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart);
+    Stage s(level);
+    for (unsigned i = 0; i < Controls::starTicks; ++i) {
+        s.step(relayStars(i));
+        s.dirty.clear();
+    }
+    CHECK(s.cleared() && s.starCoinMask == 7 && s.advance());
+    CHECK(s.form == Form::Super && s.coins == 32 && s.completedStars == 3);
+    for (unsigned i = Controls::starTicks; i < relayStarsTicks; ++i) {
+        const auto t = i - Controls::starTicks;
+        s.step(relayStars(i));
+        s.dirty.clear();
+        CHECK(!s.deaths && !s.dying() && s.form == Form::Super && s.cleared() == (i + 1 == relayStarsTicks));
+        CHECK(s.starCoinMask == (t < 498 ? 0u : t < 1517 ? 1u : t < 2823 ? 3u : 7u));
+        if (t == 1405) {
+            CHECK(s.hasShell() && s.player.column() == 2048);
+        } else if (t == 1517) {
+            CHECK(!s.hasShell() && s.pound.phase == GroundPound::Phase::Break);
+        }
+    }
+    CHECK(s.atCheckpoint() && s.transfers == 1 && s.room().address.area == 2 && s.room().viewId == 1);
+    CHECK(s.alternateExit() && s.totalStars() == 6 && s.coins == 56 && s.stomps == 1);
+    CHECK(s.goal.points == 200 && s.goal.timeBonus == 16400);
+}
+
+static void castleStarsClearRoute(const Cartridge &cart) {
+    Level level(cart, {1, 8, 1});
+    Stage s(level);
+    for (unsigned t = 0; t < castleStarsClearTicks; ++t) {
+        s.step(castleStarsClear(t));
+        s.dirty.clear();
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == castleStarsClearTicks));
+        CHECK(s.starCoinMask == (t < 1426 ? 0u : t < 2070 ? 1u : t < 2520 ? 3u : 7u));
+        CHECK(s.room().address.area == (t < 2316 ? 1u : t < 2821 ? 2u : t < 3377 ? 1u : 3u));
+    }
+    CHECK(s.atCheckpoint() && s.transfers == 2 && s.doors == 1 && s.stomps == 2);
+    CHECK(s.coins == 20 && s.goal.timeBonus == 21500 && s.player.column() == 1288 && s.player.row() == 464);
+}
+
 static void courseCoverage(const Cartridge &cart) {
+    relayStarsRoute(cart);
+    castleStarsClearRoute(cart);
     ridgeStarsRoute(cart);
     skyStarsRoute(cart);
     cloudStarsRoute(cart);

@@ -543,6 +543,24 @@ for field in result:
 castle = route('castle')
 castle_stars = route('castle-stars')
 bridge = route('bridge')
+relay_stars = route('relay-stars')
+assert len(relay_stars) == 7029 and relay_stars[:4087] == relay_secret[:4087]
+assert relay_stars[4895:] == relay_secret[4550:-1]
+castle_stars_clear = route('castle-stars-clear')
+assert castle_stars_clear == castle_stars + bridge[1988:-1]
+for name, fields in (
+        ('relay-stars', dict(secret, coins='56', stomps='1', form='super', checkpoint='1', doors='0',
+                             star_mask='7', total_star_coins='6', time_bonus='16400')),
+        ('castle-stars-clear', dict(result, player='1288,464', coins='20', stomps='2', final_course='1-8',
+                                    final_area='3', total_star_coins='3', pipes='2', doors='1', goal_points='0',
+                                    time_bonus='21500'))):
+    assert check_course_result(name, fields)[-2:] == ('0', fields['time_bonus'])
+    for key in ('form', 'final_view', 'star_mask', 'total_star_coins', 'cleared', 'time_bonus'):
+        try:
+            check_course_result(name, dict(fields, **{key: 'wrong'}))
+        except SystemExit:
+            continue
+        raise AssertionError(f'Accepted incorrect {key} for {name}')
 castle_clear = route('castle-clear')
 desert = route('desert')
 dunes = route('dunes')
@@ -1412,6 +1430,7 @@ assert len(castle) == 21149 and castle[:len(sky)] == sky
 assert len(castle_stars) == 3189 and castle_stars[:1177] == castle[len(sky):len(sky)+1177]
 for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('castle-stars', '1-8', 3189, castle_stars),
+                                    ('castle-stars-clear', '1-8', 5423, castle_stars_clear),
                                     ('bridge', '1-8', 4223, bridge),
                                     ('desert', '2-1', 2357, desert),
                                     ('cloud', '2-2', 1896, cloud),
@@ -1520,7 +1539,7 @@ assert triple == [key & ~1 if 1012 <= i < 1028 else key for i, key in enumerate(
 # Active-low masks from the input movies used to verify fixed-point player state.
 for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea2ea5),
                        (pipe, 0xb19166b4), (finish, 0x1287d6eb), (fire, 0x35a247f9), (stars, 0xc5ddbf76), (relay, 0x3be86af4),
-                       (relay_secret, 0x4f722f22),
+                       (relay_secret, 0x4f722f22), (relay_stars, 0x281d1bf8), (castle_stars_clear, 0x03dcf78f),
                        (canopy, 0x547c28e8), (summit, 0x447a1a83), (tower, 0xdb8ae23e), (ascent, 0xe71b99fc),
                        (tower_passage, 0xa9db759b),
                        (vault, 0x8b7debf2), (spire, 0xa5bcf7fd), (duel, 0x20ed5f41), (ridge, 0x67989659),

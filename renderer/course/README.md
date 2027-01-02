@@ -1199,6 +1199,25 @@ python3 renderer/course/benchmark.py --rom "$rom" --route relay-secret --runs 3
 
 The [replay](relay_secret.hpp) follows `relay` from 1-1 until the player brakes on the seesaw. It carries three Star Coins into 1-2 and collects the first and third there. Both flags are in area 2. The secret route ends in view 1 with 49 coins, one bonus life and zero deaths. The flag awards 200 points and the clock adds 16,800.
 
+### World 1 Star Coin clears
+
+The [two longer replays](world_one_stars.hpp) use ordinary button inputs. Each starts a new game in its starting course. The shorter `relay-secret`, `castle-stars` and `bridge` inputs remain available for earlier measurements.
+
+* **World 1-2** · Start in 1-1 and keep Super through the pipe into 1-2. Stomp the Koopa under the low ceiling, jump to break the bricks and carry the shell across the gap. Stand on the seam above the second Star Coin and release the shell. Jump straight up, then hold Down through all three brick rows. Jump back out and use the seesaw route above for the third coin. The red flag banks six Star Coins across the two courses.
+* **World 1 Castle** · Follow `castle-stars` through the bonus room and back to the red door. The longer route goes through that door, crosses the bridge and hits the switch with all three Star Coins. It finishes with 20 regular coins and a 21,500-point time bonus.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route relay-stars
+build/linux/course/g3_course --rom "$rom" --play --route castle-stars-clear
+for route in relay-stars castle-stars-clear; do
+    for scale in 1 4; do
+        build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale "$scale" --compact
+    done
+done
+```
+
+The tests check the native run and compare incremental rendering with full redraws. These two inputs have no corresponding frame-by-frame DS reference capture.
+
 ### World 1 Tower hidden passage
 
 Start with `--play --course 1-7`. After the first Star Coin, use the launch pipe and slide down the left wall to the door. In the moving-block room collect the second Star Coin, then jump right above the return door as the stones open. The gap is three tiles high. In the next room jump over the step, stand under the ceiling pipe and jump while holding Up. The pipe leads back to the upper shaft. Jump left onto the last launch pipe and hold Down to reach the boss door.
