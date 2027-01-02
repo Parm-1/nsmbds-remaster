@@ -3343,7 +3343,7 @@ build/linux/course/g3_course_tests --verify-skyway "$rom" --scale 4
 | `skyway` | 3-2 | 2,899 | 11 | 1 | 0 |
 | `skyway-run` | 1-1 | 64,897 | 93 | 15 | 3 |
 
-The checkpoint routes stop at (1892, 480) with one stomp and 384 seconds left. The clear routes use the same opening, collect the middle Star Coin and finish at (5320, 480) with two stomps, 800 flagpole points, 17,250 time bonus points and no deaths. The linked runs carry the previous courses' counters. The [melonDS comparison](../play/README.md#world-3-2-rocking-mushrooms) replays the same buttons and excludes map travel.
+The checkpoint routes stop at (1892, 480) with one stomp and 384 seconds left. The normal flag routes use the same opening, collect the middle Star Coin and finish at (5320, 480) with two stomps, 800 flagpole points, 17,250 time bonus points and no deaths. The linked runs carry the previous courses' counters. The [melonDS comparison](../play/README.md#world-3-2-rocking-mushrooms) replays the same buttons and excludes map travel.
 
 The [course loader](course.cpp) selects seven rocking mushrooms and two traveling mushrooms in this view. They share the existing Vulkan cap and stem models. The [simulation](movement.cpp) measures each contact on the previous surface and carries the rider to the corresponding point on the new one. On pulleys, the next step still uses the angle at contact. Tile pickups happen before the carry.
 
@@ -3353,7 +3353,20 @@ The [CPU tests](core_tests.cpp) check fixed-point position, velocity, form, coin
 
 The [Vulkan test](tests.cpp) compared every output pixel to a full native redraw at 1× and 4× actor scale. Both used 840,338 terrain workgroups over 2,899 updates, down from 2,226,432 for full redraws. The linked 1× run skipped 5,471 unchanged frames. These counts measure submitted work. Hardware timing, energy use and visual parity with the DS need separate tests.
 
-This verifies the main exit. Bonus rooms, other enemy interactions, later music cues and audio playback remain unfinished.
+### World 3-2 secret exit
+
+Jump from the first traveling mushroom and hold Up under the rightmost ceiling pipe. Cross the cloud floor, tap Jump to land on the P Switch, then jump onto the pipe on the right. Brake before the wall and hold Down. Cross the rocking mushrooms to the red flag. Press Enter after the clear to continue to [World 3-B](#world-3-b-pipe-maze), slot `3-5`.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route skyway-secret --scale 4
+build/linux/course/g3_course_tests --verify-skyway-secret "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-skyway-secret "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route skyway-secret --scale 1 --runs 4 --skip-unchanged
+```
+
+The [replay](skyway_secret.hpp) shares the first 1,135 inputs with `skyway`. It finishes in 2,751 updates with the middle Star Coin, seven coins, two stomps, 400 flagpole points, 17,950 time bonus points and no deaths. The [loader](course.cpp) matches pipe mouths by position. Entry 6 is physically in view 0 even though it names view 2 for arrivals. The [regression test](core_tests.cpp) checks both camera handoffs, all 104 P Switch tiles and their restoration when leaving the cloud room.
+
+The [melonDS replay](../play/README.md#world-3-2-secret-exit) reaches the castle on the same update. The player still moves differently on the cloud and rocking mushrooms. Other bonus paths, enemy interactions, later music cues and audio playback need further work.
 
 ### World 3-1 beach and underwater opening
 

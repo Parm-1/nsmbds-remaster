@@ -595,6 +595,9 @@ for name, expected in (
         ('drain-secret', dict(player='1672,240', coins='22', stomps='0', deaths='0', form='small', bonus_lives='0',
                               final_course='2-3', final_area='1', final_view='2', cleared='1', checkpoint='1',
                               pipes='1', side_exits='2', star_mask='0', goal_points='800', time_bonus='21200')),
+        ('skyway-secret', dict(player='5096,1248', coins='7', stomps='2', deaths='0', form='small', bonus_lives='0',
+                               final_course='3-2', final_area='1', final_view='2', cleared='1', checkpoint='1',
+                               pipes='2', side_exits='0', star_mask='2', goal_points='400', time_bonus='17950')),
         ('manor-secret', result),
         ('manor-stars', dict(result, coins='21', stomps='5', doors='4', star_mask='7', time_bonus='13000'))):
     check_course_result(name, expected)
@@ -1173,6 +1176,9 @@ skewer_run = route('skewers-run')
 shortcut = route('shortcut')
 shortcut_run = route('shortcut-run')
 skyway = route('skyway')
+skyway_secret = route('skyway-secret')
+assert len(skyway_secret) == 2751 and skyway_secret[:1135] == skyway[:1135]
+assert route('skyway-secret', '--course', '3-2') == skyway_secret
 skyway_run = route('skyway-run')
 treetops = route('treetops')
 assert fence_run == skyway_run + fence and len(fence_run) == 65497

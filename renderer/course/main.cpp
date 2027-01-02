@@ -4,6 +4,7 @@
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
+#include "skyway_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
 #include "frame_clock.hpp"
@@ -98,6 +99,7 @@ constexpr Route routes[] = {
     {"treetops", Controls::treetops, Controls::treetopsTicks, "3-2"},
     {"treetops-run", Controls::treetopsRun, Controls::treetopsRunTicks, "1-1", 16},
     {"skyway", Controls::skyway, Controls::skywayTicks, "3-2"},
+    {"skyway-secret", native::skywaySecret, native::skywaySecretTicks, "3-2"},
     {"skyway-run", Controls::skywayRun, Controls::skywayRunTicks, "1-1", 16},
     {"fence", Controls::fence, Controls::fenceTicks, "3-8"},
     {"fence-run", Controls::fenceRun, Controls::fenceRunTicks, "1-1", 17},
@@ -316,7 +318,7 @@ struct Options {
                         "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-pipe, mini-castle, "
                         "mummy-run, shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
-                        "treetops-run, skyway, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
+                        "treetops-run, skyway, skyway-secret, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
                         "loft, loft-run, tower3, tower3-run, reef, reef-run, coral, coral-run, surge, surge-run, "
                         "lagoon, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
@@ -521,7 +523,7 @@ struct Options {
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mini-pipe|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|"
                        "coast|coast-run|"
-                       "treetops|treetops-run|skyway|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
+                       "treetops|treetops-run|skyway|skyway-secret|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
                        "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-"
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"

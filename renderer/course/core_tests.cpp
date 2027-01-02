@@ -2,6 +2,7 @@
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
+#include "skyway_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
 #include "final_castle.hpp"
@@ -6764,6 +6765,49 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     for (int x = 47; x <= 60; ++x) {
         CHECK(arena.terrain.cells[28][x] != 0);
     }
+}
+
+static void skywaySecretRoute(const Cartridge &cart) {
+    Level level(cart, {3, 2, 1});
+    CHECK(level.size() == 4);
+    const auto &main = level.start();
+    const auto *ceiling = main.find(6);
+    CHECK(ceiling && ceiling->view == 2 && main.viewId == 0);
+    CHECK(std::ranges::any_of(main.passages, [&](auto i) { return &main.entrances[i] == ceiling; }));
+    auto *bonus = level.destination(2, 0);
+    auto *outside = level.destination(1, 7);
+    CHECK(bonus && bonus->treetopBonus() && bonus->cloudSpans.size() == 1 && bonus->launchers.size() == 1);
+    CHECK(bonus->sandSwitches.size() == 1 && bonus->blueTiles.size() == 104);
+    CHECK(outside && outside->viewId == 2 && outside->goal && outside->goal->secret && outside->passages.empty());
+
+    Stage s(level);
+    for (unsigned t = 0; t < skywaySecretTicks; ++t) {
+        s.step(skywaySecret(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == skywaySecretTicks));
+        CHECK(&s.room() == (t < 1276 ? &main : t < 1730 ? bonus : outside));
+        CHECK(s.blueActive == (t >= 1522 && t < 1730));
+        if (t == 1522 || t == 1730) {
+            for (const auto &tile : bonus->blueTiles) {
+                CHECK(bonus->terrain.cells[tile.row][tile.column] == (s.blueActive ? tile.active : tile.normal));
+            }
+        }
+        if (t == 1162) {
+            CHECK(s.pipe() == Pipe::Down && s.starCoinMask == 2);
+        } else if (t == 1275) {
+            CHECK(s.camera().x == 256 && s.camera().y == 576);
+        } else if (t == 1729) {
+            CHECK(s.camera().x == 3808 && s.camera().y == 1072);
+        } else if (t == 1460) {
+            CHECK(s.player.grounded && s.player.row() > 736 && s.camera().y == 576);
+        } else if (t == 1596) {
+            CHECK(s.pipe() == Pipe::Up && s.coins == 7);
+        }
+    }
+    CHECK(s.atCheckpoint() && s.alternateExit() && s.transfers == 2 && s.starCoinMask == 2);
+    CHECK(s.coins == 7 && s.stomps == 2 && s.goal.points == 400 && s.goal.timeBonus == 17950);
+    auto next = s.nextAddress();
+    CHECK(next && next->world == 3 && next->course == 5 && next->area == 1);
 }
 
 static void drainSecretRoute(const Cartridge &cart) {
@@ -15967,6 +16011,7 @@ static void courseCoverage(const Cartridge &cart) {
     winterHouseRooms(cart);
     manorSecretRoute(cart);
     drainSecretRoute(cart);
+    skywaySecretRoute(cart);
     manorStarsRoute(cart);
     tower5Retry(cart);
     tower5Route(cart, false);

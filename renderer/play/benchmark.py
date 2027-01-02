@@ -23,7 +23,7 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'shore': 600, 'shore-run': 57770, 'shoal': 1800, 'shoal-run': 58970, 'jets': 3000, 'jets-run': 60170,
                 'coast': 4828, 'coast-run': 61998,
                 'treetops': 740, 'treetops-run': 62738,
-                'skyway': 2899, 'skyway-run': 64897,
+                'skyway': 2899, 'skyway-secret': 2751, 'skyway-run': 64897,
                 'fence': 600, 'fence-run': 65497, 'dodge': 700, 'dodge-run': 65597, 'doorway': 1600, 'doorway-run': 66497,
                 'loft': 2240, 'loft-run': 67137, 'tower3': 3957, 'tower3-run': 68854,
                 'reef': 600, 'reef-run': 69454,
@@ -60,6 +60,7 @@ ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8
             'shortcut': ('shortcut-run', 'lagoon-run', '3-7'),
             'tower3': ('tower3-run', 'skyway-run', '3-8'),
             'skyway': ('skyway-run', 'coast-run', '3-2'),
+            'skyway-secret': (None, 'coast-run', '3-2'),
             'treetops': ('treetops-run', 'coast-run', '3-2'),
             'coast': ('coast-run', 'mummy-run', '3-1'),
             'jets': ('jets-run', 'mummy-run', '3-1'),
@@ -212,11 +213,13 @@ def course_movie(course, route):
         parent, prefix, _ = ISOLATED[route]
         if parent is None:
             # Alternate route from the same entrance, with no combined replay.
-            return relay_movie(course_inputs(course, prefix) + inputs)
-        full = course_inputs(course, parent)
-        if full[COURSE_TICKS[prefix]:] != inputs:
-            raise SystemExit(f'Standalone {route} inputs differ from the {parent} replay')
-        inputs = full
+            # The prefix can include display holds before this course.
+            inputs = course_inputs(course, prefix) + inputs
+        else:
+            full = course_inputs(course, parent)
+            if full[COURSE_TICKS[prefix]:] != inputs:
+                raise SystemExit(f'Standalone {route} inputs differ from the {parent} replay')
+            inputs = full
     movie = relay_movie(inputs)
     # Keep holding the previous input during display-only frames.
     # Use the same boundaries to select the timed intervals below.
@@ -437,6 +440,7 @@ def compare_course(args, player, movie):
               'tower3': 'World 3 Tower through all three doors and the boss fight',
               'tower3-run': 'World 1-1 through the World 3 Tower clear',
               'skyway': 'World 3-2 through the flagpole',
+              'skyway-secret': 'World 3-2 through the ceiling pipe and secret flag',
               'skyway-run': 'World 1-1 through the World 3-2 flagpole',
               'treetops': 'World 3-2 to the checkpoint',
               'treetops-run': 'World 1-1 through the World 3-2 checkpoint',
@@ -607,6 +611,7 @@ def compare_course(args, player, movie):
                     'doorway-run': ('49,1864', '93', '0', 'small', '0', '0', '0'),
                     'loft-run': ('1064,1120', '93', '0', 'small', '0', '0', '0'),
                     'tower3-run': ('385,448', '93', '0', 'small', '2', '0', '0'),
+                    'skyway-secret': ('5096,1248', '7', '0', 'small', '2', '2', '2'),
                     'skyway': ('5320,480', '11', '0', 'small', '2', '2', '0'),
                     'skyway-run': ('5320,480', '93', '0', 'small', '2', '2', '0'),
                     'treetops': ('1892,480', '3', '0', 'small', '1', '0', '0'),
@@ -709,6 +714,7 @@ def compare_course(args, player, movie):
                         'doorway-run': ('0', '3-8', '1', '15', '3', '0', '0', '0', '470'),
                         'loft-run': ('0', '3-8', '1', '15', '3', '0', '0', '0', '459'),
                         'tower3-run': ('1', '3-8', '2', '15', '3', '22050', '0', '0', '0'),
+                        'skyway-secret': ('1', '3-2', '1', '1', '0', '17950', '400', '0', '0'),
                         'skyway': ('1', '3-2', '1', '1', '0', '17250', '800', '0', '0'),
                         'skyway-run': ('1', '3-2', '1', '15', '3', '17250', '800', '0', '0'),
                         'treetops': ('0', '3-2', '1', '0', '0', '0', '0', '0', '384'),
@@ -762,7 +768,7 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-secret', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run'):
+                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-secret', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-secret', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run'):
                     room = tuple(fields.get(k) for k in ('checkpoint', 'doors', 'final_view'))
                     room += (fields.get('side_exits', '0'),)
                     expected_room = (('0', '5', '1', '0') if route.startswith('shortcut') else
@@ -781,6 +787,7 @@ def compare_course(args, player, movie):
                                      ('0', '0', '2', '0') if route.startswith('drift') else
                                      ('1', '1', '0', '0') if route.startswith('wheels') else
                                      ('1', '0', '1', '0') if route.startswith(('blocks', 'coast')) else
+                                     ('1', '0', '2', '0') if route == 'skyway-secret' else
                                      ('1', '0', '0', '0') if route.startswith(('oasis', 'shoal', 'jets', 'treetops', 'skyway')) else
                                      ('1', '0', '1', '3') if route in ('drain', 'drain-run') else
                                      ('1', '0', '2', '2') if route in ('flood', 'flood-run', 'drain-secret') else

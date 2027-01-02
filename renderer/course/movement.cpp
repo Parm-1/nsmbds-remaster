@@ -505,7 +505,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.passages = !course->passages.empty();
     roomRules.zones = !course->entranceZones.empty();
     roomRules.ledges = bool(course->hangTracks);
-    roomRules.treetops = course->treetopsCourse();
+    roomRules.treetops = course->treetopsCourse() && course->address.area == 1;
     roomRules.capWalkers = course->seesawCourse() || !course->islets.empty() || roomRules.treetops ||
                            !course->heightMushrooms.empty() || !course->pulses.empty();
     roomRules.nets = course->climbingTower();
@@ -523,7 +523,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
     roomRules.launchCamera = roomRules.cloud || roomRules.nets || course->swingCourse() || course->tornadoCourse() ||
-                             course->tideCourse() || (course->spinCliffs() && !course->cannons.empty());
+                             course->tideCourse() || course->treetopBonus() ||
+                             (course->spinCliffs() && !course->cannons.empty());
     roomRules.opening = course->openingCourse();
     cueClock.start(course->music);
     musicCue = false;
@@ -1313,7 +1314,7 @@ void Stage::place(const Course::Entrance *entry) {
         leadLimited = true;
         cameraX = at.x - 128;
         cameraY = entry->y - (roomRules.cloud ? course->walking.lower : 144);
-        if (Transit::upperExit(*course)) {
+        if (Transit::upperExit(*course) || course->treetopBonus()) {
             cameraY = course->top + course->height - 192;
         }
         if (course->secondTower() && (entry->cameraOrigin.x || entry->cameraOrigin.y)) {
@@ -2798,7 +2799,8 @@ g3::Camera Stage::camera(bool collision) const {
             // These exits latch the new scroll registers during the
             // last fully black frame before the player changes rooms.
             const auto &target = *transit.destination;
-            if (target.openingCourse() || (target.coastCourse() && target.goal)) {
+            if (target.openingCourse() || (target.coastCourse() && target.goal) || target.treetopBonus() ||
+                Transit::skywayExit(target)) {
                 view =
                     target.camera(transit.exit->position().x - 128, target.top + target.height - 192, ticks, collision);
             } else if (target.blockCourse() || (target.skyLiftCourse() && target.goal)) {

@@ -4,6 +4,7 @@
 #include "mini_pipe.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
+#include "skyway_secret.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
 #include "stone_textures.hpp"
@@ -3017,7 +3018,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         mode == "--verify-loft-run" || mode == "--verify-doorway-run" || mode == "--verify-fence-run" ||
         mode == "--verify-dodge-run" || mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
     bool fence = tower3 || loft || doorway || dodge || fenceRun || mode == "--verify-fence" || retainedRects || bounds;
-    bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
+    bool skywaySecretMode = mode == "--verify-skyway-secret";
+    bool skyway = skywaySecretMode || mode == "--verify-skyway" || mode == "--verify-skyway-run";
     bool treetopsRun = fenceRun || mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
     bool treetops = fence || skyway || treetopsRun || mode == "--verify-treetops";
     bool coast = mode == "--verify-coast" || mode == "--verify-coast-run";
@@ -3306,6 +3308,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : doorway    ? (fenceRun ? Controls::doorwayRunTicks : Controls::doorwayTicks)
                  : dodge      ? (fenceRun ? Controls::dodgeRunTicks : Controls::dodgeTicks)
                  : fence      ? (fenceRun ? Controls::fenceRunTicks : Controls::fenceTicks)
+                 : skywaySecretMode ? native::skywaySecretTicks
                  : skyway     ? (treetopsRun ? Controls::skywayRunTicks : Controls::skywayTicks)
                  : treetops   ? (treetopsRun ? Controls::treetopsRunTicks : Controls::treetopsTicks)
                  : coast      ? (shoreRun ? Controls::coastRunTicks : Controls::coastTicks)
@@ -3412,6 +3415,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : doorway    ? (fenceRun ? Controls::doorwayRun : Controls::doorway)
                     : dodge      ? (fenceRun ? Controls::dodgeRun : Controls::dodge)
                     : fence      ? (fenceRun ? Controls::fenceRun : Controls::fence)
+                    : skywaySecretMode ? native::skywaySecret
                     : skyway     ? (treetopsRun ? Controls::skywayRun : Controls::skyway)
                     : treetops   ? (treetopsRun ? Controls::treetopsRun : Controls::treetops)
                     : coast      ? (shoreRun ? Controls::coastRun : Controls::coast)
@@ -4202,6 +4206,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         }
         CHECK(stage.coins == (fenceRun ? 93u : 0u) && stage.extraLives == (fenceRun ? 3u : 0u));
         CHECK(stage.completedStars == (fenceRun ? 15u : 0u));
+    } else if (skywaySecretMode) {
+        CHECK(stage.room().treetopsCourse() && stage.room().viewId == 2 && stage.alternateExit());
+        CHECK(stage.cleared() && stage.transfers == 2 && stage.coins == 7 && stage.starCoinMask == 2);
+        CHECK(stage.player.column() == 5096 && stage.player.row() == 1248);
+        CHECK(stage.goal.timeBonus == 17950 && stage.goal.points == 400);
     } else if (skyway) {
         CHECK(stage.room().treetopsCourse() && stage.atCheckpoint() && stage.cleared());
         CHECK(stage.ticks == 2898 && stage.stomps == 2 && stage.starCoinMask == 2);
@@ -4614,6 +4623,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-treetops",
     "--verify-treetops-run",
     "--verify-skyway",
+    "--verify-skyway-secret",
     "--verify-skyway-run",
     "--verify-fence",
     "--verify-fence-run",

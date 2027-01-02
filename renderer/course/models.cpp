@@ -4368,7 +4368,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                 cloudMeshes = std::make_unique<CloudMeshes>();
                 auto data = unpack(cart.file(FILE_ENEMY_I_KUMO_NSBTX).subspan(4));
                 Resource root{data};
-                TextureBank bank(gpu, root.at(root.word(16)), 0x74000, 0x15e00);
+                // The 3-2 cloud stays resident through the linked World 3
+                // underwater rooms. Leave their textures and palettes intact.
+                TextureBank bank(gpu, root.at(root.word(16)), 0x75800, 0x15f80);
                 unsigned longest = 0;
                 for (auto &view : level.areas()) {
                     for (auto &at : view->cloudSpans) {

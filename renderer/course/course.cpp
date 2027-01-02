@@ -561,19 +561,19 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.wrapMask = (word(settings, 2) & 0x20) && !c.left && c.width == 256 ? 0xfffff : -1;
     c.height = word(rect, 6);
     c.viewId = rect[8];
-    // ResolveEntryAtPositionForSlot probes the door's coordinates. The
-    // view byte selects an arrival camera and can name a different room
-    // (the World 3 tower arena door and the World 2-4 Mini pipe).
+    // ResolveEntryAtPositionForSlot probes the mouth's coordinates. The
+    // view byte selects an arrival camera, which may be in a different
+    // room (the 3-2 ceiling pipe points to the secret flag's view).
     c.passages.clear();
     for (unsigned i = 0; i < c.entrances.size(); ++i) {
         const auto &e = c.entrances[i];
         if (!e.targetArea) {
             continue;
         }
-        bool local =
-            (e.door() || e.shortPipe())
-                ? e.x >= c.left && e.x < c.left + c.width && e.y >= c.top && e.y < c.top + c.height
-                : e.view == c.viewId && (e.pipe() != Pipe::None || (c.brickCourse() && !e.type && e.targetArea == 2));
+        // A mouth may straddle the top of the view (World 1 Castle).
+        bool local = (e.door() || e.pipe() != Pipe::None)
+                         ? e.x >= c.left && e.x < c.left + c.width && e.y + 16 > c.top && e.y < c.top + c.height
+                         : e.view == c.viewId && c.brickCourse() && !e.type && e.targetArea == 2;
         if (local) {
             c.passages.push_back(i);
         }
@@ -1079,7 +1079,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // CloudPlatform's first control point lies eight pixels left of
         // the sprite. The wide landing cloud begins outside the view.
         if (kind == 0x143 &&
-            (c.cloudSteps() || c.railClouds() || c.switchbackCourse() || (c.skyVine() && c.vineRoom())) &&
+            (c.cloudSteps() || c.railClouds() || c.switchbackCourse() || c.treetopBonus() ||
+             (c.skyVine() && c.vineRoom())) &&
             !word(entry, 6) && dword(entry, 8) <= 15) {
             unsigned spans = 4 + 2 * dword(entry, 8);
             if (y >= c.top && y < c.top + c.height && x - 8 < c.left + c.width && x + int(spans) * 16 + 4 > c.left) {
@@ -2192,10 +2193,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             (!dword(entry, 8) || ((c.spinRiver() || c.skySpin()) && dword(entry, 8) == 0x1800))) {
             c.launchers.push_back({x + 8, y});
         }
-        // The upright P Switches in 4-6, 4-A, 5-A and 5-B are single-use. Both the brick
+        // The upright P Switches in these rooms are single-use. Both the brick
         // conversion and the switch timer use the shared blue event.
-        if ((c.iceFields() || c.vineRoom() || c.deepSwamp() || c.vineSwamp()) && kind == 0x42 && !word(entry, 6) &&
-            !dword(entry, 8)) {
+        if ((c.iceFields() || c.vineRoom() || c.deepSwamp() || c.vineSwamp() || c.treetopBonus()) &&
+            kind == 0x42 && !word(entry, 6) && !dword(entry, 8)) {
             c.sandSwitches.push_back({{x, y, 0}, false, false, true, true});
         }
         // The two underwater caps are inverted, single-use P Switches.
@@ -2382,7 +2383,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.railClouds() || c.skyVine() || c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() ||
         c.spikeTower() || c.lavaTower() || c.stoneTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() ||
         c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() ||
-        c.snakeTower() || webs || c.vineSwamp() || !c.ropes.empty()) {
+        c.snakeTower() || webs || c.vineSwamp() || c.treetopBonus() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

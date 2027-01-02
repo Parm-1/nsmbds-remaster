@@ -279,6 +279,9 @@ struct Course {
     bool treetopsCourse() const {
         return address.world == 3 && address.course == 2;
     }
+    bool treetopBonus() const {
+        return treetopsCourse() && address.area == 2;
+    }
     bool pipeMaze() const {
         return address.world == 3 && address.course == 5;
     }

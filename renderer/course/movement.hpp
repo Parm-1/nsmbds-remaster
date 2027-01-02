@@ -5796,6 +5796,9 @@ class Stage {
         static bool upperExit(const Course &room) {
             return room.sewerCourse() && room.goal && room.goal->secret;
         }
+        static bool skywayExit(const Course &room) {
+            return room.treetopsCourse() && room.goal && room.goal->secret;
+        }
         unsigned sideDelay() const {
             // The upper sewer passage loads its smaller flagpole view
             // one tick sooner than the main exit does.
@@ -5826,6 +5829,14 @@ class Stage {
                 // The return from the cannon room holds the closed iris
                 // ten frames longer than the outbound transfer.
                 return {90, 73};
+            }
+            // In 3-2 the cloud room loads before the larger outdoor view.
+            // Both reopen for 73 updates before the first pipe exit step.
+            if (target.treetopBonus()) {
+                return {78, 73};
+            }
+            if (skywayExit(target)) {
+                return {85, 73};
             }
             if (target.reefCourse() && address.area == 2) {
                 // After the two DS display holds, the camera and player

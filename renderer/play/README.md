@@ -513,6 +513,17 @@ The fresh-save replay clears World 3-1 and enters World 3-2 on DS frame 85,122, 
 
 Each linked comparison times 20 gameplay intervals. It excludes 4,200 startup frames, 18,920 world-map and entry frames, and four repeated display frames. Only the last interval contributes to `treetops` and `skyway` timing. The reference still plays through the earlier courses to reach World 3-2.
 
+#### World 3-2 secret exit
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route skyway-secret --runs 2
+```
+
+The [native replay](../course/README.md#world-3-2-secret-exit) starts in World 3-2. The DS movie reuses the normal campaign through World 3-1, including four repeated display frames. The timed interval spans DS frames 85,122–87,872 inclusive.
+
+A USA reference replay resumed just before course entry. Both players reached the castle at (5096, 1248) on update 2,751. The clocks and coin pickups agreed after accounting for 82 coins carried into the DS run. Fixed-point position matched on 2,147 updates. The differences cover updates 1,453–1,730 in the cloud chamber and 1,915–2,240 on the rocking mushrooms. The benchmark checks the native result and repeatability. The two players still have different graphics, audio and display workloads.
+
 #### World 3-1 beach and underwater opening
 
 ```sh
