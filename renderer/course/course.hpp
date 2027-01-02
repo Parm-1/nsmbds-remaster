@@ -70,6 +70,9 @@ struct Course {
     bool tornadoCourse() const {
         return address.world == 6 && address.course == 7 && address.area == 1 && viewId == 0;
     }
+    bool tornadoBonus() const {
+        return address.world == 6 && address.course == 7 && address.area == 2;
+    }
     bool duneCourse() const {
         return address.world == 2 && address.course == 4 && address.area == 1 && viewId == 0;
     }
@@ -424,7 +427,7 @@ struct Course {
     struct EntranceZone {
         int left, top, right, bottom;
         unsigned area, entry;
-        bool immediate, climbing;
+        bool immediate, climbing, standing;
     };
     std::vector<EntranceZone> entranceZones;
     struct SideExit {

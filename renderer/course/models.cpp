@@ -1675,7 +1675,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
-    bool desertActors = false, cloudActors = false, pipeActors = false, chute = false, stairs = false,
+    bool hasPokeys = false, hasSpinies = false, cloudActors = false, pipeActors = false, chute = false, stairs = false,
          groundPlants = false;
     unsigned warpWorld = 0;
     unsigned dunes = 0;
@@ -1852,7 +1852,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                 railHall = true;
                 liftWidths |= 1u << 4;
             }
-            desertActors |= !room->spiked.empty();
+            // One draw per segment. Spinies use their own animated mesh,
+            // while Pokeys share the head and body across all heights.
+            unsigned spikedParts = 0;
+            for (const auto &enemy : room->spiked) {
+                spikedParts += enemy.segments;
+                hasSpinies |= enemy.segments == 1;
+                hasPokeys |= enemy.segments > 1;
+            }
             hasSpikeBalls |= !room->spikeBalls.empty();
             hasThwomps |= !room->thwomps.empty();
             hasSparks |= !room->sparks.empty() || room->thunderRoom();
@@ -1917,7 +1924,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                     (room->frameTower() ? 2 : 1) * room->netPanels.size() + 2 * room->sparks.size() +
                     room->toggles.size() + room->cannons.size() + 2 * room->swings.size() + 7 * room->pulleys.size() +
                     (room->ring ? 9 : 0) + 3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) +
-                    9 * room->spiked.size() + 2 * room->hoppers.size() + room->kabombs.size() +
+                    spikedParts + 2 * room->hoppers.size() + room->kabombs.size() +
                     (room->kabombs.empty() ? 0 : 10) + 3 * (room->boomerangBro.has_value() + room->brothers.size()) +
                     3 * room->lifts.size() + room->platforms.size() + room->pipePlants.size() +
                     room->cloudZones.size() * 6 + room->tornadoes.size() + room->arrows.size() + room->manholes.size() +
@@ -3398,7 +3405,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         ring = cache.append(p, 2.f);
         ring.yaw = true;
     }
-    if (desertActors || cloudActors || thunderFight || liftWidths || platformWidths || stackHeights || hasThrower) {
+    if (hasPokeys || hasSpinies || cloudActors || thunderFight || liftWidths || platformWidths || stackHeights ||
+        hasThrower) {
         desert = std::make_unique<Desert>();
     }
     std::optional<Model> winterBro;
@@ -3518,7 +3526,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         hopper.shape(p, 3, 0, 2, 0);
         desert->feet = cache.append(p, 1.f);
     }
-    if (desertActors) {
+    if (hasPokeys) {
         // Store just two meshes for every size and sway phase. Instance
         // yaw is applied by the actor vertex shader.
         Model head(gpu, cart.file(FILE_ENEMY_SANBO_HEAD_NSBMD), 0, 0x5a800, 0x14000);
@@ -3540,7 +3548,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             part.yaw = true;
         }
     }
-    if (desertActors || cloudActors || thunderFight) {
+    if (hasSpinies || cloudActors || thunderFight) {
         auto data = unpack(cart.file(0x5eb).subspan(4));
         auto motionData = unpack(cart.file(0x5ea).subspan(4));
         Model spiny(gpu, data, 0, 0x5ac00, 0x14500);

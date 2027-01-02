@@ -1,5 +1,6 @@
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
+#include "sand_stars.hpp"
 #include "final_castle.hpp"
 #include "course_session.hpp"
 #include "g3/actor_history.hpp"
@@ -13394,6 +13395,36 @@ static Address tornadoRoute(const Cartridge &cart) {
     for (const auto &r : s.clouds) {
         CHECK(r.phase == CloudRider::Absent && !r.delay);
     }
+    CHECK(room.entranceZones.size() == 1);
+    const auto &pit = room.entranceZones.front();
+    CHECK(pit.left == 1440 && pit.top == 496 && pit.right == 1488 && pit.bottom == 544);
+    CHECK(pit.standing && !pit.climbing && !pit.immediate && pit.area == 2 && pit.entry == 0);
+    for (unsigned t = 1; t <= sandStarsTicks; ++t) {
+        s.step(sandStars(t - 1));
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == sandStarsTicks));
+        bool shaft = t >= 1268 && t < 2272;
+        bool plant = t >= 3482 && t < 3879;
+        CHECK(s.room().address.area == (shaft || plant ? 2u : 1u));
+        CHECK(s.room().viewId == unsigned(plant || t >= 4527));
+        CHECK(s.sideExits == unsigned(t >= 1268));
+        CHECK(s.transfers == unsigned((t >= 2272) + (t >= 3482) + (t >= 3879) + (t >= 4527)));
+        CHECK(s.starCoinMask == (t < 566 ? 0 : t < 1375 ? 1 : t < 3694 ? 3 : 7));
+        CHECK(s.atCheckpoint() == (t >= 2414));
+        if (t == 1268) {
+            CHECK(s.player.column() == 1064 && s.player.row() == 112 && s.camera().y == 96);
+            CHECK(s.room().spiked.size() == 3 && s.room().groundPlants.empty());
+        }
+        if (t == 3482) {
+            CHECK(s.room().spiked.empty() && s.room().groundPlants.size() == 1);
+            CHECK(s.groundPlants.size() == 1 && s.groundPlants.front().giant);
+        }
+    }
+    CHECK(s.room().goal && !s.room().goal->secret && s.coins == 22 && s.stomps == 1);
+    CHECK(s.player.column() == 792 && s.player.row() == 1232);
     return room.address;
 }
 

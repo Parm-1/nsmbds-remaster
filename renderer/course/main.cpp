@@ -2,6 +2,7 @@
 #include "progress.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "sand_stars.hpp"
 #include "frame_clock.hpp"
 #include "g3/vulkan.hpp"
 #include "sdl_window.hpp"
@@ -132,6 +133,7 @@ constexpr Route routes[] = {
     {"whirlpool", Controls::whirlpool, Controls::whirlpoolTicks, "6-5"},
     {"whirlpool-run", Controls::whirlpoolRun, Controls::whirlpoolRunTicks, "1-1", 34},
     {"sand-spin", Controls::sandSpin, Controls::sandSpinTicks, "6-7"},
+    {"sand-stars", native::sandStars, native::sandStarsTicks, "6-7"},
     {"swing-path", Controls::swingPath, Controls::swingPathTicks, "6-8"},
     {"swamp-ride", Controls::swampRide, Controls::swampRideTicks, "4-1"},
     {"cloud-climb", Controls::cloudClimb, Controls::cloudClimbTicks, "4-2"},
@@ -317,7 +319,7 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
-                        "sand-spin, swing-path, swamp-ride, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, "
+                        "sand-spin, sand-stars, swing-path, swamp-ride, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, "
                         "deep-swamp, bomb-battery, bomb-battery-secret, frame-tower, swing-castle, turntable-house, "
                         "finger-house, "
                         "finger-house-secret, sky-pipes, "
@@ -523,7 +525,7 @@ struct Options {
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-toss|balance-run|"
                        "volcano|volcano-"
-                       "run|brigade|brigade-run|eruption|eruption-run|sand-spin|swing-path|swamp-ride|cloud-climb|"
+                       "run|brigade|brigade-run|eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|bomb-battery|bomb-battery-secret|stone-"
                        "thunder-castle|tower|frame-tower|swing-castle|turntable-house|finger-house|finger-house-secret|"
                        "sky-pipes|wave-"

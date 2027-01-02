@@ -2157,7 +2157,17 @@ build/linux/course/g3_course_tests --verify-sand-spin "$rom" --scale 4 --compact
 
 The `sand-spin` replay takes 2,971 updates, uses both tornadoes and reaches the flag with 20 regular coins, one Star Coin, one stomp and no deaths. Each of the eight [Lakitu zones](../../src/ov066/jugem_creator.cpp) has its own rider, timers and Spiny slots. Their bounds overlap. The [tornado contact](../../src/ov086/sand_tornado.cpp) and [spin release](../../src/ov010/slot_player.cpp) run in fixed point. The [model loader](models.cpp) prepares 40 poses with the two shells’ texture transforms for playback at half speed. The [tests](core_tests.cpp) restart during the first lift and check the player and riders reset.
 
-The other two Star Coins, alternate entrances, Hammer Bros., flying blocks and some coin placements remain incomplete. Rider movement, tornado contact timing and appearance still need DS comparisons. The rendering checks compare incremental and full Vulkan output.
+For the second Star Coin, slow down after the first coin and sink into the narrow sand pit between the ledges. The [entrance collider](../../src/ov054/entrance_collider.cpp) leads to the top of a shaft. Slide down the left wall and wall jump right under the overhang. Drop back down the left side, avoid the Spinies and climb the opposite side to the pipe. After the second tornado, press Down on the pipe to the right of the two hills. Jump left over the giant Piranha Plant for the third Star Coin and leave through the left pipe.
+
+The `sand-stars` replay starts as Small Mario, collects all three Star Coins and clears with 22 regular coins, one stomp and no deaths. The two bonus rooms use separate views of area 2. The loader keeps their enemies separate. The [model cache](models.cpp) counts one draw per Spiny or Pokey segment and skips the Pokey meshes when a level has only Spinies.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route sand-stars --frames 5313
+build/linux/course/g3_course_tests --verify-sand-stars "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-sand-stars "$rom" --scale 4 --compact
+```
+
+Hammer Bros., flying blocks and some coin placements remain incomplete. Rider movement, tornado contact timing and appearance still need DS comparisons. The rendering checks compare incremental and full Vulkan output.
 
 ### World 7-4 spinning platforms
 

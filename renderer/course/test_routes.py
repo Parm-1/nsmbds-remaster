@@ -703,6 +703,18 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for sand-spin')
 
+sand_stars = route('sand-stars')
+assert sand_stars == route('sand-stars', '--course', '6-7')
+result = dict(player='792,1232', coins='22', stomps='1', deaths='0', form='small', bonus_lives='0',
+              final_course='6-7', final_area='1', final_view='1', cleared='1', checkpoint='1', star_mask='7', pipes='4', side_exits='1')
+check_course_result('sand-stars', result)
+for key in result:
+    try:
+        check_course_result('sand-stars', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for sand-stars')
+
 swing_path = route('swing-path')
 assert swing_path == route('swing-path', '--course', '6-8')
 result = dict(player='7368,752', coins='59', stomps='4', deaths='0', form='small', bonus_lives='0',
@@ -1353,6 +1365,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (rescue, 0xf3b88ac9), (rescue_run, 0x09b876d5), (pulse_caps_stars, 0xc4c45539),
                        (brick_run, 0xeb1b2762),
                        (sand_spin, 0xa1d9f3cc),
+                       (sand_stars, 0xe4cb6ccb),
                        (swing_path, 0xe3b71aa0),
                        (swamp_ride, 0xaf47acc1),
                        (cloud_climb, 0xf5477cc6),

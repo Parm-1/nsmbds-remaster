@@ -980,18 +980,21 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             ++placed;
             continue;
         }
-        // Overhead EntranceColliders and their return zones
+        // Overhead, return and quicksand EntranceColliders
         // sit outside the actor filter. Width and height are stored minus one.
-        if (((address.world == 8 && address.course == 1) || c.volcanoShaft() || c.hasVine()) &&
+        if (((address.world == 8 && address.course == 1) || c.volcanoShaft() || c.hasVine() || c.tornadoCourse()) &&
             word(entry, 0) == 0x9b && !word(entry, 6)) {
             auto param = dword(entry, 8);
             unsigned target = (param >> 20) & 15;
             int right = x + 16 * (1 + int((param >> 8) & 15));
             int bottom = y + 16 * (1 + int((param >> 4) & 15));
-            if ((address.area == 1 && target == 2 && bottom <= c.top) ||
+            // The sand pit at the bottom of 6-A leads to a normal spawn
+            // above the bonus room, unlike the overhead vine and pipe exits.
+            bool drop = c.tornadoCourse() && target == 2 && y + 16 == c.top + c.height;
+            if (drop || (address.area == 1 && target == 2 && bottom <= c.top) ||
                 (address.area == 2 && target == 1 && y >= c.top + c.height)) {
-                c.entranceZones.push_back(
-                    {x, y, right, bottom, target, param & 15, bool(param & 0xf000000), ((param >> 16) & 3) == 1});
+                c.entranceZones.push_back({x, y, right, bottom, target, param & 15, bool(param & 0xf000000),
+                                           ((param >> 16) & 3) == 1, drop || target == 1});
             }
             continue;
         }
@@ -1827,7 +1830,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if ((c.swingCourse() || c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave() ||
              c.iceCastleHall() || c.pipeForest() || c.pipeMaze() || c.deepSwamp() || c.vineSwamp() || c.skyVine() ||
-             c.skyPipes()) &&
+             c.skyPipes() || (c.tornadoBonus() && kind == 0x7a)) &&
             !word(entry, 6) &&
             (!dword(entry, 8) || (dword(entry, 8) == 1 && ((c.pipeForest() && kind == 0x17) ||
                                                            (c.pipeMaze() && (kind == 0x17 || kind == 0x18)))))) {
@@ -1992,7 +1995,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                              (c.ghostHouse() && dword(entry, 8) == 0xc03) ||
                              (c.firebarCourse() && (dword(entry, 8) & ~0x10f00u) == 0x1000003));
         if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() || c.switchbackCourse() ||
-             ((c.tideCourse() || c.volcanoShaft()) && kind == 0x25) || hallLift) &&
+             ((c.tideCourse() || c.volcanoShaft() || c.tornadoBonus()) && kind == 0x25) || hallLift) &&
             !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             using L = Course::Lift;
@@ -2871,13 +2874,12 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             rooms.push_back(std::move(target));
         }
         for (auto &zone : room.entranceZones) {
-            bool returning = zone.area == 1;
-            if (!destination(zone.area, zone.entry, returning)) {
+            if (!destination(zone.area, zone.entry, zone.standing)) {
                 auto target = std::make_unique<Course>();
                 cart.load({address.world, address.course, zone.area}, *target, zone.entry);
                 auto exit = target->find(zone.entry);
                 require(exit && exit->view == target->viewId &&
-                            exit->type == (returning            ? 0u
+                            exit->type == (zone.standing        ? 0u
                                            : target->vineRoom() ? 21u
                                                                 : 20u),
                         "Invalid entrance zone destination");

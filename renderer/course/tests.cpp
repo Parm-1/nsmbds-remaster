@@ -2,6 +2,7 @@
 #include "course_session.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "sand_stars.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
 #include "../tests/check.hpp"
@@ -2888,7 +2889,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool caps = mode == "--verify-caps" || mode == "--verify-caps-run";
     bool manor = mode == "--verify-manor" || mode == "--verify-manor-run";
-    bool sandSpin = mode == "--verify-sand-spin";
+    bool sandStarsMode = mode == "--verify-sand-stars";
+    bool sandSpin = mode == "--verify-sand-spin" || sandStarsMode;
     bool swingPath = mode == "--verify-swing-path";
     bool swampRide = mode == "--verify-swamp-ride";
     bool cloudClimb = mode == "--verify-cloud-climb";
@@ -3506,8 +3508,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = Controls::swampRideTicks;
         controls = Controls::swampRide;
     } else if (sandSpin) {
-        ticks = Controls::sandSpinTicks;
-        controls = Controls::sandSpin;
+        ticks = sandStarsMode ? native::sandStarsTicks : Controls::sandSpinTicks;
+        controls = sandStarsMode ? native::sandStars : Controls::sandSpin;
     } else if (brickRun) {
         ticks = Controls::brickRunTicks;
         controls = Controls::brickRun;
@@ -3794,8 +3796,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.player.column() == 4584 && stage.player.row() == 736);
     } else if (sandSpin) {
         CHECK(stage.cleared() && stage.room().viewId == 1 && stage.atCheckpoint() && !stage.deaths);
-        CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 1 && !stage.sideExits);
-        CHECK(stage.starCoinMask == 1 && stage.coins == 20 && stage.stomps == 1);
+        CHECK(stage.room().goal && !stage.room().goal->secret && stage.stomps == 1);
+        CHECK(stage.transfers == (sandStarsMode ? 4u : 1u) && stage.sideExits == unsigned(sandStarsMode));
+        CHECK(stage.starCoinMask == (sandStarsMode ? 7 : 1) && stage.coins == (sandStarsMode ? 22 : 20));
         CHECK(stage.player.column() == 792 && stage.player.row() == 1232);
     } else if (brickRun) {
         CHECK(stage.cleared() && stage.room().brickCourse() && stage.atCheckpoint() && !stage.deaths);
@@ -4611,6 +4614,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-burner",
     "--verify-maze",
     "--verify-sand-spin",
+    "--verify-sand-stars",
     "--verify-swing-path",
     "--verify-swamp-ride",
     "--verify-cloud-climb",

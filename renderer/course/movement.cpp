@@ -2664,7 +2664,7 @@ bool Stage::enterZone() {
             y <= zone.top * unit - box.halfHeight || y >= zone.bottom * unit + box.halfHeight) {
             continue;
         }
-        auto target = level->destination(zone.area, zone.entry, zone.area == 1);
+        auto target = level->destination(zone.area, zone.entry, zone.standing);
         if (target) {
             transit.destination = target;
             transit.exit = target->find(zone.entry);
@@ -17260,7 +17260,7 @@ void Stage::step(Controls input) {
         bottom = std::min(bottom, scroll.y.pos + 264 * unit);
     }
     if (roomRules.zones) {
-        if ((p.y < (course->top + 32) * unit || p.y > bottom) && enterZone()) {
+        if ((p.y < (course->top + 32) * unit || p.y > bottom || sinking) && enterZone()) {
             return;
         }
         if (course->address.area == 2) {
