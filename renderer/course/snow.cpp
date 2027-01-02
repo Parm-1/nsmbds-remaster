@@ -170,6 +170,23 @@ void Snowfield::Growing::advance() {
     }
 }
 
+// HangingStrip::UpdateLengthScale, capped variant. With no lateral
+// displacement the 31 point pairs are collinear. Only their spacing
+// is needed for the endpoint, bounds and strip rendering.
+void Stage::Strip::advance() {
+    spacing += speed;
+    if (spacing > target) {
+        speed = (-speed * 3 + 2) >> 2;
+        spacing = target;
+    }
+    speed += 0x20;
+    if (delay && !--delay) {
+        target -= 0x400;
+    } else if (!delay && target < 0x4800) {
+        target = std::max(Body::unit, target - 0x400);
+    }
+}
+
 void Stage::advanceBlocks(const Body &before, int view, bool diving) {
     const auto &field = course->snow;
     auto &p = player;
@@ -288,6 +305,59 @@ void Stage::advanceBlocks(const Body &before, int view, bool diving) {
         for (auto &f : flyingRow) {
             stepBlock(f);
         }
+    }
+    if (!strips.empty()) {
+        bool visible = false;
+        for (size_t i = 0; i < strips.size(); ++i) {
+            auto &strip = strips[i];
+            if (strip.target == unit) {
+                continue;
+            }
+            auto at = course->stripBlocks[i];
+            int x = at.x * unit, oldTop = at.y * unit + strip.length();
+            strip.advance();
+            if (strip.target == unit) {
+                strip.rider = false;
+                continue;
+            }
+            visible = true;
+            int top = at.y * unit + strip.length();
+            if (strip.broken) {
+                continue;
+            }
+            if (at.star && strip.used && top != oldTop) {
+                // UpdateContentOffsetAndPos keeps the Star attached to
+                // the moving end until its 0x500-per-tick rise completes.
+                for (auto &item : items) {
+                    if (item.kind == Reward::Star && item.rise && item.body.x == x) {
+                        item.body.y += top - oldTop;
+                    }
+                }
+            }
+            if (form == Form::Mega && std::abs(p.x - x) < 32 * unit &&
+                p.y >= top && p.y - 105 * unit <= top + 16 * unit) {
+                strip.broken = true;
+                strip.rider = false;
+                strip.delay = 1;
+                continue;
+            }
+            if (!contact(x, x, top, oldTop, top + 16 * unit, oldTop + 16 * unit, strip.rider, true)) {
+                continue;
+            }
+            if (!strip.rider) {
+                strip.speed = -0x100;
+            }
+            if (!strip.used) {
+                strip.used = true;
+                auto reward = at.star ? Reward::Star : largeBody(form) ? Reward::Flower : Reward::Mushroom;
+                items.push_back({{x, top + 16 * unit}, reward, 16 * unit});
+                items.back().downward = strip.rider;
+            }
+        }
+        if (!visible) {
+            strips.clear();
+        }
+        return;
     }
     auto grow = [&](Course::Spawn at, Snowfield::Growing &g) {
         if (!g.height && !g.velocity && !g.rider && std::abs(p.column() - at.x) > 16) {

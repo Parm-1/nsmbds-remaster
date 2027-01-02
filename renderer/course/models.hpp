@@ -94,7 +94,7 @@ class Models {
     void drawGrowing(Course::Spawn, const Snowfield::Growing &, g3::Camera);
     void drawSnow(const Stage &, g3::Camera);
     struct Sewer {
-        g3::Actor barrel{};
+        g3::Actor barrel{}, strip{};
         std::array<g3::Actor, Course::Water::banks> surface{}, submerged{};
         std::array<g3::Actor, 4> dune{};
         std::array<g3::Actor, 3> button{}, redButton{}, blueButton{};

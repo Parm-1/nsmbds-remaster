@@ -105,7 +105,7 @@ struct Killer {
 
 constexpr int unit = Body::unit;
 constexpr int tileSize = 16 * unit;
-// The set of platform types is fixed at room entry. Keep it in a
+// Cache platform types on room entry and switch edges. Use a
 // single load for the player step, including offscreen spawns.
 enum PlatformMask : std::uint32_t {
     noPlatforms = 0,
@@ -130,7 +130,7 @@ enum PlatformMask : std::uint32_t {
     hasSwingDeck = 1u << 20,
     hasPathWiggler = 1u << 19,
     hasShiftingLift = 1u << 18,
-    hasFlyingCoin = 1u << 21,
+    hasMovingBlocks = 1u << 21,
     hasWaveFloor = 1u << 22,
 };
 constexpr int riseSpeed = 0x500;
@@ -473,6 +473,7 @@ void Stage::respawn(Form initial) {
     course = start;
     changes.clear();
     castleSwitches = 0;
+    stripSwitchSpent = false;
     hubOpen = false;
     outlines.clear();
     coinBlocks.clear();
@@ -762,6 +763,11 @@ void Stage::place(const Course::Entrance *entry) {
     dipFloor.assign(course->dippingSurface ? course->dippingSurface->count : 0, {});
     dip = {};
     sandButtons.assign(course->sandSwitches.size(), {});
+    strips.clear();
+    if (!course->stripBlocks.empty()) {
+        strips.reserve(course->stripBlocks.size());
+        sandButtons.front().spent = stripSwitchSpent;
+    }
     fingerAngles.assign(course->fingers.size(), 0);
     if (course->mirrorChamber() || course->burnerHall()) {
         // Opening a brick and pressing its switch are separate events.
@@ -1050,7 +1056,7 @@ void Stage::place(const Course::Entrance *entry) {
         (!ropes.empty() ? hasRope : noPlatforms) | (!course->lifts.empty() ? hasLift : noPlatforms) |
         (!wheels.empty() ? hasWheel : noPlatforms) | (!squares.empty() ? hasSquareLift : noPlatforms) |
         (!hoppers.empty() ? hasBlockhopper : noPlatforms) | (!course->pulses.empty() ? hasPulse : noPlatforms) |
-        (course->snow ? hasSnow : (course->flyingCoin || !course->flyingRow.empty()) ? hasFlyingCoin : noPlatforms) |
+        (course->snow ? hasSnow : (course->flyingCoin || !course->flyingRow.empty()) ? hasMovingBlocks : noPlatforms) |
         (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) |
         (course->tiltPlatform ? hasTilt : noPlatforms) | (!islets.empty() ? hasIslets : noPlatforms) |
         (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
@@ -1899,8 +1905,15 @@ void Stage::advanceSand(const Body &before, bool lowering) {
         int surface = at.y + (state.drop >> 12) + (!at.hidden && !at.inverted && !course->ghostStairwell());
         if (state.remaining && !at.permanent && !--state.remaining) {
             state.contacts = 0;
-            if (at.blue && at.retracts) {
+            if (at.retracts && (at.blue || !course->stripBlocks.empty())) {
                 state.spent = true;
+                if (!strips.empty()) {
+                    // gStripTimerValues staggers retraction after flag expiry.
+                    CourseRandom random{ticks};
+                    for (auto &strip : strips) {
+                        strip.delay = 7 + 8 * ((random.advance() >> 16) & 3);
+                    }
+                }
                 continue;
             }
             // The returning cap launches a rider from its lowered height.
@@ -1927,6 +1940,11 @@ void Stage::advanceSand(const Body &before, bool lowering) {
             }
             state.remaining = duration;
             hubOpen |= at.permanent;
+            if (!course->stripBlocks.empty()) {
+                stripSwitchSpent = true;
+                strips.resize(course->stripBlocks.size());
+                roomRules.movingPlatforms |= hasMovingBlocks;
+            }
         }
         // The lowering surface switches states on the event tick.
         // Displacement starts on its next update.
@@ -15250,7 +15268,11 @@ void Stage::updateRewards() {
         } else if (item.rise) {
             int step = std::min(item.rise, riseSpeed);
             item.rise -= step;
-            b.y -= step;
+            b.y += item.downward ? step : -step;
+            if (item.rise && (item.downward || (item.kind == Reward::Star && !strips.empty()))) {
+                // A hanging Star attaches its collider after emerging.
+                return false;
+            }
             if (!item.rise) {
                 if (stock) {
                     item.age = 0;
@@ -15259,7 +15281,7 @@ void Stage::updateRewards() {
                 if (item.kind != Reward::Flower) {
                     b.vx = gContentVelocityXBySide[0];
                 }
-                if (item.kind == Reward::Star) {
+                if (item.kind == Reward::Star && !item.downward) {
                     b.vy = -0x4000;
                 }
             }
@@ -16448,7 +16470,8 @@ void Stage::advanceMega(Controls input) {
     constexpr auto bounds = gPowerBoundsRectRow3;
     constexpr int half = bounds.halfWidth, tall = 2 * bounds.halfHeight;
     auto &p = player;
-    int oldX = p.x;
+    const Body before = p;
+    int oldX = before.x;
     auto obstacle = [&](int x, int y) {
         // Also enforce the side walls above the highest visible tiles.
         if (x < course->left * unit || x >= (course->left + course->width) * unit) {
@@ -16517,6 +16540,17 @@ void Stage::advanceMega(Controls input) {
             p.vy = 0;
         } else {
             p.y += p.vy;
+        }
+    }
+    // Mega bypasses ordinary player motion. Keep the room timer and
+    // strips advancing while its larger bounds can break the blocks.
+    if (!course->stripBlocks.empty()) {
+        advanceSand(before, false);
+        if (!strips.empty()) {
+            advanceBlocks(before, viewOrigin().x, false);
+            if (strips.empty()) {
+                roomRules.movingPlatforms &= ~hasMovingBlocks;
+            }
         }
     }
     stride += std::abs(p.vx);
@@ -17639,10 +17673,13 @@ void Stage::step(Controls input) {
                 floorShape = flat;
             }
         }
-        // Flying blocks support a rider across ticks. Resolve them after
+        // Moving blocks support a rider across ticks. Resolve them after
         // clearing the previous platform contact, just like advanceSnow.
-        if (platforms & hasFlyingCoin) {
+        if (platforms & hasMovingBlocks) {
             advanceBlocks(before, old.x, diving);
+            if (strips.empty() && !course->stripBlocks.empty()) {
+                roomRules.movingPlatforms &= ~hasMovingBlocks;
+            }
             if (riding) {
                 floorShape = flat;
             }

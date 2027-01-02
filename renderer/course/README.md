@@ -3293,11 +3293,16 @@ The replay finishes with 15 coins, the second Star Coin and no deaths. The [turn
 
 Stay on the ground as you pass under the first group of platforms. Press Up at the door at the bottom. In the side room, walk right, turn around, and press Up at the same door. Back in the hall, jump twice to get up to the first turntable. The `ghost-return` replay follows the regular route from there. It passes through four doors and two pipes, gets the second Star Coin and clears the normal exit in 6,244 input updates.
 
-This tests the round trip through area 2, view 1. The switch and the four [hanging blocks](../../src/ov098/hanging_strip_block.cpp) in the side room still need native behavior. This replay does not reach the first Star Coin.
+The [`ghost-switch` replay](door_detours.hpp) takes the same door. Run right, jump onto the switch on the pedestal, then drop down the left side. Hit the second of four [hanging blocks](../../src/ov098/hanging_strip_block.cpp) from below. The Super Star bounces off the right wall and returns after the blocks retract. Catch it and go back through the door. Invincibility carries into the hall. The other three blocks offer a Super Mushroom or Fire Flower depending on your form.
+
+The single-use switch drives event 11 for 540 updates. The native player computes [strip length](../../src/ov010/hanging_strip.cpp) in fixed point and stretches one two-pixel-wide quad per visible strip. The block and its collider share the same endpoint. The tests cover a second run to collect a Mushroom after restarting. Sideways strip motion, exact DS timing and the original 3D block appearance still need comparison. Neither detour collects the first Star Coin.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route ghost-return --window-height 720
 build/linux/course/g3_course_tests --verify-ghost-return "$rom" --scale 4 --compact
+build/linux/course/g3_course --rom "$rom" --play --route ghost-switch --window-height 720
+build/linux/course/g3_course_tests --verify-ghost-switch "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-ghost-switch "$rom" --scale 4 --compact
 ```
 
 ### World 4 Ghost House secret exit

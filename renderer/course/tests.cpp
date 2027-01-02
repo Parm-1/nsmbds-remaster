@@ -2943,7 +2943,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool swingCastle = mode == "--verify-swing-castle";
     bool frameTower = mode == "--verify-frame-tower";
     bool tinyHaunt = mode == "--verify-mini-haunt";
-    bool ghostLoop = mode == "--verify-ghost-return";
+    bool ghostSwitchMode = mode == "--verify-ghost-switch";
+    bool ghostLoop = mode == "--verify-ghost-return" || ghostSwitchMode;
     bool turntableHouse = ghostLoop || tinyHaunt || mode == "--verify-turntable-house";
     bool fingerSecret = mode == "--verify-finger-house-secret";
     bool dipRoom = mode == "--verify-finger-dip";
@@ -3633,8 +3634,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = miniHauntTicks;
         controls = miniHaunt;
     } else if (ghostLoop) {
-        ticks = native::ghostReturnTicks;
-        controls = native::ghostReturn;
+        ticks = ghostSwitchMode ? native::ghostSwitchTicks : native::ghostReturnTicks;
+        controls = ghostSwitchMode ? native::ghostSwitch : native::ghostReturn;
     } else if (turntableHouse) {
         ticks = Controls::turntableHouseTicks;
         controls = Controls::turntableHouse;
@@ -3944,7 +3945,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.cleared() && !stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
         CHECK(stage.doors == (ghostLoop ? 4u : 2u) && stage.transfers == 2 && !stage.stomps && stage.room().address.area == 3);
         CHECK(!stage.room().viewId && !stage.room().goal->secret && stage.starCoinMask == 2 && stage.coins == 15);
-        CHECK(stage.player.column() == 1576 && stage.player.row() == 224 && stage.goal.timeBonus == (ghostLoop ? 15150 : 15300));
+        CHECK(stage.player.column() == 1576 && stage.player.row() == 224 && stage.goal.timeBonus == (ghostSwitchMode ? 14350 : ghostLoop ? 15150 : 15300));
     } else if (fingerHouse) {
         CHECK(stage.cleared() && !stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
         CHECK(!stage.transfers && !stage.stomps && stage.room().address.area == 3);
@@ -5052,6 +5053,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-mini-haunt",
     "--verify-turntable-house",
     "--verify-ghost-return",
+    "--verify-ghost-switch",
     "--verify-finger-house",
     "--verify-finger-dip",
     "--verify-finger-stars",

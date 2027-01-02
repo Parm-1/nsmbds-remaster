@@ -5135,13 +5135,14 @@ private:
 struct Item {
     Body body;
     Reward kind;
-    int rise; // remaining distance below the top of its source block
+    int rise; // distance still inside the source block
     unsigned age = 0;
     bool pending = false;
     bool flung = false;
     // A bonus mushroom and a released item share the active movement state.
     enum class Motion : std::uint8_t { Standard, Hover, FindAir, Fall, Active };
     Motion motion = Motion::Standard;
+    bool downward = false; // emerge beneath a ground-pounded hanging block
     std::array<float, 2> scale() const;
 };
 
@@ -6733,6 +6734,16 @@ public:
         int drop = 0, speed = 0, shift = 0;
     };
     std::vector<Button> sandButtons;
+    struct Strip {
+        // The thirty straight segments share one fixed-point spacing.
+        int spacing = Body::unit, speed = 0, target = 0x4800;
+        unsigned delay = 0;
+        bool rider = false, used = false, broken = false;
+        int length() const { return 30 * spacing; }
+        void advance();
+    };
+    std::vector<Strip> strips;
+    bool stripSwitchSpent = false;
     std::uint8_t castleSwitches = 0; // one permanent switch per puzzle view
     unsigned brickStep = 0, brickDelay = 0;
     bool blueActive = false;

@@ -21,6 +21,23 @@ inline Controls ghostReturn(unsigned tick) {
     return Controls::turntableHouse(tick - 1112 + 356);
 }
 
+// Land on the one-shot switch, drop to the left of its pedestal
+// and strike the second hanging block. Catch the returning Super
+// Star after the strips retract, then rejoin the lower door replay.
+constexpr unsigned ghostSwitchTicks = 1466 + (ghostReturnTicks - 718);
+inline Controls ghostSwitch(unsigned tick) {
+    if (tick < 636) {
+        return ghostReturn(tick);
+    }
+    if (tick < 1466) {
+        static constexpr Controls::Run room[] = {
+            {42, 1}, {30, 1, true}, {56, -1}, {100, 0}, {20, 0, true}, {520, 0}, {62, -1},
+        };
+        return Controls::sprint<room>(tick - 636);
+    }
+    return ghostReturn(718 + (tick - 1466));
+}
+
 // The right door in the final castle skips the second Star Coin.
 // Climb three steps and rejoin the rescue route at the exit door.
 constexpr unsigned castleStairsTicks = Controls::rescueTicks - (6494 - 6188);

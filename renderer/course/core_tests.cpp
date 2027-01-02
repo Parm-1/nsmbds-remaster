@@ -7379,6 +7379,99 @@ static void doorDetours(const Cartridge &cart) {
         }
         CHECK(!s.alternateExit() && s.doors == 4 && s.transfers == 2 && s.starCoinMask == 2);
         CHECK(s.ticks == 4781 && s.goal.timeBonus == 15150);
+
+        s.restart();
+        bool caughtStar = false;
+        for (unsigned t = 0; t < ghostSwitchTicks; ++t) {
+            s.step(ghostSwitch(t));
+            CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == ghostSwitchTicks));
+            if (t == 471) {
+                auto &room = s.room();
+                CHECK(room.viewId == 1 && room.stripBlocks.size() == 4 && room.sandSwitches.size() == 1);
+                CHECK(room.sandSwitches[0].event == 11 && room.sandSwitches[0].x == 1296);
+                CHECK(room.stripBlocks[0].x == 1224 && room.stripBlocks[0].y == 792);
+                CHECK(room.stripBlocks[1].x == 1272 && room.stripBlocks[1].y == 808);
+                for (unsigned i = 0; i < 4; ++i) {
+                    CHECK(room.stripBlocks[i].star == (i == 1));
+                }
+            }
+            if (t < 724 || t >= 1310) {
+                CHECK(s.strips.empty());
+            } else if (t <= 1264) {
+                CHECK(s.strips.size() == 4 && s.sandButtons[0].remaining == 1264 - t);
+                CHECK(s.strips[1].used == (t >= 873));
+                CHECK(!s.strips[0].used && !s.strips[2].used && !s.strips[3].used);
+                if (t == 754 || t == 755) {
+                    CHECK(s.strips[0].spacing == (t == 754 ? 0x4800 : 0x4550));
+                } else if (t == 873) {
+                    CHECK(s.items.size() == 1 && s.items[0].kind == Reward::Star && !s.items[0].downward);
+                } else if (t == 1264) {
+                    CHECK(s.sandButtons[0].spent);
+                }
+            }
+            caughtStar |= s.star == 600;
+            if (t == 1619) {
+                CHECK(s.doors == 2 && s.room().address.area == 1 && caughtStar && s.star);
+            }
+            s.dirty.clear();
+        }
+        CHECK(!s.alternateExit() && s.doors == 4 && s.transfers == 2 && s.starCoinMask == 2);
+        CHECK(!s.star && s.goal.timeBonus == 14350 && s.coins == 15);
+
+        // Restart restores the switch. Run six more steps to the left
+        // and strike the first block instead, then chase the Mushroom.
+        s.restart();
+        static constexpr Controls::Run mushroom[] = {
+            {62, -1}, {140, 0}, {20, 0, true}, {20, 1}, {160, 0},
+        };
+        for (unsigned t = 0; t < 708 + 402; ++t) {
+            s.step(t < 708 ? ghostSwitch(t) : Controls::sprint<mushroom>(t - 708));
+            s.dirty.clear();
+        }
+        CHECK(s.strips.size() == 4 && s.strips[0].used && !s.strips[1].used);
+        CHECK(s.form == Form::Super && !s.star && s.items.empty() && !s.deaths);
+
+        // Exercise the other contact directions and forms at a known
+        // strip pose. Supply a power-up here to isolate the collision.
+        constexpr int u = Body::unit;
+        for (auto form : {Form::Small, Form::Super, Form::Mega}) {
+            s.restart();
+            for (unsigned t = 0; t < 922; ++t) {
+                s.step(t < 864 ? ghostSwitch(t) : Controls{0, true});
+                s.dirty.clear();
+            }
+            if (form != Form::Small) {
+                s.player = {1170 * u, 1008 * u};
+                s.items.push_back({s.player, form == Form::Super ? Reward::Mushroom : Reward::Mega, 0, 26});
+                for (unsigned i = 0; i < 185; ++i) {
+                    s.step({});
+                }
+            }
+            CHECK(s.form == form && s.strips.size() == 4 && s.items.empty());
+            const auto &strip = s.strips.front();
+            auto at = s.room().stripBlocks.front();
+            int top = at.y * u + strip.length();
+            if (form == Form::Small) {
+                s.player = {at.x * u, top - u, 0, 6 * u};
+                s.pound.phase = GroundPound::Phase::Dive;
+            } else if (form == Form::Super) {
+                s.player = {at.x * u, top + 44 * u, 0, -6 * u};
+            } else {
+                s.player = {at.x * u, top + 22 * u, 0, 2 * u};
+            }
+            unsigned timer = s.sandButtons.front().remaining;
+            for (unsigned i = 0; i < 6; ++i) {
+                s.step({});
+            }
+            CHECK(s.sandButtons.front().remaining + 6 == timer);
+            if (form == Form::Mega) {
+                CHECK(strip.broken && !strip.used && s.items.empty());
+            } else {
+                CHECK(strip.used && !strip.broken && s.items.size() == 1);
+                CHECK(s.items.front().kind == (form == Form::Small ? Reward::Mushroom : Reward::Flower));
+                CHECK(s.items.front().downward == (form == Form::Small));
+            }
+        }
     }
     {
         Level level(cart, {8, 12, 1});

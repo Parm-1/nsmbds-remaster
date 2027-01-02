@@ -868,6 +868,12 @@ struct Course {
         static constexpr unsigned tile = 0x2b;
     } bricks;
     std::vector<SandSwitch> sandSwitches;
+    // Fixed anchor above the room. The actor row already includes the
+    // spawn offset of (8,16) before HangingStripBlock raises it 136 px.
+    struct StripBlock : Spawn {
+        bool star;
+    };
+    std::vector<StripBlock> stripBlocks;
     struct BlueTile {
         std::uint16_t column, row, normal, active;
     };

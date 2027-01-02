@@ -1187,6 +1187,16 @@ ghost_return = route('ghost-return')
 assert ghost_return == route('ghost-return', '--course', '4-8')
 assert ghost_return[:288] == turntable_house[:288] and ghost_return[1112:] == turntable_house[356:]
 check_course_result('ghost-return', dict(result, doors='4', time_bonus='15150'))
+ghost_switch = route('ghost-switch')
+assert ghost_switch == route('ghost-switch', '--course', '4-8')
+assert ghost_switch[:636] == ghost_return[:636] and ghost_switch[1466:] == ghost_return[718:]
+check_course_result('ghost-switch', dict(result, doors='4', time_bonus='14350'))
+for wrong in (result, dict(result, doors='4', time_bonus='15150'), dict(result, time_bonus='14350')):
+    try:
+        check_course_result('ghost-switch', wrong)
+    except SystemExit:
+        continue
+    raise AssertionError('Accepted an incorrect hanging block detour')
 try:
     check_course_result('ghost-return', result)
 except SystemExit:
@@ -1851,7 +1861,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (dodge, 0xf0c253d4), (dodge_run, 0xe475ed70),
                        (doorway, 0x7a88fc40), (doorway_run, 0x046dfc7c),
                        (loft, 0x1e458410), (loft_run, 0xae63488c),
-                       (ghost_return, 0x2a164c81), (castle_stairs, 0x8cb79078),
+                       (ghost_return, 0x2a164c81), (ghost_switch, 0x5ffe9a1f),
+                       (castle_stairs, 0x8cb79078),
                        (tower_stars, 0xef58b065),
                        (tower3, 0x7f4f363b), (tower3_run, 0x6c9941e7),
                        (reef, 0x44f9ee69), (reef_run, 0x807b112b),

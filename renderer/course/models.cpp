@@ -1753,7 +1753,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false, hasBarrels = false, hasGrowingBlocks = false;
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasTornadoes = false,
-         hasPosts = false, hasBlueSwitch = false;
+         hasPosts = false, hasBlueSwitch = false, hasStrips = false;
     bool hasMega = false, hasBombs = false, hasCeilingSpinies = false, hasDrawbridge = false;
     MorayClips usedMorays;
     bool hasBumper = false, hasShark = false, hasWeb = false, hasWiggler = false, hasRide = false;
@@ -1820,6 +1820,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             if (room->kuriboArena || !room->sandSwitches.empty()) {
                 sandRoom = room.get();
                 hasBlueSwitch |= !room->blueTiles.empty();
+                hasStrips |= !room->stripBlocks.empty();
             }
             if (room->redSwitch) {
                 redRoom = room.get();
@@ -2047,7 +2048,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                     3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
                     room->turntables.size() + room->balloons.size() + room->fingers.size() + bool(room->fingerTarget || room->flyingCoin) +
                     std::min<std::size_t>(room->flyingRow.size(), 23) +
-                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() +
+                    2 * room->stripBlocks.size() + bool(room->water) +
                     (room->dippingSurface ? room->dippingSurface->count + 1 : 0) +
                     bool(room->waterSwitch || room->redSwitch) + bool(room->upperWaterSwitch));
         }
@@ -4957,7 +4959,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             }
         }
     }
-    if (hasFingers || hasFlyingCoin) {
+    if (hasStrips) {
+        // The straight strip is a single two-pixel-wide quad. Stretch
+        // the instance in the vertex shader, leaving its vertices static.
+        sewer->strip = cache.texturedRect({0, 0}, 2, 1, -1, 0);
+    }
+    if (hasFingers || hasFlyingCoin || hasStrips) {
         revealedBlock = cache.quad(cache.sprite(gpu, blocks, 4 * 256), 0);
     }
     if (winterRoom || hasGrowingBlocks) {
@@ -7253,13 +7260,28 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 add(revealedBlock, f.body, 1, 0.42f);
             }
         }
+        for (size_t i = 0; i < stage.strips.size(); ++i) {
+            const auto &strip = stage.strips[i];
+            auto at = room.stripBlocks[i];
+            if (strip.target == Body::unit || at.x + 8 <= int(view.x) || at.x >= int(view.x) + 264) {
+                continue;
+            }
+            auto &line = visible.emplace_back(sewer->strip);
+            line.anchor = {float(at.x) - view.x, float(at.y) - view.y, 1, 0.48f};
+            line.scaleY = float(strip.length()) / Body::unit;
+            if (strip.broken) {
+                continue;
+            }
+            Body block{at.x * Body::unit, (at.y + 16) * Body::unit + strip.length()};
+            sprite(strip.used ? revealedBlock : question[(view.options >> 5) & 3], block, 1, 0.45f);
+        }
         for (size_t i = 0; i < stage.sandButtons.size(); ++i) {
             auto at = room.sandSwitches[i];
             const auto &state = stage.sandButtons[i];
             at.x += state.shift >> 12;
             at.y += state.drop >> 12;
             if (outside(at, 24, 32) || (at.hidden && !state.revealed) || state.spent ||
-                (at.blue && at.retracts && state.remaining && state.remaining <= 540 - 8)) {
+                (at.retracts && (at.blue || !room.stripBlocks.empty()) && state.remaining && state.remaining <= 540 - 8)) {
                 continue;
             }
             auto pressed = state.contacts;
@@ -7515,7 +7537,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                                : item.kind == Reward::Star     ? star
                                                                : life;
         if (item.motion == Item::Motion::Standard) {
-            sprite(sequence[rows - 1], item.body, 1, 0.5f);
+            // A downward release uncovers the bottom of the item.
+            // The opaque used block in front clips the remaining rows.
+            sprite(sequence[item.downward ? 15 : rows - 1], item.body, 1, 0.5f);
         } else {
             auto [sx, sy] = item.scale();
             size_t index = visible.size();

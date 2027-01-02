@@ -921,6 +921,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.upperWaterSwitch.reset();
     c.dunes.clear();
     c.sandSwitches.clear();
+    c.stripBlocks.clear();
     c.bricks = {};
     c.blueTiles.clear();
     c.stairs = {};
@@ -1073,6 +1074,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 require(c.balloons.size() > count, "Missing Balloon Boo zone");
             } else if (kind == 0x42 && event == 1 && param == 0x100) {
                 c.sandSwitches.push_back({{x, y, 0}, false, false, false, true});
+            } else if (kind == 0x6b && event == 11 && !param) {
+                // One-shot floor switch in the lower door room.
+                c.sandSwitches.push_back({{x, y, event}, false, false, true});
+            } else if (kind == 0xe8 && event == 11 && (param & ~1u) == 0x1000040) {
+                c.stripBlocks.push_back({{x + 8, y - 120}, bool(param & 1)});
             } else if (kind == 0x6c && ((event == 2 && param == 0x1000100) || (event == 3 && param == 0x1030100))) {
                 c.redSwitch = {x, y};
             }
@@ -2428,6 +2434,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 break;
             }
         }
+    }
+    if (!c.stripBlocks.empty()) {
+        require(c.sandSwitches.size() == 1 && c.sandSwitches.front().event == 11, "Missing hanging block switch");
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
