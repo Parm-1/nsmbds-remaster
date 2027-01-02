@@ -26,6 +26,7 @@
 #include "tide_clouds.hpp"
 #include "world_one_stars.hpp"
 #include "tower_passage.hpp"
+#include "board_throw.hpp"
 #include "wheel_bonus.hpp"
 #include "skyway_secret.hpp"
 #include "world_three_stars.hpp"
@@ -3103,7 +3104,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool blocks = mode == "--verify-blocks";
     bool blocksRun = mode == "--verify-blocks-run";
     bool wheelBonusMode = mode == "--verify-wheel-bonus";
-    bool wheels = wheelBonusMode || mode == "--verify-wheels";
+    bool boardThrowMode = mode == "--verify-board-throw";
+    bool wheels = wheelBonusMode || boardThrowMode || mode == "--verify-wheels";
     bool wheelsRun = mode == "--verify-wheels-run";
     bool tinyOasis = mode == "--verify-mini-oasis";
     bool starsOasis = mode == "--verify-oasis-stars";
@@ -3554,7 +3556,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : vault      ? Controls::castle
                     : summit     ? Controls::ascent
                                  : Controls::canopy;
-    if (wheelBonusMode) {
+    if (boardThrowMode) {
+        ticks = boardThrowTicks;
+        controls = boardThrow;
+    } else if (wheelBonusMode) {
         ticks = wheelBonusTicks;
         controls = wheelBonus;
     }
@@ -4589,6 +4594,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.completedStars == (blocksRun ? 14u : 0u) && !stage.starCoinMask);
         CHECK(stage.coins == (blocksRun ? 48u : 17u) && stage.extraLives == (blocksRun ? 3u : 0u));
         CHECK(!stage.stomps && stage.player.column() == 1256 && stage.player.row() == 480);
+    } else if (boardThrowMode) {
+        const auto &board = stage.boardMotion;
+        CHECK(stage.room().wheelRoom() && !stage.deaths && !stage.dying() && !stage.cleared());
+        CHECK(board.active && !board.carried && board.body.grounded && !board.landingsLeft);
+        CHECK(board.body.column() == 1170 && board.body.row() == 672);
+        CHECK(stage.player.column() == 1161 && stage.player.row() == 637 && stage.player.vy == -0x4000);
     } else if (wheelBonusMode) {
         CHECK(stage.cleared() && !stage.atCheckpoint() && stage.transfers == 1 && stage.doors == 3);
         CHECK(stage.room().secondTower() && stage.room().address.area == 3 && stage.boss.phase == TowerBoss::Gone);
@@ -4935,6 +4946,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-oasis",
     "--verify-oasis-stars",
     "--verify-oasis-run",
+    "--verify-board-throw",
     "--verify-wheel-bonus",
     "--verify-wheels",
     "--verify-wheels-run",

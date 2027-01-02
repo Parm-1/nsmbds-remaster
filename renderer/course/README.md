@@ -1617,7 +1617,18 @@ During a clean boot of the USA game, the tower spans DS frames 52,682–57,256 i
 
 The wheels and square platforms use a fixed-point turn shared by the collision checks and Vulkan draw list. The renderer loads the springboard mesh once and changes its height in the vertex shader. On Linux with Mesa software Vulkan, all 4,575 frames matched a full native redraw at both 1× and 4×. Reusing unchanged images and updating only affected tiles reduced terrain compute workgroups from 3,513,600 to 1,472,393 at each scale, a 58.1% reduction. This counts dispatched workgroups. It does not measure power use or establish pixel parity with the DS.
 
-The springboard cannot be carried. Some enemy and block interactions, alternate boss behavior and the full victory presentation remain incomplete.
+#### Carrying a springboard
+
+Hold Run (X or Left Shift) and touch the side of a springboard. Release Run while moving to throw it. Release while standing still to set it down. Mini and Mega players cannot pick it up. The [player](../../src/ov010/slot_player.cpp) uses one carry slot for boards and shells. The [springboard](../../src/ov054/jump_step.cpp) gives a landing priority over pickup and sets a four-tick delay on launch. You can keep Run held during a bounce.
+
+The [tower test](board_throw.hpp) starts at the entrance. Release Jump early on the way up to the springboard so you land beside it. Turn left and throw it onto the lower floor. Wait for it to settle, jump onto it and press Jump again during compression. The test ends four updates after the boosted launch. The normal tower clear follows the original path.
+
+```sh
+build/linux/course/g3_course_tests --verify-board-throw "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-board-throw "$rom" --scale 4 --compact
+```
+
+The verifier compares each of the 2,292 updates with a full native redraw. The player reuses the existing hand animation and the board changes position and scale on the same mesh. Some enemy and block interactions, alternate boss behavior and the full victory presentation remain incomplete.
 
 #### World 2 Tower rail frames
 
@@ -2313,7 +2324,7 @@ The [course loader](course.cpp) reads the four [entrance rectangles](../../src/o
 
 The [table generator](port.py) reads the [crow turn and speed tables](../../src/ov038/crow.cpp) from the decomp. The simulation shares launcher and projectile handling between regular Bullet Bills and [Banzai Bills](../../src/ov042/killer_cannon.cpp), with separate collision sizes. The [model cache](models.cpp) prepares crow poses and launcher meshes from the cartridge before play.
 
-Carrying a springboard is currently limited to 8-1. The board uses the same hand positions and throw timing as a shell. It can rebound three times, losing half its speed on each bounce. Tilt and impact effects remain incomplete. Crow turns, projectile rotation, particle effects and offscreen timing still need comparison with the original game.
+The [same carry controls](#carrying-a-springboard) work with the springboards in slots 2-8, 5-2, 5-10, 6-9 and 8-9. The board uses the same hand positions and throw timing as a shell. It can rebound three times, losing half its speed on each bounce. Tilt and impact effects remain incomplete. Crow turns, projectile rotation, particle effects and offscreen timing still need comparison with the original game.
 
 ### World 6 Castle, Monty Tank
 
@@ -3087,7 +3098,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3
 
 The [3,926-update replay](frost_secret.hpp) starts at the ordinary entrance. It finishes with four pipe transfers, two ordinary coins, Star Coins 2 and 3, 800 flag points and a 17,150-point time bonus. The [checkpoint test](core_tests.cpp) misses the jump after the springboard and checks that only Star Coin 2 survives the retry.
 
-The Vulkan comparisons use full native redraws as the reference. Star Coin 1, hidden blocks, carrying the springboard and exact DS timing in 5-2 still need verification.
+The Vulkan comparisons use full native redraws as the reference. The [springboard](#carrying-a-springboard) can also be picked up from either side. Star Coin 1, hidden blocks and exact DS timing in 5-2 still need verification.
 
 ### World 4-1 Dorrie
 

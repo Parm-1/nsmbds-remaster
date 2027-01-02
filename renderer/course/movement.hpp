@@ -4431,6 +4431,7 @@ struct WheelLift {
 struct JumpBoard {
     unsigned timer = 0;
     bool held = false, boosted = false;
+    std::uint8_t catchTimer = 0;
     int scale() const {
         // A catch sets up the 17-tick countdown on the following step.
         int compression = int(timer) + 1;
@@ -5929,6 +5930,10 @@ class Stage {
     } roomRules{};
     bool enterPassage(Controls);
     bool enterZone();
+    bool carryingObject() const {
+        return carryingShell || boardMotion.carried;
+    }
+    bool canPickUp() const;
     bool advanceCarry(bool run);
     void extendThrow(Body &body, int direction) const;
     Body carriedBody(int direction, unsigned distance) const;

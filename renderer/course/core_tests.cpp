@@ -16,6 +16,7 @@
 #include "tide_clouds.hpp"
 #include "world_one_stars.hpp"
 #include "tower_passage.hpp"
+#include "board_throw.hpp"
 #include "wheel_bonus.hpp"
 #include "skyway_secret.hpp"
 #include "world_three_stars.hpp"
@@ -2318,6 +2319,50 @@ static void towerPlatforms() {
             CHECK(s.player.vy == (change ? -0x4400 : -0x2d00));
         }
     }
+}
+
+static void boardPickup() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 256;
+    room->height = 192;
+    room->spawnX = 96;
+    room->spawnY = 144;
+    room->jumpBoard = {104, 160};
+    room->terrain.flags[1] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 16, 1);
+    Stage s(*room);
+    auto beside = [&] { s.player = {96 * u, 160 * u, 0, 0, true}; };
+    for (auto form : {Form::Mini, Form::Mega, Form::Small}) {
+        s.restart();
+        beside();
+        if (form != Form::Small) {
+            s.items.push_back({s.player, form == Form::Mini ? Reward::Mini : Reward::Mega, 0});
+            for (unsigned i = 0; i < 200 && (s.form != form || s.transform); ++i) {
+                s.step({});
+            }
+            CHECK(s.form == form && !s.transform);
+            beside();
+        }
+        s.step({0, true});
+        CHECK(s.form == form && s.boardMotion.carried == (form == Form::Small));
+    }
+    CHECK(s.carryMotion().phase == CarryMotion::Pickup);
+    s.step({});
+    CHECK(!s.boardMotion.carried && s.boardMotion.landingsLeft == 4);
+    CHECK(s.carryMotion().phase == CarryMotion::None);
+
+    // Force continued overlap to check exactly when pickup is rearmed.
+    s.restart();
+    s.jumpBoard.catchTimer = 4;
+    for (unsigned i = 1; i <= 4; ++i) {
+        beside();
+        s.step({0, true});
+        CHECK(s.boardMotion.carried == (i == 4));
+    }
+    s.restart();
+    CHECK(!s.boardMotion.carried && s.boardMotion.body.grounded);
+    CHECK(s.carryMotion().phase == CarryMotion::None);
 }
 
 static void springWindowAndRing() {
@@ -6503,6 +6548,62 @@ static std::uint32_t towerSample(std::uint32_t hash, const Stage &stage) {
         hash = (hash ^ std::uint32_t(v)) * 16777619u;
     }
     return hash;
+}
+
+// Isolate both side contacts in each room with a preplaced board.
+// The ice cave is reached through its normal pipe before positioning.
+static void boardContacts(const Cartridge &cart) {
+    constexpr int u = Body::unit;
+    for (auto start : {Address{2, 8, 1}, Address{5, 2, 1}, Address{5, 10, 1}, Address{6, 9, 1}, Address{8, 9, 1}}) {
+        Level level(cart, start);
+        Stage s(level);
+        if (start.world == 5 && start.course == 2) {
+            for (unsigned i = 0; i < 2246; ++i) {
+                s.step(frostSecret(i));
+            }
+            CHECK(s.room().iceCave());
+        }
+        const auto &m = s.boardMotion;
+        CHECK(m.active && m.body.grounded && !m.carried);
+        for (int side : {-1, 1}) {
+            Stage contact = s;
+            contact.player = {m.body.x + side * 10 * u, m.body.y, 0, 0, true};
+            contact.step({0, true});
+            CHECK(contact.boardMotion.carried && contact.carryMotion().phase == CarryMotion::Pickup);
+        }
+    }
+}
+
+static void boardThrowRoute(const Cartridge &cart) {
+    Level level(cart, {2, 8, 1});
+    Stage s(level);
+    const auto &m = s.boardMotion;
+    const auto &b = m.body;
+    CHECK(m.active && b.grounded && b.column() == 1224 && b.row() == 640);
+    for (unsigned i = 0; i < boardThrowTicks; ++i) {
+        s.step(boardThrow(i));
+        CHECK(!s.deaths && !s.dying() && m.active && s.room().wheelRoom());
+        CHECK(m.carried == (i >= 2129 && i < 2163));
+        if (i == 2129) {
+            CHECK(s.carryMotion().phase == CarryMotion::Hold && !b.grounded);
+        } else if (i == 2158) {
+            CHECK(s.carryMotion().phase == CarryMotion::Throw);
+        } else if (i == 2163) {
+            CHECK(b.vx == -14064 && !b.vy && m.landingsLeft == 4);
+        } else if (i == 2184) {
+            CHECK(b.vx == -7032 && b.vy == -8064 && m.landingsLeft == 3);
+        } else if (i == 2217) {
+            CHECK(b.grounded && !m.landingsLeft && b.column() == 1170 && b.row() == 672);
+        } else if (i == 2270) {
+            CHECK(s.jumpBoard.timer == 17);
+        } else if (i >= 2287) {
+            CHECK(!s.jumpBoard.timer && s.jumpBoard.catchTimer == 2291 - i);
+            CHECK(s.player.vy == -0x4400 + int(i - 2287) * 0x100);
+        }
+    }
+    s.restart();
+    CHECK(!m.carried && b.grounded && b.column() == 1224 && b.row() == 640);
+    CHECK(s.carryMotion().phase == CarryMotion::None && !s.jumpBoard.catchTimer);
 }
 
 static void wheelBonusRoute(const Cartridge &cart) {
@@ -16955,6 +17056,8 @@ static void courseCoverage(const Cartridge &cart) {
     drainSecretRoute(cart);
     relaySecretRoute(cart);
     towerPassageRoute(cart);
+    boardContacts(cart);
+    boardThrowRoute(cart);
     wheelBonusRoute(cart);
     doorDetours(cart);
     skywayStarRoute(cart);
@@ -18640,6 +18743,7 @@ int main(int argc, char **argv) {
     fishGenerators();
     chuteContacts();
     towerPlatforms();
+    boardPickup();
     springWindowAndRing();
     launchers();
     movingStones();

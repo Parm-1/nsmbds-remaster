@@ -12852,6 +12852,14 @@ void CarryMotion::advance(bool swimming) {
     }
 }
 
+// SlotPlayer::TryCarryObject accepts normal ground, fall and swim
+// contacts. Shells and small JumpSteps share the player's one link.
+bool Stage::canPickUp() const {
+    return !carryingObject() && form != Form::Mini && form != Form::Mega && !slipping && !crouched &&
+           !net.active && !ledge.attached() && pound.phase == GroundPound::Phase::None && cannon.phase == Cannon::Free &&
+           !jumpBoard.timer && !blueShell.active && !spin.active && !pendulum.grip && riddenCloud < 0;
+}
+
 // AdvanceCarryThrow captures facing when Run is released. Keep the
 // last held position on the launch tick, as in TryFollowCarrier.
 bool Stage::advanceCarry(bool run) {
@@ -12916,11 +12924,18 @@ void Stage::advanceJumpBoard(Controls input) {
             }
         }
     }
+    // JumpStep::AdvanceNormalState counts down before testing pickup.
+    if (jumpBoard.catchTimer) {
+        --jumpBoard.catchTimer;
+    }
     int x = board.column(), y = board.row();
     if (jumpBoard.timer) {
         p.y = (y - 6) * unit - 12 * jumpBoard.scale();
         p.grounded = false;
         if (!--jumpBoard.timer) {
+            // The feet still overlap a released board. Holding Run
+            // through the launch must not lift it off the ground.
+            jumpBoard.catchTimer = 4;
             p.vy = jumpBoard.boosted ? -0x4400 : -0x2d00;
             alwaysRise = true;
             jumping = true;
@@ -12933,11 +12948,10 @@ void Stage::advanceJumpBoard(Controls input) {
         p.vx = 0;
         p.grounded = false;
         pound = {};
-    } else if (course->graveyard()) {
+    } else if (boardMotion.carried || (input.run && !jumpBoard.catchTimer && !boardMotion.landingsLeft)) {
         const auto &box = playerRect(form);
-        if (!carryingShell && !boardMotion.carried && !boardMotion.landingsLeft && input.run && pound.phase == GroundPound::Phase::None &&
-            std::abs(p.x - board.x) < box.halfWidth + 8 * unit &&
-            std::abs(p.y - box.y - board.y + 12 * unit) < box.halfHeight + 12 * unit) {
+        if (!boardMotion.carried && std::abs(p.x - board.x) < box.halfWidth + 8 * unit &&
+            std::abs(p.y - box.y - board.y + 12 * unit) < box.halfHeight + 12 * unit && canPickUp()) {
             boardMotion.carried = true;
             carry.begin(swimming, !p.vx);
         } else if (boardMotion.carried) {
@@ -14830,8 +14844,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer, bool run) {
         }
         bool dive = pound.phase == GroundPound::Phase::Dive;
         if (k.phase == Phase::Rest) {
-            if (run && !carryingShell && !boardMotion.carried && !slipping && !crouched && !net.active &&
-                !this->ledge.attached() && pound.phase == GroundPound::Phase::None && cannon.phase == Cannon::Free) {
+            if (run && canPickUp()) {
                 // StartBeingCarried pauses recovery for the remaining
                 // countdown only before the shell starts shaking.
                 carryingShell = true;
@@ -16815,7 +16828,7 @@ void Stage::step(Controls input) {
         selectSprings(old.x);
     }
     // A launched object can despawn while the player's throw continues.
-    if (carry.facing && !carryingShell && !boardMotion.carried) {
+    if (carry.facing && !carryingObject()) {
         carry.advance(swimming);
     }
     bool pendingKoopas = false;
@@ -16899,7 +16912,7 @@ void Stage::step(Controls input) {
     bool controlled = climbing || guided || ridingCloud || ledge.phase != Ledge::Free;
     if (form == Form::Shell) {
         updateShell(input, !controlled && !submerged && !spinning && !hanging && !pendulum.grip &&
-                               !jumpBoard.timer && !carryingShell && pound.phase == GroundPound::Phase::None);
+                               !jumpBoard.timer && !carryingObject() && pound.phase == GroundPound::Phase::None);
     }
     if (roomRules.icy && !blueShell.active) {
         // TryStartSlipOnSlideSlope enters the attack from Down. Ice
@@ -16928,7 +16941,7 @@ void Stage::step(Controls input) {
         }
     }
     bool pounding = !crouched && !controlled && !pendulum.grip && !jumpBoard.timer && !hanging && !submerged &&
-                    !spinning && !dropping && !carryingShell && advancePound(input);
+                    !spinning && !dropping && !carryingObject() && advancePound(input);
     if (pounding) {
         jumpChain = 0;
         jumping = false;
@@ -17224,7 +17237,7 @@ void Stage::step(Controls input) {
     downHeld = !input.direction && input.vertical > 0;
     // A fireball can still be in flight after losing the power-up.
     if (!shots.empty() || fireMotion.facing || (form == Form::Fire && input.run && !runHeld)) {
-        bool available = form == Form::Fire && (!controlled || ridingCloud) && !pounding && !carryingShell && !boardMotion.carried &&
+        bool available = form == Form::Fire && (!controlled || ridingCloud) && !pounding && !carryingObject() &&
                          !carry.facing && !pendulum.grip && !jumpBoard.timer && !hanging && !spinning && !crouched &&
                          !slipping && !sliding() && (p.grounded || jumpStage != SLOT_PLAYER_JUMP_STAGE_THIRD);
         updateShots(available, input.run && !runHeld, startFacing);
