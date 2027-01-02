@@ -1,5 +1,6 @@
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
+#include "sky_stars.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
 #include "frost_secret.hpp"
@@ -16256,6 +16257,35 @@ static void ridgeStarsRoute(const Cartridge &cart) {
     CHECK(tiles[26][28] == 0x50 && tiles[25][22] == 0x22 && !s.starCoinMask);
 }
 
+static void skyStarsRoute(const Cartridge &cart) {
+    Level level(cart, {1, 5, 1});
+    auto *bonus = level.destination(2, 2);
+    CHECK(bonus && bonus->springBonus() && bonus->springs.size() == 13);
+    CHECK(bonus->mushrooms.size() == 1 && bonus->mushrooms.front().travels);
+    CHECK(bonus->entranceZones.size() == 6 && !level.destination(1, 4));
+    for (auto &zone : bonus->entranceZones) {
+        CHECK(zone.standing && zone.area == 1 && zone.entry == 4);
+        CHECK(level.destination(zone.area, zone.entry, zone.standing));
+    }
+    Stage s(level);
+    bool carried = false;
+    for (unsigned t = 0; t < skyStarsTicks; ++t) {
+        s.step(skyStars(t));
+        s.dirty.clear();
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == skyStarsTicks));
+        CHECK((&s.room() == bonus) == (t >= 1298 && t < 1990));
+        if (&s.room() == bonus) {
+            carried |= s.player.grounded && s.mushrooms.front().moving() && s.player.vx > 3 * Body::unit;
+            CHECK(s.starCoinMask == (t < 1827 ? 3u : 7u));
+        } else if (t == 1990) {
+            CHECK(s.sideExits == 1 && s.player.column() == 3432 && s.player.row() == 544);
+            CHECK(!s.atCheckpoint() && s.starCoinMask == 7);
+        }
+    }
+    CHECK(carried && s.transfers == 1 && s.sideExits == 1 && s.atCheckpoint());
+    CHECK(s.coins == 23 && s.starCoinMask == 7 && s.goal.points == 1000 && s.goal.timeBonus == 16950);
+}
+
 static void cloudStarsRoute(const Cartridge &cart) {
     Level level(cart, {2, 2, 1});
     Resources gpu;
@@ -16311,6 +16341,7 @@ static void cloudStarsRoute(const Cartridge &cart) {
 
 static void courseCoverage(const Cartridge &cart) {
     ridgeStarsRoute(cart);
+    skyStarsRoute(cart);
     cloudStarsRoute(cart);
     skewerRetry(cart);
     reserveRoute(cart);

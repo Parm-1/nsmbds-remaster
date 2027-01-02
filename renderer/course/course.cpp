@@ -988,7 +988,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Overhead, return and quicksand EntranceColliders
         // sit outside the actor filter. Width and height are stored minus one.
-        if (((address.world == 8 && address.course == 1) || c.volcanoShaft() || c.hasVine() || c.tornadoCourse()) &&
+        if (((address.world == 8 && address.course == 1) || c.volcanoShaft() || c.hasVine() || c.tornadoCourse() ||
+             c.springBonus()) &&
             word(entry, 0) == 0x9b && !word(entry, 6)) {
             auto param = dword(entry, 8);
             unsigned target = (param >> 20) & 15;
@@ -2205,7 +2206,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // only this view's platforms in the simulation and pose list.
         // TravelingRockingMushroom shares the crown and stem. The
         // moving caps here are wall-driven, without a tile follower.
-        bool capRoom = c.treetopsCourse() || c.skyVine();
+        bool capRoom = c.treetopsCourse() || c.skyVine() || c.springBonus();
         bool travel = kind == 0xae && capRoom && !(dword(entry, 8) & 0x10000000u);
         if ((kind == 0xa2 || travel) &&
             (!capRoom || (x + 16 >= c.left && x + 16 < c.left + c.width && y >= c.top && y < c.top + c.height))) {
@@ -2884,7 +2885,8 @@ Course *Level::destination(unsigned area, unsigned id, bool door) const {
         if (room->address.area == area) {
             auto entry = room->find(id);
             if (entry && entry->view == room->viewId &&
-                (entry->acceptsPassage(door) || (!door && plainPipeExit(*room, *entry)) ||
+                (entry->acceptsPassage(door) || (door && room->dropArrival(*entry)) ||
+                 (!door && plainPipeExit(*room, *entry)) ||
                  (!door && entry->type == 21 && room->vineRoom() && !room->entranceZones.empty()) ||
                  (!door && entry->type == 20 &&
                   (!room->entranceZones.empty() ||
@@ -2925,10 +2927,9 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                 auto target = std::make_unique<Course>();
                 cart.load({address.world, address.course, zone.area}, *target, zone.entry);
                 auto exit = target->find(zone.entry);
-                require(exit && exit->view == target->viewId &&
-                            exit->type == (zone.standing        ? 0u
-                                           : target->vineRoom() ? 21u
-                                                                : 20u),
+                require(exit && exit->view == target->viewId, "Missing entrance zone destination");
+                require(zone.standing ? !exit->type || target->dropArrival(*exit)
+                                      : exit->type == (target->vineRoom() ? 21u : 20u),
                         "Invalid entrance zone destination");
                 rooms.push_back(std::move(target));
             }

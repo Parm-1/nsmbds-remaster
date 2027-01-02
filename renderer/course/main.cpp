@@ -2,6 +2,7 @@
 #include "progress.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "sky_stars.hpp"
 #include "mini_haunt.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
@@ -68,6 +69,7 @@ constexpr Route routes[] = {
     {"walls", Controls::walls, Controls::wallsTicks, "1-7"},
     {"duel", Controls::duel, Controls::duelTicks, "1-1", 3},
     {"ridge", Controls::ridge, Controls::ridgeTicks, "1-1", 4},
+    {"sky-stars", native::skyStars, native::skyStarsTicks, "1-5"},
     {"sky", Controls::sky, Controls::skyTicks, "1-1", 5},
     {"castle", Controls::castle, Controls::castleTicks, "1-1", 6},
     {"castle-clear", Controls::castleClear, Controls::castleClearTicks, "1-1", 6},
@@ -336,7 +338,7 @@ struct Options {
                     throw std::invalid_argument(
                         "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
                         "finish, fire, stars, relay, relay-secret, canopy, summit, tower, ascent, vault, spire, "
-                        "walls, tower-passage, shell-passage, duel, ridge, ridge-stars, sky, castle, castle-clear, hall, bridge, "
+                        "walls, tower-passage, shell-passage, duel, ridge, ridge-stars, sky, sky-stars, castle, castle-clear, hall, bridge, "
                         "castle-stars, desert, dunes, cloud, cloud-stars, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, mini-oasis, "
                         "oasis-run, wheels, wheel-bonus, wheels-run, blocks, blocks-run, drift, drift-run, "
@@ -541,7 +543,7 @@ struct Options {
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|relay-secret|canopy|summit|"
                        "tower|ascent|vault|"
-                       "spire|walls|tower-passage|shell-passage|duel|ridge|ridge-stars|sky|castle|castle-clear|hall|bridge|castle-stars|"
+                       "spire|walls|tower-passage|shell-passage|duel|ridge|ridge-stars|sky|sky-stars|castle|castle-clear|hall|bridge|castle-stars|"
                        "desert|dunes|cloud|cloud-stars|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-secret|drain-run|"
                        "oasis|mini-oasis|oasis-run|"
                        "wheels|wheel-bonus|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"

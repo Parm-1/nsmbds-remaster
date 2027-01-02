@@ -198,7 +198,7 @@ To practice just the fight, use `--play --course 1-7-2`. A direct start has a fr
 
 **World 1-4** — Use `--play --course 1-4` for a fresh start. Run across the first slopes and jump before the edge of the pit. Time the next jump to land on the hopping Koopa. A stomp removes its wings. Jump up through the brick column and take the high path past the checkpoint. The `ridge` replay demonstrates this route. The [Mini pipe route](#mini-mario-pipes) visits the first Star Coin room. The [three-coin route](#all-three-star-coins-in-world-1-4) also visits the second bonus room. Enemy generators and other paths still need work. Press Enter at the castle to continue.
 
-**World 1-5** — Start with `--play --course 1-5` to practice the spring platforms. Tap Jump as you land to bounce higher. Standing on one pulley lift raises the opposite lift. Jump away before the pair starts to fall. After the checkpoint, pass through the ring to start the timed red coins. The `sky` replay takes the normal route, collects the first two Star Coins and finishes at the castle. The bonus area and third Star Coin are outside the tested route. Press Enter after the clear to continue into the World 1 castle.
+**World 1-5** — Start with `--play --course 1-5` to practice the spring platforms. Tap Jump as you land to bounce higher. Standing on one pulley lift raises the opposite lift. Jump away before the pair starts to fall. After the checkpoint, pass through the ring to start the timed red coins. The `sky` replay takes the normal route, collects the first two Star Coins and finishes at the castle. The [`sky-stars` replay](#world-1-5-spring-bonus) takes the ceiling pipe for the third Star Coin. Press Enter after the clear to continue into the World 1 castle.
 
 **World 1 castle** — Use `--play --course 1-8` to start in the main hall. The cartridge reserves slot 1-8 for this castle. Let a tightrope sag under your weight to get a higher jump. Time the crossing between moving spikes, watch for Lava Bubbles and jump on Dry Bones to cross the last gap. A fall into lava costs an attempt in every form. The checkpoint works on retries. The `castle` replay collects the second Star Coin and stops at the red door. Stand still at the red door and press Up to enter the fight.
 
@@ -1223,6 +1223,21 @@ python3 renderer/course/benchmark.py --rom "$rom" --route shell-passage --runs 3
 The [Blue Shell replay](shell_passage.hpp) follows the first 3,070 updates of `tower-passage`. It releases the reserve before update 3,070 (counting from zero) and clears in 4,754 updates with two Star Coins, 29 coins and a 20,700-point time bonus. `--print-inputs` exports buttons only. Replaying those inputs interactively also needs the reserve and the R press.
 
 `--shell-reserve` supplies a practice item at a fresh course entrance. Use a new file with `--progress` to save the clear, then omit `--shell-reserve` when resuming. Older builds cannot read a save containing the new form or reserve. The [World 1-A replay](#world-1-a-shark-passage) earns the form from a roulette block. Other sources of items, enemy interactions and slope behavior still need work. The replay checks the native passage and unlock. Original DS timing and appearance remain unverified.
+
+### World 1-5 spring bonus
+
+Start in World 1-5 and collect the first two Star Coins. Before the checkpoint, stand on the left pulley lift to raise the platform under the ceiling pipe. Jump across, then jump again and hold Up under the pipe. In the bonus room, ride the rocking mushroom and tap Jump as you land on the spring below the third Star Coin. Falling past the springs returns you just above the checkpoint.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 1-5
+build/linux/course/g3_course --rom "$rom" --play --route sky-stars
+build/linux/course/g3_course_tests --verify-sky-stars "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-sky-stars "$rom" --scale 4 --compact
+```
+
+The [replay](sky_stars.hpp) starts small with an empty reserve. It reaches the flag in 3,506 updates with three Star Coins, 23 regular coins, four stomps and no deaths. The existing `sky` replay still starts in World 1-1 and takes the shorter path past the pipe.
+
+The bonus room uses the [traveling mushroom](../../src/ov090/traveling_rocking_mushroom.cpp) and the same 13 spring platforms parsed from the cartridge. Six adjacent return zones below the room share one destination in the main area. This route checks the native simulation and Vulkan redraws. Exact DS timing and visual fidelity still need comparison.
 
 ### World 1-A shark passage
 

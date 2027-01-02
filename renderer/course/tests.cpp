@@ -2,6 +2,7 @@
 #include "course_session.hpp"
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
+#include "sky_stars.hpp"
 #include "mini_haunt.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
@@ -3046,6 +3047,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  mode == "--verify-shore" || mode == "--verify-rectangles";
     bool shoreRun = mode == "--verify-coast-run" || mode == "--verify-jets-run" || mode == "--verify-shoal-run" ||
                     mode == "--verify-shore-run" || mode == "--verify-rectangles-run";
+    bool allSkyStars = mode == "--verify-sky-stars";
     bool allRidgeStars = mode == "--verify-ridge-stars";
     bool narrow = mode == "--verify-mini-pipe" || allRidgeStars;
     bool mini = mode == "--verify-mini-castle";
@@ -3083,7 +3085,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool walls = towerPassageMode || mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
     bool fire = mode == "--verify-fire";
-    bool isolated = narrow || thunderCastle || swingCastle || frameTower || turntableHouse || fingerHouse || skyPipes ||
+    bool isolated = narrow || allSkyStars || thunderCastle || swingCastle || frameTower || turntableHouse || fingerHouse || skyPipes ||
                     waveRide || steer || cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine ||
                     swingPath || cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail ||
                     swampRide || sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks ||
@@ -3190,7 +3192,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : hall || wheels || (fence && !fenceRun) ? 8u
                  : walls                                  ? 7u
                  : drift                                  ? 6u
-                 : blocks                                 ? 5u
+                 : blocks || allSkyStars                  ? 5u
                  : oasis || narrow                        ? 4u
                  : chute                                  ? 3u
                  : cloud || (treetops && !treetopsRun)    ? 2u
@@ -3619,6 +3621,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (tinyOasis) {
         ticks = miniOasisTicks;
         controls = miniOasis;
+    } else if (allSkyStars) {
+        ticks = skyStarsTicks;
+        controls = skyStars;
     } else if (narrow) {
         ticks = allRidgeStars ? ridgeStarsTicks : miniPipeTicks;
         controls = allRidgeStars ? ridgeStars : miniPipe;
@@ -4340,6 +4345,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.completedStars == (shoreRun ? 14u : 0u) &&
               stage.coins == (shoreRun ? 78u : 0u) + unsigned(shoal) + 2 * unsigned(jets));
         CHECK(stage.extraLives == (shoreRun ? 3u : 0u));
+    } else if (allSkyStars) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && stage.starCoinMask == 7 && !stage.deaths);
+        CHECK(stage.room().address.area == 1 && stage.transfers == 1 && stage.sideExits == 1);
+        CHECK(stage.form == Form::Small && stage.coins == 23 && stage.stomps == 4);
+        CHECK(stage.goal.points == 1000 && stage.goal.timeBonus == 16950);
     } else if (allRidgeStars) {
         CHECK(stage.cleared() && stage.form == Form::Super && stage.starCoinMask == 7);
         CHECK(stage.room().address.area == 1 && stage.transfers == 4 && !stage.deaths);
@@ -4733,6 +4743,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-tomb",
     "--verify-tomb-run",
     "--verify-ridge-stars",
+    "--verify-sky-stars",
     "--verify-mini-pipe",
     "--verify-mini-castle",
     "--verify-mummy",

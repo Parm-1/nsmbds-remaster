@@ -79,6 +79,9 @@ struct Course {
     bool blockCourse() const {
         return address.world == 2 && address.course == 5;
     }
+    bool springBonus() const {
+        return address.world == 1 && address.course == 5 && address.area == 2;
+    }
     bool skyLiftCourse() const {
         return address.world == 2 && address.course == 6;
     }
@@ -485,6 +488,11 @@ struct Course {
         }
         Spawn position() const;
     };
+    // The six drop zones in 1-5 return above the main view. Type 1
+    // uses a different vertical origin from a standing type 0.
+    bool dropArrival(const Entrance &e) const {
+        return address.world == 1 && address.course == 5 && address.area == 1 && e.type == 1 && e.y < top;
+    }
     bool wheelBonusDoor(const Entrance &e) const {
         // The lower doors are reciprocal. The upper exit has no door
         // on the other side, just a standing entry above the lifts.

@@ -525,6 +525,21 @@ for name, keys, coins, stomps, form, checkpoint, mask, pipes, points, bonus in (
         else:
             raise AssertionError(f'Accepted incorrect {key} for {name}')
 sky = route('sky')
+sky_stars = route('sky-stars')
+assert sky_stars == route('sky-stars', '--course', '1-5')
+assert sky_stars[:1032] == sky[len(ridge):len(ridge)+1032]
+assert sky_stars[2389:] == sky[len(ridge)+1490:-1]
+result = dict(player='6376,752', coins='23', stomps='4', deaths='0', form='small', bonus_lives='0',
+              final_course='1-5', final_area='1', final_view='0', cleared='1', checkpoint='1', star_mask='7',
+              pipes='1', doors='0', side_exits='1', goal_points='1000', goal_one_up='0', seconds='0', time_bonus='16950')
+assert check_course_result('sky-stars', result)[-2:] == ('0', '16950')
+for field in result:
+    try:
+        check_course_result('sky-stars', dict(result, **{field: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {field} for sky-stars')
+
 castle = route('castle')
 castle_stars = route('castle-stars')
 bridge = route('bridge')
@@ -1510,7 +1525,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (tower_passage, 0xa9db759b),
                        (vault, 0x8b7debf2), (spire, 0xa5bcf7fd), (duel, 0x20ed5f41), (ridge, 0x67989659),
                        (mini_pipe, 0x6fae5b0e), (ridge_stars, 0xb6b94521),
-                       (sky, 0x837ca492), (castle, 0x4f32eabd), (castle_stars, 0x4f7f951e), (bridge, 0xe7e9d384),
+                       (sky, 0x837ca492), (sky_stars, 0xfb3c6e52), (castle, 0x4f32eabd), (castle_stars, 0x4f7f951e), (bridge, 0xe7e9d384),
                        (castle_clear, 0x1e8c7e6d), (desert, 0x9ba5e25d), (dunes, 0xe3830705),
                        (cloud_stars, 0xfe3adc1e),
                        (cloud, 0x4d9a89c2), (cloud_run, 0x9f5ebb02),

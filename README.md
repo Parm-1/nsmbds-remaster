@@ -132,6 +132,8 @@ Interactive play loads one course and its connected rooms at a time. Try `--play
 
 Try `--play --route mini-pipe` to see [Mini Mario in World 1-4](renderer/course/README.md#mini-mario-pipes). The replay picks up a Mini Mushroom, enters the narrow pipe, wall jumps to the first Star Coin and finishes the course with two Star Coins. For [all three Star Coins](renderer/course/README.md#all-three-star-coins-in-world-1-4), use `--play --route ridge-stars`. This longer route also opens the second bonus room and crouches through the tunnel in Super form.
 
+Watch [World 1-5’s bonus room](renderer/course/README.md#world-1-5-spring-bonus) with `--play --route sky-stars`. The replay uses the pulley lifts to reach the ceiling pipe and returns to the main course with all three Star Coins.
+
 Use `--play --route mini-oasis` to watch the [World 2-4 secret exit](renderer/course/README.md#world-2-4-secret-exit). This practice replay starts in Mini form, runs left across the water and takes the short pipe to the red flag. That exit leads to World 2-6.
 
 [Revisiting a course](renderer/course/README.md#revisiting-a-course) shows a different model for Star Coins you already earned. They count once, even if you follow the World 7 loop or press Home after a clear.
@@ -337,6 +339,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`cloud-stars`](renderer/course/README.md#world-2-2) | World 2-2 with Lakitu’s cloud, both cannons and all three Star Coins | 4,353 |
 | [`spin-river`](renderer/course/README.md#world-2-a-spinning-pads) | World 2-A through the submerged passage | 2,877 |
 | [`spin-river-secret`](renderer/course/README.md#world-2-a-spinning-pads) | World 2-A via the upper pipe with all three Star Coins | 2,943 |
+| [`sky-stars`](renderer/course/README.md#world-1-5-spring-bonus) | World 1-5 through the spring bonus room with all three Star Coins | 3,506 |
 | [`shark-shell`](renderer/course/README.md#world-1-a-shark-passage) | World 1-A from Small to Blue Shell, all three Star Coins and no deaths | 6,443 |
 | [`sharks`](renderer/course/README.md#world-1-a-shark-passage) | World 1-A through the island room with all three Star Coins | 5,518 |
 | [`striders`](renderer/course/README.md#world-3-a-water-striders) | World 3-A through the upper pipe room to the flag | 3,656 |
