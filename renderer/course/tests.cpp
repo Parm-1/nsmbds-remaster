@@ -3819,7 +3819,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
               stage.room().viewId == (batterySecret ? 1u : 0u));
         CHECK(stage.transfers == (batterySecret ? 2u : 0u) && !stage.sideExits);
         CHECK(stage.starCoinMask == 5 && stage.coins == (batterySecret ? 38u : 23u) &&
-              stage.stomps == (batterySecret ? 14u : 10u));
+              stage.stomps == (batterySecret ? 15u : 10u));
         CHECK(stage.player.column() == (batterySecret ? 840 : 5128) &&
               stage.player.row() == (batterySecret ? 1008 : 496));
     } else if (thunderCastle) {

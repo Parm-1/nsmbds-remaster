@@ -67,7 +67,7 @@ ROUTE_TICKS = {
     'sky-vine-secret': 3358,
     'vine-wheels': 4159,
     'bomb-battery': 2511, 'mini-battery': 3688,
-    'bomb-battery-secret': 3941,
+    'bomb-battery-secret': 4145,
     'stone-tower': 6410,
     'turntable-house': 5488, 'mini-haunt': 5475,
     'frame-tower': 3867,
@@ -681,7 +681,7 @@ def check_course_result(route, fields):
             raise SystemExit('Unexpected World 4-A vine result')
     if route in ('bomb-battery', 'bomb-battery-secret'):
         state += tuple(fields[k] for k in ('final_course', 'final_area', 'final_view', 'cleared', 'checkpoint', 'star_mask', 'pipes', 'side_exits'))
-        expected = (('840,1008', '38', '14', '0', 'small', '0', '7-5', '1', '1', '1', '1', '5', '2', '0')
+        expected = (('840,1008', '38', '15', '0', 'small', '0', '7-5', '1', '1', '1', '1', '5', '2', '0')
                     if route == 'bomb-battery-secret' else
                     ('5128,496', '23', '10', '0', 'small', '0', '7-5', '1', '0', '1', '1', '5', '0', '0'))
         if state != expected:

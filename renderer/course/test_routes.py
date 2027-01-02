@@ -1037,7 +1037,7 @@ for field in mini_exit:
 
 for name, inputs, position, collected, stomps, view, transfers in (
         ('bomb-battery', bomb_battery, '5128,496', '23', '10', '0', '0'),
-        ('bomb-battery-secret', battery_secret, '840,1008', '38', '14', '1', '2')):
+        ('bomb-battery-secret', battery_secret, '840,1008', '38', '15', '1', '2')):
     assert inputs == route(name, '--course', '7-5')
     result = dict(player=position, coins=collected, stomps=stomps, deaths='0', form='small', bonus_lives='0',
                   final_course='7-5', final_area='1', final_view=view, cleared='1', checkpoint='1',
@@ -1698,7 +1698,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (sky_secret, 0x336ec63),
                        (vine_wheels, 0xf9f4e4aa),
                        (bomb_battery, 0xd172bb1c),
-                       (battery_secret, 0x88574a44),
+                       (battery_secret, 0x7e08a5b9),
                        (stone_tower, 0x372f3b52),
                        (turntable_house, 0x2d609327), (mini_haunt, 0x7728d849),
                        (frame_tower, 0x16faf84d),

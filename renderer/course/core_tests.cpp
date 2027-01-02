@@ -14374,13 +14374,16 @@ static Address bombBatteryRoute(const Cartridge &cart) {
                 auto &shot = s.bullets.back();
                 CHECK(shot.x == (t == 1074 ? 2552 : 2600) * Body::unit && shot.y == 473 * Body::unit);
                 CHECK(shot.direction == (t == 1074 ? -1 : 1));
-            } else if (t == 2612) {
+            } else if (secret && t == 2126) {
+                CHECK(std::ranges::any_of(s.bobOmbs,
+                                          [](auto &b) { return b.phase == Stage::BobOmb::Flight; }));
+            } else if (t == 2867) {
                 CHECK(cells[30][279] == cap && cells[30][280] == cap);
-            } else if (t == 2613) {
+            } else if (t == 2868) {
                 CHECK(cells[30][279] != cap && cells[30][280] != cap);
-            } else if (t == 2817) {
+            } else if (t == 3021) {
                 CHECK(s.room().address.area == 2 && s.transfers == 1 && s.batteries.empty());
-            } else if (t == 3125) {
+            } else if (t == 3329) {
                 CHECK(s.room().address.area == 1 && s.room().viewId == 1 && s.transfers == 2);
             }
             for (const auto &actor : models.draw(s, s.camera())) {

@@ -2414,11 +2414,11 @@ Start with `--play --course 7-5`. Stomp a Bob-omb and hold Run to carry it. Rele
 
 For the Mini detour, start with `--play --course 7-5 --mini-reserve`. Stomp the Bob-omb by the covered pipe before the checkpoint. Leave it there and press **R** on the ledge to the right. Collect the Mini Mushroom, wait for the blast and hold Down on the exposed pipe. Jump across the bricks and over the divider. Hold Right at the far pipe to return beyond the checkpoint. The block in the side room calls for a Mega Mushroom. The native player still lacks that power and cannot open the way to the middle Star Coin.
 
-For the normal exit, jump across the pile of bricks and pass the giant cannon. For the secret exit, use three more Bob-ombs to clear a path down to the pipe. Press Down to enter, cross the coin room and jump into the right ceiling pipe while holding Up.
+For the normal exit, jump across the pile of bricks and pass the giant cannon. For the secret exit, use three more Bob-ombs to clear a path down to the pipe. The first blast knocks the nearby Bob-omb away. Jump back to catch its replacement, then use the last two blasts to remove the lower layers. Press Down to enter, cross the coin room and jump into the right ceiling pipe while holding Up.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route bomb-battery --frames 2511
-build/linux/course/g3_course --rom "$rom" --play --route bomb-battery-secret --frames 3941
+build/linux/course/g3_course --rom "$rom" --play --route bomb-battery-secret --frames 4145
 build/linux/course/g3_course --rom "$rom" --play --route mini-battery --frames 3688
 for route in bomb-battery bomb-battery-secret mini-battery; do
     build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale 1 --compact
