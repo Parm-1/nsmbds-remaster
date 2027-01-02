@@ -1169,6 +1169,21 @@ for key in result:
 
 ice_fields = route('ice-fields')
 assert ice_fields == route('ice-fields', '--course', '5-6')
+ice_shell = route('ice-shell')
+assert ice_shell == route('ice-shell', '--course', '5-6')
+assert ice_shell[:2938] == ice_fields[:2938]
+ice_exit = dict(player='1000,1008', coins='13', stomps='7', deaths='0', form='shell', bonus_lives='0',
+                final_course='5-6', final_area='1', final_view='1', cleared='1', checkpoint='1', star_mask='7',
+                pipes='1', doors='0', side_exits='0', goal_points='800', goal_one_up='0', seconds='0', time_bonus='15550')
+assert check_course_result('ice-shell', ice_exit)[-2:] == ('0', '15550')
+for field in ice_exit:
+    try:
+        check_course_result('ice-shell', dict(ice_exit, **{field: 'wrong'}))
+    except SystemExit as error:
+        assert 'World 5-B Blue Shell' in str(error)
+    else:
+        raise AssertionError(f'Accepted incorrect {field} for ice-shell')
+
 result = dict(player='4328,448', coins='13', stomps='7', deaths='0', form='small', bonus_lives='0',
               final_course='5-6', final_area='1', final_view='0', cleared='1', checkpoint='1', star_mask='7', pipes='0')
 check_course_result('ice-fields', result)

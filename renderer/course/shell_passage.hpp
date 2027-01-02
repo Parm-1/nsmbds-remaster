@@ -19,4 +19,21 @@ inline Controls shellPassage(unsigned tick) {
         {345, 1}, {37, 1, true}, {449, 1}};
     return Controls::sprint<passage>(tick - shellReleaseTick);
 }
+
+// World 5-B. Use the ordinary route through all three Star Coins, then
+// wall jump up the shaft and double back over the roof.
+constexpr unsigned iceShellReleaseTick = 3192, iceShellTicks = 4661;
+inline Controls iceShell(unsigned tick) {
+    constexpr unsigned split = 2938;
+    if (tick < split) {
+        return Controls::iceFields(tick);
+    }
+    static constexpr Controls::Run passage[] = {
+        {36, -1, true}, {28, -1}, {24, -1, true}, {8, -1}, {25, 1, true}, {1, 1}, {37, -1, true}, {33, -1},
+        // Brake on the ice, wait for the reserve and slide left under the lintel.
+        {51, 1}, {210, 0}, {60, -1}, {380, -1, false, 1}, {100, 1},
+        // Climb out of the pipe recess, cross the dip and jump for the red flag.
+        {57, 1, true}, {5, 1}, {65, 1, true}, {25, 1}, {48, 1, true}, {47, 1}, {53, 1, true}, {430, 1}};
+    return Controls::sprint<passage>(tick - split);
+}
 } // namespace native

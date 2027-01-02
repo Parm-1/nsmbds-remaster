@@ -266,6 +266,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`sand-stars`](renderer/course/README.md#world-6-a-sand-tornadoes) | World 6-A with both bonus rooms and all three Star Coins | 5,313 |
 | [`sand-spin`](renderer/course/README.md#world-6-a-sand-tornadoes) | World 6-A with both tornado launches and the first Star Coin | 2,971 |
 | [`swing-path`](renderer/course/README.md#world-6-b-swinging-rods) | World 6-B through the checkpoint and across the moving rods to the flag | 3,771 |
+| [`ice-shell`](renderer/course/README.md#world-5-b-ice-fields) | World 5-B rooftop route with a Blue Shell in reserve, all three Star Coins and the shortcut to World 5 Castle | 4,661 |
 | [`shell-passage`](renderer/course/README.md#world-1-tower-hidden-passage) | World 1 Tower secret exit with a Blue Shell in reserve, two Star Coins and the route to the cannon | 4,754 |
 | [`mini-sky`](renderer/course/README.md#world-7-4-spinning-platforms) | World 7-4 as Mini Mario, all three Star Coins and the secret exit to World 7 Castle | 4,188 |
 | [`sky-spin`](renderer/course/README.md#world-7-4-spinning-platforms) | World 7-4 vertical climb with all three Star Coins and the normal flag | 4,595 |

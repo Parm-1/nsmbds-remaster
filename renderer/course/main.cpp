@@ -192,6 +192,7 @@ constexpr Route routes[] = {
     {"pulse-caps-stars", Controls::vineRoom, Controls::vineRoomTicks, "5-5"},
     {"pulse-caps", Controls::pulseCaps, Controls::pulseCapsTicks, "5-5"},
     {"ice-fields", Controls::iceFields, Controls::iceFieldsTicks, "5-6"},
+    {"ice-shell", native::iceShell, native::iceShellTicks, "5-6", 0, native::Form::Small, native::iceShellReleaseTick},
     {"spin-river", Controls::spinRiver, Controls::spinRiverTicks, "2-7"},
     {"spin-river-secret", Controls::spinRiverSecret, Controls::spinRiverSecretTicks, "2-7"},
     {"sharks", Controls::sharks, Controls::sharkTicks, "1-6"},
@@ -363,7 +364,7 @@ struct Options {
                         "vine-wheels, brick-run, "
                         "pulse-caps-stars, "
                         "pulse-caps, "
-                        "ice-fields, "
+                        "ice-fields, ice-shell, "
                         "spin-river, "
                         "spin-river-secret, sharks, "
                         "striders, "
@@ -569,7 +570,7 @@ struct Options {
                        "run|pulse-"
                        "caps-stars|"
                        "pulse-caps|"
-                       "ice-fields|"
+                       "ice-fields|ice-shell|"
                        "spin-"
                        "river|spin-river-"
                        "secret|sharks|"

@@ -692,8 +692,43 @@ void shellPassageCourse(const Cartridge &cart) {
     std::cout << "shell_passage=1-7 secret=1 next=1-9 ticks=" << shellPassageTicks << '\n';
 }
 
+void iceShellCourse(const Cartridge &cart) {
+    Level ice(cart, {5, 6, 1});
+    Stage s(ice);
+    CourseProgress saved{.reserve = Reward::Shell};
+    saved.restore(s);
+    for (unsigned t = 0; t < iceShellTicks; ++t) {
+        if (t == iceShellReleaseTick) {
+            CHECK(s.starCoinMask == 7 && s.atCheckpoint() && s.useReserve());
+        }
+        s.step(iceShell(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == iceShellTicks));
+        CHECK(s.form == (t < 3294 ? Form::Small : Form::Shell));
+        CHECK(s.room().viewId == unsigned(t >= 3806));
+        if (t == 3451) {
+            CHECK(s.blueShell.active && s.player.vx < 0 && s.player.vx > -Stage::BlueShell::speed);
+        } else if (t == 3485 || t == 3555) {
+            CHECK(s.blueShell.active && s.player.vx > 0 && s.player.column() == (t == 3485 ? 3432 : 3416));
+        } else if (t == 3692) {
+            CHECK(!s.blueShell.active && s.pipe() == Pipe::Right);
+        }
+    }
+    CHECK(s.alternateExit() && s.starCoinMask == 7 && s.goal.points == 800 && s.goal.timeBonus == 15550);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.next.world == 5 && resume.next.course == 10 && resume.next.area == 1);
+    CHECK(resume.courses[4 * 12 + 5] == (CourseProgress::secret | 7) && resume.reserve == Reward::None);
+    Level castle(cart, resume.next);
+    resume.enter(s, castle);
+    s.step({});
+    CHECK(s.totalStars() == 3 && s.form == Form::Shell && !s.dying());
+    std::cout << "ice_shell=5-6 secret=1 next=5-10 ticks=" << iceShellTicks << '\n';
+}
+
 void miniPipeCourse(const Cartridge &cart) {
     shellPassageCourse(cart);
+    iceShellCourse(cart);
     Level level(cart, {1, 4, 1});
     Stage stage(level);
     CHECK(stage.form == Form::Small && stage.storedPower() == Reward::None);

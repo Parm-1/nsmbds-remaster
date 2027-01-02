@@ -2939,7 +2939,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool brickRun = mode == "--verify-brick-run";
     bool vineRoom = mode == "--verify-pulse-caps-stars";
     bool pulseCaps = mode == "--verify-pulse-caps";
-    bool iceFields = mode == "--verify-ice-fields";
+    bool iceShellMode = mode == "--verify-ice-shell";
+    bool iceFields = iceShellMode || mode == "--verify-ice-fields";
     bool riverSecret = mode == "--verify-spin-river-secret";
     bool spinRiver = riverSecret || mode == "--verify-spin-river";
     bool sharks = mode == "--verify-sharks";
@@ -3245,7 +3246,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                               : 1);
     }
     Stage stage(level);
-    if (shellPassageMode) {
+    const bool withShell = iceShellMode || shellPassageMode;
+    if (withShell) {
         CourseProgress{.reserve = Reward::Shell}.restore(stage);
     }
     if (tinyOasis || tinyHaunt || tinySky) {
@@ -3269,8 +3271,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     CHECK(sparse.terrainStats().terrainThreads == 32 && full.terrainStats().terrainThreads == 64);
     CHECK(sparse.terrainStats().colorBytes && full.terrainStats().colorBytes == 3 * sparse.terrainStats().colorBytes);
     CHECK(full.terrainStats().actorBatchLimit == 0);
-    Models models(cart, sparse, level, false, shellPassageMode);
-    Models reference(cart, full, level, false, shellPassageMode);
+    Models models(cart, sparse, level, false, withShell);
+    Models reference(cart, full, level, false, withShell);
     auto sharedMesh = sparse.terrainStats(), directMesh = full.terrainStats();
     CHECK(sharedMesh.actorTableBytes && !directMesh.actorTableBytes);
     CHECK(sharedMesh.actorIndexBytes == directMesh.actorIndexBytes &&
@@ -3580,8 +3582,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = Controls::pulseCapsTicks;
         controls = Controls::pulseCaps;
     } else if (iceFields) {
-        ticks = Controls::iceFieldsTicks;
-        controls = Controls::iceFields;
+        ticks = iceShellMode ? iceShellTicks : Controls::iceFieldsTicks;
+        controls = iceShellMode ? iceShell : Controls::iceFields;
     } else if (spinRiver) {
         ticks = riverSecret ? Controls::spinRiverSecretTicks : Controls::spinRiverTicks;
         controls = riverSecret ? Controls::spinRiverSecret : Controls::spinRiver;
@@ -3630,7 +3632,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         controls = Controls::fireRoute;
     }
     for (unsigned i = 0; i < ticks; ++i) {
-        if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick)) {
+        if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick) ||
+            (iceShellMode && i == iceShellReleaseTick)) {
             CHECK(stage.useReserve());
         }
         // The bonus-room detour in 8-1 runs past the normal flag time.
@@ -3904,6 +3907,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().goal && !stage.room().goal->secret && !stage.transfers);
         CHECK(stage.starCoinMask == 5 && stage.coins == 10 && stage.stomps == 1);
         CHECK(stage.player.column() == 3384 && stage.player.row() == 480);
+    } else if (iceShellMode) {
+        CHECK(stage.cleared() && stage.alternateExit() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.room().viewId == 1 && stage.starCoinMask == 7 && stage.coins == 13 && stage.transfers == 1);
+        CHECK(stage.form == Form::Shell && stage.stomps == 7 && stage.goal.timeBonus == 15550);
     } else if (iceFields) {
         CHECK(stage.cleared() && stage.room().iceFields() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && !stage.room().goal->secret && !stage.transfers);
@@ -4812,6 +4819,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-pulse-caps-stars",
     "--verify-pulse-caps",
     "--verify-ice-fields",
+    "--verify-ice-shell",
     "--verify-spin-river",
     "--verify-spin-river-secret",
     "--verify-sharks",

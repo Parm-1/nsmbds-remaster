@@ -2598,7 +2598,16 @@ The [ice-fields replay](snail.cpp) clears in 3,678 updates with three Star Coins
 
 The [pickup filter](course.hpp) records one bit per eight columns on each tile row. The simulation skips the detailed contact test when the player's feet are outside every possible pickup row. The filter costs 2 KiB per loaded room. Tile edits can add candidates immediately, and a removed coin can leave a harmless extra check.
 
-The secret flag remains unverified. The native player supports Small, Super, Fire and Mini forms. The Vulkan checks compare incremental and full redraws within the port. DS timing and pixel accuracy still need reference checks.
+For the red flag, wall jump up the shaft after the third Star Coin. Turn left over the roof and brake on the ice. Press R on the step above the tunnel and catch the Blue Shell. Run left, then hold Down while moving to slide through the bricks. Hold Left to enter the pipe. In the last room jump out of the recess and clear the dip before the flag. This exit opens World 5 Castle in slot `5-10`.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 5-6 --shell-reserve
+build/linux/course/g3_course --rom "$rom" --play --route ice-shell
+build/linux/course/g3_course_tests --verify-ice-shell "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --route ice-shell --runs 3
+```
+
+The [secret replay](shell_passage.hpp) follows the first 2,938 updates of `ice-fields`. Like [the Tower replay](#world-1-tower-hidden-passage), it starts with a practice reserve. Release it before update 3,192 (counting from zero) when using the exported button inputs. The clear takes 4,661 updates and retains all three Star Coins, with a 15,550-point time bonus. The Vulkan checks compare incremental and full redraws within the port. DS timing and pixel accuracy still need reference checks.
 
 ### World 5-C brick bridge
 
