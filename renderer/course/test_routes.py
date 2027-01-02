@@ -835,6 +835,9 @@ for options in (['--mini-reserve', '--shell-reserve'], ['--mini-reserve', '--hea
 scuttle_run = route('scuttle-run')
 assert len(scuttle) == 2436 and scuttle_run == moray_run + scuttle
 dry_castle = route('dry-castle')
+dry_stars = route('dry-stars')
+assert len(dry_stars) == 5468 and dry_stars == route('dry-stars', '--course', '8-11')
+assert dry_stars[929:1673] == dry_castle[667:1411] and dry_stars[2932:] == dry_castle[1825:]
 dry_castle_run = route('dry-castle-run')
 assert len(dry_castle) == 4361 and dry_castle_run == scuttle_run + dry_castle
 balance = route('balance')
@@ -1563,6 +1566,8 @@ skyway_stars = route('skyway-stars')
 assert coast_stars[:2292] == coast[:2292] and coast_stars == route('coast-stars', '--course', '3-1')
 assert skyway_stars[:750] == skyway[:750] and skyway_stars == route('skyway-stars', '--course', '3-2')
 for name, fields in (
+        ('dry-stars', dict(player='1288,464', coins='12', stomps='0', form='small', final_course='8-11',
+                           final_view='0', pipes='0', goal_points='0', time_bonus='20850')),
         ('moray-stars', dict(player='632,240', coins='15', stomps='0', form='small', final_course='8-3',
                              final_view='1', pipes='2', goal_points='2000', time_bonus='12900')),
         ('tower3-stars', dict(player='385,448', coins='1', stomps='3', form='super', final_course='3-8',
@@ -1572,8 +1577,9 @@ for name, fields in (
         ('skyway-stars', dict(player='5320,480', coins='10', stomps='2', form='small', final_course='3-2',
                               final_view='0', pipes='2', goal_points='800', time_bonus='17200'))):
     is_tower_stars = name == 'tower3-stars'
-    fields.update(deaths='0', bonus_lives='0', final_area='2' if is_tower_stars else '1', cleared='1',
-                  checkpoint='0' if is_tower_stars else '1', star_mask='7', doors='3' if is_tower_stars else '0', side_exits='0')
+    fields.update(deaths='0', bonus_lives='0', final_area='2' if name in ('tower3-stars', 'dry-stars') else '1', cleared='1',
+                  checkpoint='0' if is_tower_stars else '1', star_mask='7', side_exits='0',
+                  doors='3' if is_tower_stars else '1' if name == 'dry-stars' else '0')
     check_course_result(name, fields)
     for key in fields:
         try:
@@ -1885,6 +1891,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (brigade, 0x8584d095), (brigade_run, 0x3c24c3b8),
                        (volcano, 0xe71ddd86), (volcano_run, 0xa1505a54),
                        (balance, 0xa46c3a0c), (balance_toss, 0xff8a9a0c), (balance_run, 0x2e2b7d03),
+                       (dry_stars, 0x7bc9323d),
                        (dry_castle, 0xb1acd89e), (dry_castle_run, 0x12cfe546),
                        (mini_battery, 0x77861a9e), (mini_scuttle, 0xce02be2c), (mini_eruption, 0x15277423), (scuttle, 0xfd9d243d), (scuttle_run, 0x3779e12d),
                        (moray_stars, 0xe9d2198a),

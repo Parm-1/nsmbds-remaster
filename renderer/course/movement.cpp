@@ -13903,14 +13903,16 @@ void Stage::advanceRails(int viewX) {
             // the tangent. Diagonals use the DS fixed-point unit vector.
             int speed = r.reverse ? -start.speed : start.speed;
             if (r.vertical) {
-                if (speed > 0 && flags(r.x - 1, r.y - 1) == 5) {
-                    // From the right edge turn left onto the bottom edge.
+                r.vx = 0;
+                r.vy = -speed;
+                // AdvanceRightEdge checks the outgoing tile at a joint.
+                // Keep the signed speed when a vertical run ends in air.
+                if (!(r.y & (tileSize - 1)) && flags(r.x - 1, r.y - (speed > 0)) != 6) {
                     r.vertical = false;
-                    r.reverse = !r.reverse;
-                    speed = -speed;
-                } else {
-                    r.vx = 0;
-                    r.vy = -speed;
+                    if (flags(r.x - (speed < 0), r.y - 1) != 5 && flags(r.x - (speed > 0), r.y - 1) == 5) {
+                        r.reverse = !r.reverse;
+                        speed = -speed;
+                    }
                 }
             }
             if (!r.vertical && !r.falling && !(r.x & (tileSize - 1))) {
@@ -13933,23 +13935,54 @@ void Stage::advanceRails(int viewX) {
                     r.vx = 0;
                     r.vy = std::abs(speed);
                 } else {
+                    // A diagonal step may have been shortened to reach
+                    // this joint. Leave it with the full tangent velocity.
+                    if (r.vx && r.vy) {
+                        r.vx = scaled(speed, 2896);
+                        r.vy = r.vy > 0 ? std::abs(r.vx) : -std::abs(r.vx);
+                    }
                     r.falling = true;
                 }
             }
             if (r.falling) {
                 r.vy = std::min(4 * unit, r.vy + 0x100);
-            } else if (r.vy) {
+            } else if (r.vx) {
                 int left = speed > 0 ? tileSize - (r.x & (tileSize - 1)) : ((r.x - 1) & (tileSize - 1)) + 1;
-                if (left < std::abs(r.vx)) {
+                // Keep the full step across straight seams, including
+                // lifts faster than one pixel per tick. Stop at turns.
+                if (left < std::abs(r.vx) && (r.vy || flags(r.x + r.vx, r.y - 1) != 5)) {
                     r.vx = speed > 0 ? left : -left;
-                    r.vy = r.vy > 0 ? left : -left;
+                    if (r.vy) {
+                        r.vy = r.vy > 0 ? left : -left;
+                    }
                 }
             }
-            // TryReverseOnBlock probes the centre and both end caps. A
-            // blocked step reverses the velocity without moving the rider.
             int nextX = r.x + r.vx, nextY = r.y + r.vy;
-            if (!r.falling && (flags(nextX, nextY - 1) == 0x22 || flags(nextX + 24 * unit, nextY - 1) == 0x22 ||
-                               flags(nextX - 24 * unit, nextY - 1) == 0x22)) {
+            if (r.falling) {
+                // StartOnCrossedTile rounds the segment to pixels (DS Y
+                // points up). A fall crosses at most one bottom edge per
+                // step. The right tile owns a shared diagonal endpoint.
+                int edge = (r.y + tileSize - 1) & -tileSize;
+                if (r.vy > 0 && nextY >= edge) {
+                    int x = r.x & -unit;
+                    int dx = (nextX & -unit) - x;
+                    if (dx) {
+                        int y = (r.y + unit - 1) & -unit;
+                        int dy = ((nextY + unit - 1) & -unit) - y;
+                        x += dy ? dx * (edge - y) / dy : dx;
+                    }
+                    unsigned track = flags(x, edge - 1);
+                    if (track == 5 || (track == 1 && !(x & (tileSize - 1)))) {
+                        nextX = x;
+                        nextY = edge;
+                        r.vx = speed;
+                        r.vy = 0;
+                        r.falling = false;
+                    }
+                }
+            } else if (flags(nextX, nextY - 1) == 0x22 || flags(nextX + 24 * unit, nextY - 1) == 0x22 ||
+                       flags(nextX - 24 * unit, nextY - 1) == 0x22) {
+                // TryReverseOnBlock reverses without moving the rider.
                 r.reverse = !r.reverse;
                 r.vx = -r.vx;
                 r.vy = -r.vy;

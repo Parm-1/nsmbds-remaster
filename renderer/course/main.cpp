@@ -1,5 +1,6 @@
 #include "course_session.hpp"
 #include "door_detours.hpp"
+#include "dry_stars.hpp"
 #include "moray_stars.hpp"
 #include "progress.hpp"
 #include "mini_castle.hpp"
@@ -265,6 +266,7 @@ constexpr Route routes[] = {
     {"balance-toss", Controls::balanceToss, Controls::balanceTicks, "8-5"},
     {"balance-run", Controls::balanceRun, Controls::balanceRunTicks, "1-1", 43},
     {"dry-castle", Controls::dryCastle, Controls::dryCastleTicks, "8-11"},
+    {"dry-stars", native::dryStars, native::dryStarsTicks, "8-11"},
     {"dry-castle-run", Controls::dryCastleRun, Controls::dryCastleRunTicks, "1-1", 42},
     {"scuttle", Controls::scuttle, Controls::scuttleTicks, "8-4"},
     {"mini-scuttle", native::miniScuttle, native::miniScuttleTicks, "8-4", 0, native::Form::Small,
@@ -441,7 +443,7 @@ struct Options {
                         "volcano, "
                         "volcano-run, "
                         "balance, balance-toss, balance-run, "
-                        "dry-castle, dry-castle-run, "
+                        "dry-castle, dry-stars, dry-castle-run, "
                         "scuttle, mini-scuttle, scuttle-run, "
                         "moray, moray-stars, moray-run, "
                         "ice-gate, "
@@ -615,7 +617,7 @@ struct Options {
                        "tower6-run|forest|forest-run|firebars|firebars-run|lava-tower|lava-tower-run|whirlpool|"
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|mini-cistern|cistern-stars|cistern-run|crusher-tower|crusher-tower-run|moray|"
-                       "moray-stars|moray-run|scuttle|mini-scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-toss|balance-run|"
+                       "moray-stars|moray-run|scuttle|mini-scuttle|scuttle-run|dry-castle|dry-stars|dry-castle-run|balance|balance-toss|balance-run|"
                        "volcano|volcano-"
                        "run|brigade|brigade-run|eruption|mini-eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|bomb-passage|bomb-stars|deep-swamp|bomb-battery|mini-battery|mega-battery|bomb-battery-secret|stone-"

@@ -1,4 +1,5 @@
 #include "door_detours.hpp"
+#include "dry_stars.hpp"
 #include "moray_stars.hpp"
 #include "test_scene.hpp"
 #include "mini_pipe.hpp"
@@ -11275,12 +11276,44 @@ static Address dryCastleRoute(const Cartridge &cart, bool linked) {
                        CastleBoss::Collapse, CastleBoss::Victory}) {
         CHECK(phases & (1u << phase));
     }
-    CHECK(hash == 0x57f1f9d0u && skipped == 1051);
+    CHECK(hash == 0x1a34ebfdu && skipped == 1051);
     CHECK(s.room().dryBridge() && !s.room().lava && s.castle.clearedTiles == 14);
     CHECK(s.atCheckpoint() && s.doors == 1 && !s.transfers && !s.sideExits && !s.remainingFixed());
     CHECK(s.coins == (linked ? 47u : 13u) && s.extraLives == (linked ? 9u : 0u));
     CHECK(s.completedStars == (linked ? 35u : 0u) && !s.starCoinMask && s.goal.timeBonus == 22100);
     return r.address;
+}
+static void dryCastleStars(const Cartridge &cart) {
+    Level level(cart, {8, 11, 1});
+    Stage s(level);
+    for (unsigned t = 0; t < dryStarsTicks; ++t) {
+        s.step(dryStars(t));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == dryStarsTicks));
+        CHECK(s.starCoinMask == (t < 187 ? 0u : t < 767 ? 1u : t < 2041 ? 3u : 7u));
+        if (t == 680) {
+            CHECK(s.onBoard() && s.player.column() == 1424 && s.player.row() == 400);
+        } else if (t == 767) {
+            CHECK(s.onBoard() && s.player.column() == 1358 && s.player.row() == 456);
+        } else if (t == 1324) {
+            CHECK(s.atCheckpoint() && s.liftFlags == 1);
+        } else if (t == 2041) {
+            CHECK(s.liftFlags == 6 && !s.doors);
+        }
+    }
+    CHECK(s.room().dryBridge() && s.doors == 1 && !s.transfers && !s.remainingFixed());
+    CHECK(s.form == Form::Small && s.coins == 12 && s.goal.timeBonus == 20850);
+
+    // Stay on board after collecting the second coin. This time the
+    // lift leaves a diagonal, drifts right and lands on a flat track.
+    s.restart();
+    for (unsigned t = 0; t <= 970; ++t) {
+        s.step(t < 831 ? dryStars(t) : Controls{0, true});
+        CHECK(!s.dying());
+        if (t >= 831) {
+            CHECK(s.onBoard() && s.starCoinMask == 3);
+        }
+    }
+    CHECK(s.player.column() == 1506 && s.player.row() == 424);
 }
 static void dryCastleRetry(const Cartridge &cart) {
     Level level(cart, {8, 11, 1});
@@ -11302,11 +11335,7 @@ static void dryCastleRetry(const Cartridge &cart) {
     // must follow the player past the right edge of the doorway.
     s.restart();
     for (unsigned t = 0; t < 1660; ++t) {
-        if (t < 1411) {
-            s.step(Controls::dryCastle(t));
-        } else {
-            s.step({t < 1473 ? 1 : t < 1513 ? -1 : 0, true, t >= 1445 && t < 1513});
-        }
+        s.step(t < 1411 ? Controls::dryCastle(t) : dryPassage(t - 1411));
         CHECK(!s.dying() && s.room().dryHall());
     }
     CHECK(s.player.column() == 3178 && s.player.row() == 456 && s.player.grounded);
@@ -11314,16 +11343,9 @@ static void dryCastleRetry(const Cartridge &cart) {
 
     // Cross the hidden lifts, latch the return platform, collect the
     // third Star Coin and ride back underneath the same scroll marker.
-    static constexpr Controls::Run detour[] = {
-        {30, 1, true}, {6, 1},        {12, 1, true}, {54, 1}, {6, 1, true},  {30, -1, true}, {24, 1},
-        {26, 1, true}, {24, -1},      {8, -1, true}, {32, 1}, {104, 0},      {24, -1},       {48, -1, true},
-        {40, 0},       {24, 1, true}, {70, 0, true}, {6, 0},  {18, 0, true}, {18, 0},        {12, 0, true},
-        {30, 0},       {12, 0, true}, {6, 0},        {24, 1}, {36, 1, true}, {36, -1},       {250, 0, false, -1}};
-    for (auto run : detour) {
-        for (unsigned t = 0; t < run.length; ++t) {
-            s.step({run.direction, true, run.jump, run.vertical});
-            CHECK(!s.dying());
-        }
+    for (unsigned t = 1660; t < 2670; ++t) {
+        s.step(dryPassage(t - 1411));
+        CHECK(!s.dying());
     }
     CHECK(s.starCoinMask == 4 && s.doors == 1 && s.room().dryBridge());
 }
@@ -16963,6 +16985,7 @@ static void courseCoverage(const Cartridge &cart) {
     scuttleStar(cart);
     dryCastleRoute(cart, false);
     clears.push_back(dryCastleRoute(cart, true));
+    dryCastleStars(cart);
     dryCastleRetry(cart);
     balanceRoute(cart, false);
     balanceRoute(cart, false, true);

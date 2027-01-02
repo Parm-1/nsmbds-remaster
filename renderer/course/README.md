@@ -2129,13 +2129,21 @@ Press Enter after 8-4 or start with `--play --course 8-11`. Hit a toggle block t
 | Replay | Ticks | Coins at clear | Star Coins | Time bonus |
 | --- | ---: | ---: | ---: | ---: |
 | `dry-castle` | 4,361 | 13 | 0 | 22,100 |
+| `dry-stars` | 5,468 | 12 | 3 | 20,850 |
 | `dry-castle-run` | 194,633 | 47 | 35 | 22,100 |
 
 [Course loading](course.cpp) reads the starting flags and resolves the boss, visitor and switch links. [Movement](movement.cpp) follows [tile attributes](../../src/ov010/tile_follower.cpp) for the fourteen platform starts. The two ropes share one simulation because their activation windows do not overlap. Triangle and rectangle lifts use the stop lines from [TriLift](../../src/ov100/tri_lift.cpp) and [RectLift](../../src/ov100/rect_lift.cpp). [Models](models.cpp) caches poses once, including the separate skeleton animation bank for this fight.
 
 [The bridge sequence](bridge.cpp) follows the second [KoopaNew](../../src/ov013/koopa_new.cpp) entrance, three throws and defeat timers. The switch drops the bridge over a pit. [Core tests](core_tests.cpp) check the checkpoint after a missed jump, take a separate detour to the third Star Coin and back to the boss door, and compare movement, actor counts and bridge states from fresh and linked starts. Both runs skip 1,051 unchanged frames during the castle.
 
-This replay takes the direct exit and collects none of the three castle Star Coins. The first two Star Coins, alternative attacks, projectile contacts, camera timing and breakup effects still need comparison with DS gameplay. The rail code covers the track shapes used here. Other track types and event combinations remain outside this test.
+The direct replays skip the castle Star Coins. To get all three, [`dry-stars`](dry_stars.hpp) starts Small with an empty reserve. Stay on the upper track for the first coin. Ground pound the switch and ride the high platform as it drops onto the lower track. Wait for it to carry you left to the second coin and reverse. Jump off to the right. After the checkpoint, go above the boss door and cross the hidden lifts to the third coin. Return under the door and finish the bridge fight.
+
+```sh
+./g3_course --rom "$rom" --play --route dry-stars --window-height 720
+./g3_course_tests --verify-dry-stars "$rom" --scale 4 --compact
+```
+
+The lift checks the outgoing tile at each vertical joint. During a fall it tests the crossed bottom edge for a flat track or the endpoint of a rising diagonal. A separate test stays aboard after the second coin to check the diagonal launch and landing. Other track shapes, alternative attacks, projectile contacts, camera timing and bridge effects still need comparison with DS gameplay.
 
 ### World 8-4 Scuttlebugs
 

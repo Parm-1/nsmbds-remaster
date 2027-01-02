@@ -1,4 +1,5 @@
 #include "door_detours.hpp"
+#include "dry_stars.hpp"
 #include "moray_stars.hpp"
 #include "test_scene.hpp"
 #include "course_session.hpp"
@@ -2985,7 +2986,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool volcano = mode == "--verify-volcano" || mode == "--verify-volcano-run";
     bool toss = mode == "--verify-balance-toss";
     bool balance = toss || mode == "--verify-balance" || mode == "--verify-balance-run";
-    bool dryCastle = mode == "--verify-dry-castle" || mode == "--verify-dry-castle-run";
+    bool dryAll = mode == "--verify-dry-stars";
+    bool dryCastle = dryAll || mode == "--verify-dry-castle" || mode == "--verify-dry-castle-run";
     bool miniScuttleMode = mode == "--verify-mini-scuttle";
     bool scuttle = miniScuttleMode || mode == "--verify-scuttle" || mode == "--verify-scuttle-run";
     bool morayAll = mode == "--verify-moray-stars";
@@ -3338,6 +3340,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : brigade    ? (fenceRun ? Controls::brigadeRunTicks : Controls::brigadeTicks)
                  : volcano    ? (fenceRun ? Controls::volcanoRunTicks : Controls::volcanoTicks)
                  : balance    ? (fenceRun ? Controls::balanceRunTicks : Controls::balanceTicks)
+                 : dryAll     ? native::dryStarsTicks
                  : dryCastle  ? (fenceRun ? Controls::dryCastleRunTicks : Controls::dryCastleTicks)
                  : scuttle    ? (fenceRun ? Controls::scuttleRunTicks : Controls::scuttleTicks)
                  : morayAll   ? native::morayStarsTicks
@@ -3449,6 +3452,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : volcano    ? (fenceRun ? Controls::volcanoRun : Controls::volcano)
                     : toss       ? Controls::balanceToss
                     : balance    ? (fenceRun ? Controls::balanceRun : Controls::balance)
+                    : dryAll     ? native::dryStars
                     : dryCastle  ? (fenceRun ? Controls::dryCastleRun : Controls::dryCastle)
                     : scuttle    ? (fenceRun ? Controls::scuttleRun : Controls::scuttle)
                     : morayAll   ? native::morayStars
@@ -4151,9 +4155,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().dryBridge() && !stage.transfers && stage.doors == 1 && !stage.sideExits);
         CHECK(stage.form == Form::Small && !stage.stomps);
         CHECK(stage.player.column() == 1288 && stage.player.row() == 464);
-        CHECK(stage.coins == (fenceRun ? 47u : 13u) && stage.extraLives == (fenceRun ? 9u : 0u));
-        CHECK(!stage.starCoinMask && stage.completedStars == (fenceRun ? 35u : 0u));
-        CHECK(stage.goal.timeBonus == 22100 && !stage.goal.points);
+        CHECK(stage.coins == (fenceRun ? 47u : dryAll ? 12u : 13u) && stage.extraLives == (fenceRun ? 9u : 0u));
+        CHECK(stage.starCoinMask == (dryAll ? 7u : 0u) && stage.completedStars == (fenceRun ? 35u : 0u));
+        CHECK(stage.goal.timeBonus == (dryAll ? 20850 : 22100) && !stage.goal.points);
     } else if (miniScuttleMode) {
         CHECK(stage.room().scuttleCourse() && stage.cleared() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.transfers == 2 && stage.starCoinMask == 7 && stage.coins == 25 && stage.stomps == 4);
@@ -5073,6 +5077,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-balance-toss",
     "--verify-balance-run",
     "--verify-dry-castle",
+    "--verify-dry-stars",
     "--verify-dry-castle-run",
     "--verify-scuttle",
     "--verify-mini-scuttle",
