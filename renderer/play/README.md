@@ -291,7 +291,9 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 `wheels-run` times 40,899 gameplay ticks across 12 clears, excluding 4,200 boot frames and 12,158 map and transition frames. The linked native replay carries coins, Star Coins and extra lives through the tower. See [route coverage](../course/README.md#world-2-tower) for the mechanics and remaining differences.
 
-Use `--native-route wheel-bonus` for the [two moving frames and second Star Coin](../course/README.md#world-2-tower-rail-frames). The 5,466 inputs start at DS frame 52,682. The native clear takes three doors and one pipe. The same inputs in melonDS collect the Star Coin, reach the boss and finish with 28 ordinary coins including the eight carried in. The native practice start finishes with 20. The DS boss room loads two updates earlier. Account for the transition and countdown differences when comparing results.
+Use `--native-route wheel-bonus` for the [two moving frames and second Star Coin](../course/README.md#world-2-tower-rail-frames). From a fresh USA boot the upper door takes two extra display frames. The movie repeats the preceding input on DS frames 56,321 and 56,322. Timing covers 3,639 updates from frame 52,682 and 1,827 from frame 56,323. This preserves all 5,466 gameplay inputs. The ordinary `wheels` route skips that door.
+
+With those holds, both players collect Star Coin 2, reach the boss room on gameplay update 4,360 and finish with 20 new ordinary coins. The DS total includes eight more from previous levels. Without the holds the fresh-boot replay misses the ceiling pipe and restarts. Restoring a state partway through the Tower can change the load time and hide this problem.
 
 #### World 2-5
 

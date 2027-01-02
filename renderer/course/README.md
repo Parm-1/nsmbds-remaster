@@ -1509,7 +1509,7 @@ The [rail follower](../../src/ov088/w_negi.cpp) starts on contact. At the gap, t
 
 Side contact uses the previous frame bounds and the current power-up’s collision table. A player can keep sliding briefly after releasing the direction button. The wall-jump timer also works when no slide is active. On a rotating platform, the player moves with the edge and takes off along its angle at contact.
 
-**DS comparison.** In the USA A2DE replay, the first 4,358 Tower updates match melonDS for player position, velocity, countdown and both coin counts. The comparison subtracts the eight regular coins carried into the Tower on DS. Update indices start at zero.
+**DS comparison.** From a clean USA A2DE boot, the first 4,437 Tower gameplay updates match melonDS for player position, velocity, countdown and both coin counts. The [paired benchmark](../play/benchmark.py) holds the previous input for two extra DS display frames at the upper door. The table counts gameplay updates from zero and excludes those frames. The comparison subtracts the eight regular coins carried into the Tower on DS.
 
 | Event | Native | DS |
 |---|---:|---:|
@@ -1517,9 +1517,9 @@ Side contact uses the previous frame bounds and the current power-up’s collisi
 | Arrive in the switch room | 3,639 | 3,639 |
 | Stomp Dry Bones | 3,936 | 3,936 |
 | Reach the pipe destination | 4,047 | 4,047 |
-| Enter the boss room | 4,360 | 4,358 |
+| Enter the boss room | 4,360 | 4,360 |
 
-Both runs finish with the same pickups and final player position. The boss entrance, intro and countdown still differ. The comparison covers these recorded inputs and player fields. Pixel accuracy, enemy positions and alternate inputs need separate checks.
+Both runs finish with the same pickups and final player position. Position and velocity match on 5,425 of 5,466 updates. The native player starts falling one update early in the boss introduction. On another 657 updates only the countdown differs. Pixel accuracy, enemy positions and alternate inputs need separate checks.
 
 ### World 2-5
 

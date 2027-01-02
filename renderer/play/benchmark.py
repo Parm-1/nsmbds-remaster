@@ -234,9 +234,10 @@ def course_movie(course, route):
     movie = relay_movie(inputs, course_handoffs(route))
     # Keep holding the previous input during display-only frames.
     # Use the same boundaries to select the timed intervals below.
-    for tick, count in DISPLAY_HOLDS:
+    holds = display_holds(route)
+    for tick, count in holds:
         if tick < len(inputs):
-            index = ds_start(tick) - 4200 - count
+            index = ds_start(tick, holds) - 4200 - count
             movie[index:index] = [movie[index - 1]] * count
     return movie
 
@@ -253,15 +254,25 @@ DISPLAY_HOLDS = ((COURSE_TICKS['drift-run'] + 3493, 1),
                  (COURSE_TICKS['tower3-run'] + 268, 2))
 
 
-def ds_start(tick):
+def display_holds(route):
+    # Only the Tower bonus route takes the rail room's upper door.
+    # The main path continues on a different schedule at the same tick.
+    if route == 'wheel-bonus':
+        start = COURSE_TICKS[ISOLATED[route][1]]
+        return tuple(h for h in DISPLAY_HOLDS if h[0] <= start) + ((start + 3639, 2),)
+    return DISPLAY_HOLDS
+
+
+def ds_start(tick, holds=DISPLAY_HOLDS):
     return (4200 + tick + sum(n for at, n in HANDOFFS if at <= tick)
-            + sum(n for at, n in DISPLAY_HOLDS if at <= tick))
+            + sum(n for at, n in holds if at <= tick))
 
 
 def gameplay_segments(route):
+    holds = display_holds(route)
     for skip, length in course_segments(route):
-        for tick, count in DISPLAY_HOLDS:
-            resume = ds_start(tick)
+        for tick, count in holds:
+            resume = ds_start(tick, holds)
             before = resume - count - skip
             if 0 < before < length:
                 yield skip, before
@@ -505,6 +516,8 @@ def compare_course(args, player, movie):
         print(f'DS timing excludes the first {skip} frames. The standalone route starts with fresh counters.')
     elif excluded:
         print(f'DS timings weight gameplay segments by length and exclude {excluded} map ticks.')
+    if route == 'wheel-bonus':
+        print('DS timings exclude two extra display frames at the World 2 Tower bonus room door.')
     if route.startswith(('tomb', 'mummy')) or route in ('shore-run', 'shoal-run', 'jets-run', 'coast-run', 'treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run'):
         print('DS timings exclude the repeated display frame after the castle drop.')
     if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run', 'parlor-run', 'pumpkin-run', 'gallery-run', 'stairwell-run', 'haunt-run', 'shortcut-run') or route.split('-')[0] in ('shore', 'shoal', 'jets', 'coast'):
