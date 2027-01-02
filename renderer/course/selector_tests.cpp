@@ -8,6 +8,7 @@
 #include "mini_striders.hpp"
 #include "cliff_routes.hpp"
 #include "mini_detours.hpp"
+#include "world_three_stars.hpp"
 #include "mini_sky.hpp"
 #include "sky_bonus.hpp"
 #include "shell_passage.hpp"
@@ -1268,6 +1269,39 @@ void miniEruptionPassage(const Cartridge &cart) {
     std::cout << "mini_eruption=8-8 returned=1 ticks=2516\n";
 }
 
+void coastStarsCourse(const Cartridge &cart) {
+    Level level(cart, {3, 1, 1});
+    Stage s(level);
+    CourseProgress progress{.reserve = Reward::Mushroom};
+    progress.restore(s);
+    auto *sea = level.destination(2, 0);
+    CHECK(sea && sea->kelp.size() == 6);
+    auto brick = [&] { return sea->terrain.cells[23][183]; };
+    for (unsigned t = 0; t < coastStarsTicks; ++t) {
+        if (t == coastStarsRelease) {
+            CHECK(s.useReserve());
+        }
+        s.step(coastStars(t));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == coastStarsTicks));
+        CHECK(s.starCoinMask == (t < 3000 ? 0u : t < 3891 ? 1u : t < 4686 ? 3u : 7u));
+        CHECK(s.form == (t < 3912 ? Form::Small : Form::Super));
+        CHECK(brick() == (t < 4606 ? 0x50 : 0));
+        if (t == 3000) {
+            CHECK(s.room().viewId == 1 && s.room().kelp.size() == 2);
+        } else if (t == 4686) {
+            CHECK(&s.room() == sea && s.storedPower() == Reward::None);
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.transfers == 4 && s.coins == 12 && !s.stomps);
+    progress.clear(s);
+    auto state = CourseProgress::decode(progress.encode());
+    CHECK(state.next.world == 3 && state.next.course == 2 && state.earned() == 3);
+    CHECK(state.form == Form::Super && state.reserve == Reward::None);
+    s.restart();
+    CHECK(brick() == 0x50 && !s.starCoinMask && s.storedPower() == Reward::Mushroom);
+}
+
 void skyBonusCourse(const Cartridge &cart) {
     Level level(cart, {7, 4, 1});
     auto room = level.destination(1, 7);
@@ -1510,6 +1544,7 @@ int main(int argc, char **argv) try {
         cartridge(cart);
         miniPipeContacts(cart);
         miniKabombContact(cart);
+        coastStarsCourse(cart);
         skyBonusCourse(cart);
         fingerPowerBlock(cart);
         miniPipeCourse(cart);

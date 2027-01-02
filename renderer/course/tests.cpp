@@ -24,6 +24,7 @@
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
 #include "skyway_secret.hpp"
+#include "world_three_stars.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
 #include "stone_textures.hpp"
@@ -3061,15 +3062,17 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         mode == "--verify-dodge-run" || mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
     bool fence = tower3 || loft || doorway || dodge || fenceRun || mode == "--verify-fence" || retainedRects || bounds;
     bool skywaySecretMode = mode == "--verify-skyway-secret";
-    bool skyway = skywaySecretMode || mode == "--verify-skyway" || mode == "--verify-skyway-run";
+    bool skywayAll = mode == "--verify-skyway-stars";
+    bool skyway = skywayAll || skywaySecretMode || mode == "--verify-skyway" || mode == "--verify-skyway-run";
     bool treetopsRun = fenceRun || mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
     bool treetops = fence || skyway || treetopsRun || mode == "--verify-treetops";
-    bool coast = mode == "--verify-coast" || mode == "--verify-coast-run";
+    bool coastAll = mode == "--verify-coast-stars";
+    bool coast = coastAll || mode == "--verify-coast" || mode == "--verify-coast-run";
     bool chomp = mode == "--verify-chomp";
     bool swimHit = chomp || mode == "--verify-swim-hit";
     bool jets = mode == "--verify-jets" || mode == "--verify-jets-run";
     bool shoal = mode == "--verify-shoal" || mode == "--verify-shoal-run";
-    bool shore = swimHit || mode == "--verify-coast" || mode == "--verify-jets" || mode == "--verify-shoal" ||
+    bool shore = coastAll || swimHit || mode == "--verify-coast" || mode == "--verify-jets" || mode == "--verify-shoal" ||
                  mode == "--verify-shore" || mode == "--verify-rectangles";
     bool shoreRun = mode == "--verify-coast-run" || mode == "--verify-jets-run" || mode == "--verify-shoal-run" ||
                     mode == "--verify-shore-run" || mode == "--verify-rectangles-run";
@@ -3288,7 +3291,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         miniGlideMode || miniCisternMode || cisternStarsMode) {
         CourseProgress{.reserve = Reward::Mini}.restore(stage);
     }
-    if (bonusSky) {
+    if (coastAll) {
+        CourseProgress{.reserve = Reward::Mushroom}.restore(stage);
+    } else if (bonusSky) {
         CourseProgress{.form = Form::Super}.restore(stage);
     } else if (tinyOasis || tinyHaunt || tinySky) {
         CourseProgress{.form = Form::Mini}.restore(stage);
@@ -3376,8 +3381,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : dodge      ? (fenceRun ? Controls::dodgeRunTicks : Controls::dodgeTicks)
                  : fence      ? (fenceRun ? Controls::fenceRunTicks : Controls::fenceTicks)
                  : skywaySecretMode ? native::skywaySecretTicks
+                 : skywayAll ? native::skywayStarsTicks
                  : skyway     ? (treetopsRun ? Controls::skywayRunTicks : Controls::skywayTicks)
                  : treetops   ? (treetopsRun ? Controls::treetopsRunTicks : Controls::treetopsTicks)
+                 : coastAll ? native::coastStarsTicks
                  : coast      ? (shoreRun ? Controls::coastRunTicks : Controls::coastTicks)
                  : chomp      ? Controls::chompTicks
                  : swimHit    ? Controls::swimHitTicks
@@ -3483,8 +3490,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : dodge      ? (fenceRun ? Controls::dodgeRun : Controls::dodge)
                     : fence      ? (fenceRun ? Controls::fenceRun : Controls::fence)
                     : skywaySecretMode ? native::skywaySecret
+                    : skywayAll ? native::skywayStars
                     : skyway     ? (treetopsRun ? Controls::skywayRun : Controls::skyway)
                     : treetops   ? (treetopsRun ? Controls::treetopsRun : Controls::treetops)
+                    : coastAll ? native::coastStars
                     : coast      ? (shoreRun ? Controls::coastRun : Controls::coast)
                     : chomp      ? Controls::chomp
                     : swimHit    ? Controls::swimHit
@@ -3722,7 +3731,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     for (unsigned i = 0; i < ticks; ++i) {
         if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick) ||
             (iceShellMode && i == iceShellReleaseTick) || (miniScuttleMode && i == miniScuttleRelease) ||
-            (cisternStarsMode && i == cisternStarsRelease) ||
+            (coastAll && i == coastStarsRelease) || (cisternStarsMode && i == cisternStarsRelease) ||
             (miniGlideMode && i == miniGlideRelease) || (miniCisternMode && i == miniCisternRelease) ||
             (miniCliffMode && i == miniCliffRelease) ||
             (miniStridersMode && i == miniStridersRelease) ||
@@ -4444,6 +4453,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         }
         CHECK(stage.coins == (fenceRun ? 93u : 0u) && stage.extraLives == (fenceRun ? 3u : 0u));
         CHECK(stage.completedStars == (fenceRun ? 15u : 0u));
+    } else if (skywayAll || coastAll) {
+        CHECK(stage.cleared() && !stage.alternateExit() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.starCoinMask == 7 && stage.transfers == (coastAll ? 4u : 2u));
+        CHECK(stage.coins == (coastAll ? 12u : 10u) && stage.stomps == (coastAll ? 0u : 2u));
+        CHECK(stage.form == (coastAll ? Form::Super : Form::Small) && stage.storedPower() == Reward::None);
+        CHECK(stage.goal.points == (coastAll ? 200 : 800) && stage.goal.timeBonus == (coastAll ? 9250 : 17200));
     } else if (skywaySecretMode) {
         CHECK(stage.room().treetopsCourse() && stage.room().viewId == 2 && stage.alternateExit());
         CHECK(stage.cleared() && stage.transfers == 2 && stage.coins == 7 && stage.starCoinMask == 2);
@@ -4916,10 +4931,12 @@ static constexpr std::string_view verificationModes[]{
     "--verify-jets",
     "--verify-jets-run",
     "--verify-coast",
+    "--verify-coast-stars",
     "--verify-coast-run",
     "--verify-treetops",
     "--verify-treetops-run",
     "--verify-skyway",
+    "--verify-skyway-stars",
     "--verify-skyway-secret",
     "--verify-skyway-run",
     "--verify-fence",

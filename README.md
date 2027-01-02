@@ -88,11 +88,11 @@ To play World 3-3, use `--play --course 3-3`. Press Down on the green pipe and t
 
 To play the tower, use `--play --course 3-8`. Launch from the middle pipe, hold Up to grip a net and press Run to flip the panel. The `doorway` and `loft` replays stop after the first and second doors. Run `tower3` to see all three doors and the stomp and ground pound that finish the fight.
 
-[World 3-2](renderer/course/README.md#world-3-2-rocking-mushrooms) now includes the pulley crossings, both traveling mushrooms and the flying Koopas before the goal. Use `treetops` for the checkpoint, `skyway` for the normal exit or [`skyway-secret`](renderer/course/README.md#world-3-2-secret-exit) for the ceiling pipe and red flag that open World 3-B.
+[World 3-2](renderer/course/README.md#world-3-2-rocking-mushrooms) now includes the pulley crossings, both traveling mushrooms and the flying Koopas before the goal. Use `treetops` for the checkpoint, `skyway` for the normal exit, `skyway-stars` for the bonus pipe and all three Star Coins, or [`skyway-secret`](renderer/course/README.md#world-3-2-secret-exit) for the ceiling pipe and red flag that open World 3-B.
 
-In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The route collects four coins and takes the overhead pipe back to dry land. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
+In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The `coast` route collects four coins and takes the overhead pipe back to dry land. The `coast-stars` replay visits the underwater bonus room and uses a reserve Mushroom to reach the third Star Coin. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
 
-Starting from area 1 loads all 268 views. Native gameplay tests exercise 263 of them. Five views remain in cartridge slots 3-1, 3-2, 3-8, 4-8 and 8-12. Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
+Starting from area 1 loads all 268 views. Native gameplay tests exercise 265 of them. Three views remain in cartridge slots 3-8, 4-8 and 8-12. The tests collect 168 of 240 distinct Star Coins across attempts and clear 46 of 80 coin-bearing courses with all three in one run. Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
 
 ### Required ROM
 
@@ -212,10 +212,12 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`jets`](renderer/play/README.md#world-3-1-beach-and-underwater-opening) | World 3-1 beach through the pipe currents | 3,000 |
 | [`jets-run`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 1-1 through the World 3-1 pipe currents | 60,170 |
 | [`coast`](renderer/play/README.md#world-3-1-beach-and-underwater-opening) | World 3-1 from the beach to the flagpole | 4,828 |
+| [`coast-stars`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 3-1 · Underwater detour and three Star Coins with a reserve Mushroom | 6,558 |
 | [`coast-run`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 1-1 through the World 3-1 flagpole | 61,998 |
 | [`treetops`](renderer/play/README.md#world-3-2-rocking-mushrooms) | World 3-2 entrance to checkpoint | 740 |
 | [`treetops-run`](renderer/course/README.md#world-3-2-rocking-mushrooms) | World 1-1 through the World 3-2 checkpoint | 62,738 |
 | [`skyway`](renderer/play/README.md#world-3-2-rocking-mushrooms) | World 3-2 entrance through the flagpole | 2,899 |
+| [`skyway-stars`](renderer/course/README.md#world-3-2-rocking-mushrooms) | World 3-2 · Pipe detour and three Star Coins as Small Mario | 3,440 |
 | [`skyway-run`](renderer/course/README.md#world-3-2-rocking-mushrooms) | World 1-1 through the World 3-2 clear | 64,897 |
 | [`fence`](renderer/play/README.md#world-3-tower-climbing-nets) | World 3 Tower through the first panel turn | 600 |
 | [`fence-run`](renderer/course/README.md#world-3-tower-climbing-nets) | World 1-1 through the first panel turn | 65,497 |

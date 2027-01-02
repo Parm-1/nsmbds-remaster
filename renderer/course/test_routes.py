@@ -1531,6 +1531,24 @@ skewer_run = route('skewers-run')
 shortcut = route('shortcut')
 shortcut_run = route('shortcut-run')
 skyway = route('skyway')
+coast_stars = route('coast-stars')
+skyway_stars = route('skyway-stars')
+assert coast_stars[:2292] == coast[:2292] and coast_stars == route('coast-stars', '--course', '3-1')
+assert skyway_stars[:750] == skyway[:750] and skyway_stars == route('skyway-stars', '--course', '3-2')
+for name, fields in (
+        ('coast-stars', dict(player='488,224', coins='12', stomps='0', form='super', final_course='3-1',
+                             final_view='1', pipes='4', goal_points='200', time_bonus='9250')),
+        ('skyway-stars', dict(player='5320,480', coins='10', stomps='2', form='small', final_course='3-2',
+                              final_view='0', pipes='2', goal_points='800', time_bonus='17200'))):
+    fields.update(deaths='0', bonus_lives='0', final_area='1', cleared='1', checkpoint='1', star_mask='7',
+                  doors='0', side_exits='0')
+    check_course_result(name, fields)
+    for key in fields:
+        try:
+            check_course_result(name, dict(fields, **{key: 'wrong'}))
+        except SystemExit:
+            continue
+        raise AssertionError(f'Accepted incorrect {key} for {name}')
 skyway_secret = route('skyway-secret')
 assert len(skyway_secret) == 2751 and skyway_secret[:1135] == skyway[:1135]
 assert route('skyway-secret', '--course', '3-2') == skyway_secret
@@ -1753,6 +1771,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (shoal, 0xf77e118e), (shoal_run, 0x16780f1d),
                        (jets, 0xe4e29dd2), (jets_run, 0xc63f2979),
                        (coast, 0xb018c749), (coast_run, 0x95463f0a),
+                       (coast_stars, 0x42eaf481), (skyway_stars, 0xf47710aa),
                        (treetops, 0x165d6395), (treetops_run, 0xcbe8a362),
                        (skyway, 0xd7557e10), (skyway_run, 0x01d44281),
                        (fence, 0x1094ca94), (fence_run, 0xb5a311d0),

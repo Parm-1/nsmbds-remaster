@@ -1436,7 +1436,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.whirlpools.push_back({x + 8, y + 16, bool(dword(entry, 8))});
         }
         // ObjWakame uses an anchor four pixels below the tile.
-        if ((c.sharkCourse() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse() || c.eelCourse()) &&
+        if ((c.sharkCourse() || c.coastCourse() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse() ||
+             c.eelCourse()) &&
             address.area == 2 && kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
         }

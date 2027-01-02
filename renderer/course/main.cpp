@@ -23,6 +23,7 @@
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
 #include "skyway_secret.hpp"
+#include "world_three_stars.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
 #include "frame_clock.hpp"
@@ -131,6 +132,7 @@ constexpr Route routes[] = {
     {"treetops", Controls::treetops, Controls::treetopsTicks, "3-2"},
     {"treetops-run", Controls::treetopsRun, Controls::treetopsRunTicks, "1-1", 16},
     {"skyway", Controls::skyway, Controls::skywayTicks, "3-2"},
+    {"skyway-stars", native::skywayStars, native::skywayStarsTicks, "3-2"},
     {"skyway-secret", native::skywaySecret, native::skywaySecretTicks, "3-2"},
     {"skyway-run", Controls::skywayRun, Controls::skywayRunTicks, "1-1", 16},
     {"fence", Controls::fence, Controls::fenceTicks, "3-8"},
@@ -318,6 +320,8 @@ constexpr Route routes[] = {
     {"foyer", Controls::foyer, Controls::foyerTicks, "3-7"},
     {"foyer-run", Controls::foyerRun, Controls::foyerRunTicks, "1-1", 19},
     {"coast", Controls::coast, Controls::coastTicks, "3-1"},
+    {"coast-stars", native::coastStars, native::coastStarsTicks, "3-1", 0, native::Form::Small,
+     native::coastStarsRelease, native::Reward::Mushroom},
     {"coast-run", Controls::coastRun, Controls::coastRunTicks, "1-1", 15},
     {"tomb", Controls::tomb, Controls::tombTicks, "2-9"},
     {"tomb-run", Controls::tombRun, Controls::tombRunTicks, "1-1", 14},
@@ -388,8 +392,8 @@ struct Options {
                         "sewer, sewer-run, flood, flood-run, drain, drain-secret, drain-run, oasis, oasis-stars, mini-oasis, "
                         "oasis-run, wheels, wheel-bonus, wheels-run, blocks, blocks-run, drift, drift-run, "
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-pipe, mini-castle, "
-                        "mummy-run, shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
-                        "treetops-run, skyway, skyway-secret, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
+                        "mummy-run, shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-stars, coast-run, treetops, "
+                        "treetops-run, skyway, skyway-stars, skyway-secret, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
                         "loft, loft-run, tower3, tower3-run, reef, reef-run, coral, coral-run, surge, surge-run, "
                         "lagoon, lagoon-stars, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
@@ -593,8 +597,8 @@ struct Options {
                        "oasis|oasis-stars|mini-oasis|oasis-run|"
                        "wheels|wheel-bonus|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mini-pipe|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|"
-                       "coast|coast-run|"
-                       "treetops|treetops-run|skyway|skyway-secret|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
+                       "coast|coast-stars|coast-run|"
+                       "treetops|treetops-run|skyway|skyway-stars|skyway-secret|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
                        "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-stars|lagoon-"
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"

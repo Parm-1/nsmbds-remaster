@@ -3814,6 +3814,15 @@ The [CPU tests](core_tests.cpp) check fixed-point position, velocity, form, coin
 
 The [Vulkan test](tests.cpp) compared every output pixel to a full native redraw at 1× and 4× actor scale. Both used 840,338 terrain workgroups over 2,899 updates, down from 2,226,432 for full redraws. The linked 1× run skipped 5,471 unchanged frames. These counts measure submitted work. Hardware timing, energy use and visual parity with the DS need separate tests.
 
+#### All three Star Coins in World 3-2
+
+In `skyway-stars`, brake over the pipe after the checkpoint and hold Down. Cross the rocking mushrooms in the lower room for the first Star Coin and take the ceiling pipe back. The trip changes the timing of the platforms on the way to the next two coins. This route starts Small with an empty reserve and reaches the normal flag in 3,440 updates with two stomps and ten regular coins.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route skyway-stars
+build/linux/course/g3_course_tests --verify-skyway-stars "$rom" --scale 4 --compact
+```
+
 ### World 3-2 secret exit
 
 Jump from the first traveling mushroom and hold Up under the rightmost ceiling pipe. Cross the cloud floor, tap Jump to land on the P Switch, then jump onto the pipe on the right. Brake before the wall and hold Down. Cross the rocking mushrooms to the red flag. Press Enter after the clear to continue to [World 3-B](#world-3-b-pipe-maze), slot `3-5`.
@@ -3881,6 +3890,17 @@ The Vulkan checks compare every output pixel with a full native redraw. On Linux
 The [portable checks](core_tests.cpp) compare fixed-point player state and camera position over all 3,000 updates against the USA replay. They also check the random stream and 4,155 visible bubble placements after the checkpoint. They check the first five placed fish and all five generated spawns. Three alternate approaches hit a large fish on update 445, a replacement fish on update 991 or a large fish near the floor on update 1,665. [Paired timing](../play/README.md#world-3-1-beach-and-underwater-opening) uses the same input sequence from a fresh save.
 
 Two alternate swim routes exercise [the original player’s transition rules](../../src/ov010/slot_player.cpp). A strike from below against a brick or item block stops the ascent. The next update applies a downward impulse before water drag. An ordinary ceiling still just stops the ascent. A Jump press on the first update after landing switches the swimmer to walking on the seabed. Release Jump and press it again to swim up.
+
+#### All three Star Coins in World 3-1
+
+The `coast-stars` replay starts Small with a Mushroom in reserve. Take the downward pipe on the seabed to find the first Star Coin among the fish. Swim up the exit pipe, turn back to draw Cheep Chomp down and release the Mushroom with R. Catch it just past the second Star Coin. As Super Mario, break a brick from below, swim into the alcove for the third coin, then drop through the gap to escape. The normal flag ends the replay after 6,558 updates, four pipe transfers and twelve regular coins.
+
+The replay releases the reserve before update 3,810, counting from zero. This action is separate from the movement buttons printed by `--print-inputs`. For manual play, bring a Mushroom in your native progress file. Both underwater rooms use the existing kelp animation and camera culling, with six plants along the main path and two in the bonus room.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route coast-stars
+build/linux/course/g3_course_tests --verify-coast-stars "$rom" --scale 4 --compact
+```
 
 #### Cheep Chomp pursuit in World 3-1
 

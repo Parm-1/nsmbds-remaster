@@ -14,6 +14,7 @@
 #include "tower_passage.hpp"
 #include "wheel_bonus.hpp"
 #include "skyway_secret.hpp"
+#include "world_three_stars.hpp"
 #include "manor_secret.hpp"
 #include "sand_stars.hpp"
 #include "final_castle.hpp"
@@ -7137,6 +7138,25 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     for (int x = 47; x <= 60; ++x) {
         CHECK(arena.terrain.cells[28][x] != 0);
     }
+}
+
+static void skywayStarRoute(const Cartridge &cart) {
+    Level level(cart, {3, 2, 1});
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    for (unsigned t = 0; t < skywayStarsTicks; ++t) {
+        s.step(skywayStars(t));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == skywayStarsTicks));
+        CHECK(s.room().viewId == (t >= 909 && t < 1326 ? 1 : 0));
+        CHECK(s.starCoinMask == (t < 1166 ? 0u : t < 1646 ? 1u : t < 2710 ? 3u : 7u));
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.form == Form::Small && s.coins == 10 && s.stomps == 2 && s.transfers == 2);
+    CHECK(s.room().goal && !s.room().goal->secret);
 }
 
 static void skywaySecretRoute(const Cartridge &cart) {
@@ -16837,6 +16857,7 @@ static void courseCoverage(const Cartridge &cart) {
     relaySecretRoute(cart);
     towerPassageRoute(cart);
     wheelBonusRoute(cart);
+    skywayStarRoute(cart);
     skywaySecretRoute(cart);
     manorStarsRoute(cart);
     tower5Retry(cart);
