@@ -2187,14 +2187,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.sharkCourse() && address.area == 2 && kind == 0x42 && !word(entry, 6) && dword(entry, 8) == 1) {
             c.sandSwitches.push_back({{x, y, 0}, true, false, true, true});
         }
-        // Both BlueTileSwitch and BlueSwitch drive global timer 1.
-        if (c.spinCliffs() && !word(entry, 6)) {
-            if (kind == 0x58 && !dword(entry, 8)) {
-                c.sandSwitches.push_back({{x, y - 16, 0}, false, true, true, true});
-            }
-            if (kind == 0x42 && dword(entry, 8) == 0x101) {
-                c.sandSwitches.push_back({{x, y, 0}, true, false, false, true});
-            }
+        // BlueTileSwitch with default settings hides a single-use P Switch
+        // in a brick. Both 1-4 and 6-6 use the same global timer.
+        if (kind == 0x58 && !word(entry, 6) && !dword(entry, 8)) {
+            c.sandSwitches.push_back({{x, y - 16, 0}, false, true, true, true});
+        }
+        if (c.spinCliffs() && kind == 0x42 && !word(entry, 6) && dword(entry, 8) == 0x101) {
+            c.sandSwitches.push_back({{x, y, 0}, true, false, false, true});
         }
         if (c.spinCliffs() && kind == 0x2a && !word(entry, 6) && dword(entry, 8) == 1) {
             c.posts.push_back({x, y});

@@ -79,6 +79,7 @@ constexpr Route routes[] = {
     {"barrage", Controls::barrage, Controls::barrageTicks, "2-9"},
     {"barrage-run", Controls::barrageRun, Controls::barrageRunTicks, "1-1", 14},
     {"mummy", Controls::mummy, Controls::mummyTicks, "2-9"},
+    {"ridge-stars", native::ridgeStars, native::ridgeStarsTicks, "1-4"},
     {"mini-pipe", native::miniPipe, native::miniPipeTicks, "1-4"},
     {"mini-castle", native::miniCastle, native::miniCastleTicks, "2-9"},
     {"mummy-run", Controls::mummyRun, Controls::mummyRunTicks, "1-1", 14},
@@ -300,7 +301,7 @@ struct Options {
                     throw std::invalid_argument(
                         "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
                         "finish, fire, stars, relay, canopy, summit, tower, ascent, vault, spire, "
-                        "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
+                        "walls, duel, ridge, ridge-stars, sky, castle, castle-clear, hall, bridge, "
                         "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis, "
                         "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
@@ -505,8 +506,9 @@ struct Options {
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|canopy|summit|tower|ascent|"
                        "vault|"
-                       "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
-                       "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|oasis|oasis-run|"
+                       "spire|walls|duel|ridge|ridge-stars|sky|castle|castle-clear|hall|bridge|castle-stars|"
+                       "desert|dunes|cloud|cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|"
+                       "oasis|oasis-run|"
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mini-pipe|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|"
                        "coast|coast-run|"

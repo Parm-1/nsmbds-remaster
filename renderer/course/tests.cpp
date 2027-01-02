@@ -3021,7 +3021,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  mode == "--verify-shore" || mode == "--verify-rectangles";
     bool shoreRun = mode == "--verify-coast-run" || mode == "--verify-jets-run" || mode == "--verify-shoal-run" ||
                     mode == "--verify-shore-run" || mode == "--verify-rectangles-run";
-    bool narrow = mode == "--verify-mini-pipe";
+    bool allRidgeStars = mode == "--verify-ridge-stars";
+    bool narrow = mode == "--verify-mini-pipe" || allRidgeStars;
     bool mini = mode == "--verify-mini-castle";
     bool mummy = mode == "--verify-mummy" || mode == "--verify-mummy-run";
     bool tomb = mode == "--verify-tomb" || mode == "--verify-tomb-run";
@@ -3548,8 +3549,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         controls = burner ? Controls::burner : Controls::mirror;
     }
     if (narrow) {
-        ticks = miniPipeTicks;
-        controls = miniPipe;
+        ticks = allRidgeStars ? ridgeStarsTicks : miniPipeTicks;
+        controls = allRidgeStars ? ridgeStars : miniPipe;
     } else if (mini) {
         ticks = miniCastleTicks;
         controls = miniCastle;
@@ -4213,6 +4214,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.completedStars == (shoreRun ? 14u : 0u) &&
               stage.coins == (shoreRun ? 78u : 0u) + unsigned(shoal) + 2 * unsigned(jets));
         CHECK(stage.extraLives == (shoreRun ? 3u : 0u));
+    } else if (allRidgeStars) {
+        CHECK(stage.cleared() && stage.form == Form::Super && stage.starCoinMask == 7);
+        CHECK(stage.room().address.area == 1 && stage.transfers == 4 && !stage.deaths);
     } else if (narrow) {
         CHECK(stage.cleared() && stage.form == Form::Mini && stage.starCoinMask == 5);
         CHECK(stage.room().address.area == 1 && stage.transfers == 2 && !stage.deaths);
@@ -4552,6 +4556,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-barrage-run",
     "--verify-tomb",
     "--verify-tomb-run",
+    "--verify-ridge-stars",
     "--verify-mini-pipe",
     "--verify-mini-castle",
     "--verify-mummy",

@@ -23,4 +23,26 @@ inline Controls miniPipe(unsigned tick) {
         {36, 1, true},  {170, 1},       {40, 1, true},  {80, 1},       {35, 1, true},     {443, 1}};
     return Controls::sprint<inputs>(tick - approach);
 }
+
+// Keep the first Star Coin route through the pit. Grow at the next
+// question block, pound through the two bricks and enter the side pipe.
+// Hit the P Switch block, then use the temporary steps on the way back.
+// Double back over the hill and crouch through the low gap both ways.
+constexpr unsigned ridgeStarsTicks = 5701;
+inline Controls ridgeStars(unsigned tick) {
+    constexpr unsigned approach = 2491;
+    if (tick < approach) {
+        return miniPipe(tick);
+    }
+    static constexpr Controls::Run inputs[] = {
+        {15, 1, true},  {29, -1},          {165, 0},       {20, 1},        {31, 1, true},     {50, 1},
+        {13, -1, true}, {38, 0, false, 1}, {243, -1},      {157, 1},       {12, 1, true},     {80, -1},
+        {45, 1},        {42, 1, true},     {23, 1},        {20, -1, true}, {28, -1},          {25, -1, true},
+        {12, -1},       {38, -1, true},    {80, -1},       {40, 1},        {10, 1, true},     {209, 1},
+        {5, 1, true},   {260, 1},          {34, -1, true}, {30, -1},       {15, -1, true},    {148, -1},
+        {77, 1},        {24, 0, false, 1}, {55, 1},        {37, -1},       {22, 0, false, 1}, {104, -1},
+        {40, 1},        {38, 1, true},     {181, 1},       {38, 1, true},  {90, 1},           {42, 1, true},
+        {22, 1},        {31, 1, true},     {492, 1}};
+    return Controls::sprint<inputs>(tick - approach);
+}
 } // namespace native

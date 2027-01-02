@@ -210,7 +210,7 @@ struct Course {
         return iceCave() || iceHills() || iceFields() || iceCastleHall() || peteyRoom();
     }
     bool canCrouch() const {
-        return icy() || burnerHall() || finalMaze();
+        return icy() || burnerHall() || finalMaze() || (address.world == 1 && address.course == 4 && address.area == 1);
     }
     bool mirrorChamber() const {
         return finalHall() && (viewId == 1 || viewId == 4 || viewId == 5);

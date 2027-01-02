@@ -1,4 +1,5 @@
 #include "test_scene.hpp"
+#include "mini_pipe.hpp"
 #include "final_castle.hpp"
 #include "course_session.hpp"
 #include "g3/actor_history.hpp"
@@ -15646,7 +15647,45 @@ static void liveCampaign(const Cartridge &cart) {
     CHECK(s.completedStars + std::popcount(s.starCoinMask) == 52);
 }
 
+static void ridgeStarsRoute(const Cartridge &cart) {
+    Level level(cart, {1, 4, 1});
+    auto *bonus = level.destination(2, 0);
+    CHECK(bonus && bonus->sandSwitches.size() == 1 && bonus->sandSwitches[0].hidden && bonus->sandSwitches[0].blue);
+    const auto &tiles = bonus->terrain.cells;
+    CHECK(tiles[26][28] == 0x50 && tiles[25][22] == 0x22);
+    Stage s(level);
+    CHECK(s.form == Form::Small && s.storedPower() == Reward::None);
+    for (unsigned t = 1; t <= ridgeStarsTicks; ++t) {
+        s.step(ridgeStars(t - 1));
+        s.dirty.clear();
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t == ridgeStarsTicks));
+        if (t == 1423) {
+            CHECK(s.room().address.area == 3 && s.starCoinMask == 1 && s.form == Form::Mini);
+        } else if (t == 2860) {
+            const auto &field = s.room().terrain.cells;
+            CHECK(!field[29][129] && !field[29][130] && s.form == Form::Super);
+        } else if (t == 3265) {
+            CHECK(&s.room() == bonus && s.sandButtons.front().revealed && tiles[26][28] == 0x18 && !s.blueActive);
+        } else if (t == 3491) {
+            CHECK(s.blueActive && tiles[25][22] == 0x50 && tiles[28][8] == 0x22);
+        } else if (t == 3640) {
+            CHECK(s.starCoinMask == 3 && s.blueActive);
+        } else if (t == 4000) {
+            CHECK(s.pipe() != Pipe::None && s.blueActive);
+        } else if (t == 4100) {
+            // Leaving before expiry restores the coin steps but keeps the spent block.
+            CHECK(s.room().address.area == 1 && !s.blueActive && tiles[25][22] == 0x22 && tiles[26][28] == 0x18);
+        } else if (t == 4507 || t == 4620) {
+            CHECK(s.crouched && s.form == Form::Super && s.starCoinMask == (t == 4507 ? 3 : 7));
+        }
+    }
+    CHECK(s.transfers == 4 && s.form == Form::Super && s.starCoinMask == 7);
+    s.restart();
+    CHECK(tiles[26][28] == 0x50 && tiles[25][22] == 0x22 && !s.starCoinMask);
+}
+
 static void courseCoverage(const Cartridge &cart) {
+    ridgeStarsRoute(cart);
     skewerRetry(cart);
     reserveRoute(cart);
     fireRoute(cart);

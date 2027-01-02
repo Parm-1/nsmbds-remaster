@@ -194,7 +194,7 @@ The two seesaws tilt under the player. Cross the first by running along the top 
 
 To practice just the fight, use `--play --course 1-7-2`. A direct start has a fresh timer and no earlier checkpoint. The simulation uses [the original actor's](../../src/ov028/koopa_jr.cpp) chase speeds and acceleration tables. It covers the first tower variant. It uses a local timer for long chases. Turn timing, shell contacts and sampled animation poses are approximate. Later boss variants are unfinished.
 
-**World 1-4** — Use `--play --course 1-4` for a fresh start. Run across the first slopes and jump before the edge of the pit. Time the next jump to land on the hopping Koopa. A stomp removes its wings. Jump up through the brick column and take the high path past the checkpoint. The `ridge` replay demonstrates this route. The [Mini pipe route](#mini-mario-pipes) visits the first Star Coin room. The other side passage, enemy generators and alternate paths still need work. Press Enter at the castle to continue.
+**World 1-4** — Use `--play --course 1-4` for a fresh start. Run across the first slopes and jump before the edge of the pit. Time the next jump to land on the hopping Koopa. A stomp removes its wings. Jump up through the brick column and take the high path past the checkpoint. The `ridge` replay demonstrates this route. The [Mini pipe route](#mini-mario-pipes) visits the first Star Coin room. The [three-coin route](#all-three-star-coins-in-world-1-4) also visits the second bonus room. Enemy generators and other paths still need work. Press Enter at the castle to continue.
 
 **World 1-5** — Start with `--play --course 1-5` to practice the spring platforms. Tap Jump as you land to bounce higher. Standing on one pulley lift raises the opposite lift. Jump away before the pair starts to fall. After the checkpoint, pass through the ring to start the timed red coins. The `sky` replay takes the normal route, collects the first two Star Coins and finishes at the castle. The bonus area and third Star Coin are outside the tested route. Press Enter after the clear to continue into the World 1 castle.
 
@@ -247,7 +247,27 @@ build/linux/course/g3_course_tests --verify-mini-pipe "$rom" --scale 4 --compact
 
 The loader uses a one-tile opening for [short entrances](../../src/main/course_entries.cpp). The [tile probes](../../src/ov000/tile_contact.cpp) select the direction and require Mini form. The [pipe actions](../../src/ov010/slot_player.cpp) center vertical entries and distinguish a short exit from an exit at the end of a path. World 2-4 puts the opening and arrival in different views. World 7-8 lets Mini travel along the same path in both directions.
 
-[Contact tests](selector_tests.cpp) position Small and Mini Mario at 20 openings in 13 courses. They check access and the destination coordinates for all four directions. Only the 1-4 replay tests an entire course through a Mini pipe. The other routes and exact DS timing still need comparison.
+[Contact tests](selector_tests.cpp) position Small and Mini Mario at 20 openings in 13 courses. They check access and the destination coordinates for all four directions. Only World 1-4 has complete replays through a Mini pipe. The other routes and exact DS timing still need comparison.
+
+### All three Star Coins in World 1-4
+
+Run `--play --route ridge-stars` to see all three rooms from a fresh Small Mario start. The [5,701-update replay](mini_pipe.hpp) uses ordinary movement, Run and Jump. The first 2,491 updates match `mini-pipe`.
+
+1. Get the first Star Coin as Mini Mario, then return to the surface. Past the pit, hit the middle question block in the row of three. Catch the Super Mushroom.
+2. Ground pound the two bricks beside the sideways pipe. Hold Left to enter it. In the bonus room, hit the rightmost brick from below to reveal the P Switch. Jump on the switch and use the temporary brick steps to run back left for the second Star Coin.
+3. Return through the pipe on the right. This skips the checkpoint. Go left over the hill and turn back to run downhill. Hold Down as the ground levels out to coast through the low tunnel. Take the third Star Coin, crouch through the tunnel again and take the high path to the flag.
+
+The [cartridge test](core_tests.cpp) checks the hidden switch, the conversion of coins and bricks, both crouches and the four pipe trips. Leaving with the P Switch active restores surviving tiles in the cached room. The struck block stays spent until restart. The [loader](course.cpp) indexes affected cells once. The player only changes those cells when the switch changes state or the player leaves before expiry.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route ridge-stars --window-height 720
+build/linux/course/g3_course_core_tests --coverage "$rom"
+build/linux/course/g3_course_tests --verify-ridge-stars "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-ridge-stars "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route ridge-stars --scale 1 --runs 2
+```
+
+The benchmark checks the final form, goal, pipe count, Star Coins, checkpoint and timer for each route. Both Vulkan checks compare against the native full redraw path. Exact timing and visual agreement with the DS still need independent verification.
 
 ### Running on water as Mini Mario
 

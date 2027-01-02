@@ -462,6 +462,24 @@ vault = route('vault')
 spire = route('spire')
 duel = route('duel')
 ridge = route('ridge')
+mini_pipe = route('mini-pipe')
+ridge_stars = route('ridge-stars')
+assert mini_pipe[:2491] == ridge_stars[:2491]
+for name, keys, coins, stomps, form, checkpoint, mask, pipes, points, bonus in (
+        ('mini-pipe', mini_pipe, '14', '1', 'mini', '1', '5', '2', '400', '15900'),
+        ('ridge-stars', ridge_stars, '19', '2', 'super', '0', '7', '4', '8000', '15100')):
+    assert keys == route(name, '--course', '1-4')
+    result = dict(player='3816,480', coins=coins, stomps=stomps, deaths='0', form=form, bonus_lives='0',
+                  final_course='1-4', final_area='1', final_view='0', cleared='1', checkpoint=checkpoint,
+                  star_mask=mask, pipes=pipes, goal_points=points, seconds='0', time_bonus=bonus)
+    assert check_course_result(name, result)[-2:] == ('0', bonus)
+    for key in ('form', 'star_mask', 'pipes', 'checkpoint', 'time_bonus'):
+        try:
+            check_course_result(name, dict(result, **{key: 'wrong'}))
+        except SystemExit as error:
+            assert 'World 1-4' in str(error)
+        else:
+            raise AssertionError(f'Accepted incorrect {key} for {name}')
 sky = route('sky')
 castle = route('castle')
 castle_stars = route('castle-stars')
@@ -1278,6 +1296,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (pipe, 0xb19166b4), (finish, 0x1287d6eb), (fire, 0x35a247f9), (stars, 0xc5ddbf76), (relay, 0x3be86af4),
                        (canopy, 0x547c28e8), (summit, 0x447a1a83), (tower, 0xdb8ae23e), (ascent, 0xe71b99fc),
                        (vault, 0x8b7debf2), (spire, 0xa5bcf7fd), (duel, 0x20ed5f41), (ridge, 0x67989659),
+                       (mini_pipe, 0x6fae5b0e), (ridge_stars, 0xb6b94521),
                        (sky, 0x837ca492), (castle, 0x4f32eabd), (castle_stars, 0x4f7f951e), (bridge, 0xe7e9d384),
                        (castle_clear, 0x1e8c7e6d), (desert, 0x9ba5e25d), (dunes, 0xe3830705),
                        (cloud, 0x4d9a89c2), (cloud_run, 0x9f5ebb02),

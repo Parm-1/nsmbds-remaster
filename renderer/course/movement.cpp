@@ -2690,7 +2690,9 @@ void Stage::transfer() {
         if (redTicks) {
             setRedTiles(false);
         }
-        if (blueActive && (course->fingerHouse() || course->turntableHouse())) {
+        // The switch timer belongs to this room. Restore surviving tiles
+        // before leaving so a return trip never sees a permanent swap.
+        if (blueActive) {
             setBlueTiles(false);
         }
         if (timedDoors) {
