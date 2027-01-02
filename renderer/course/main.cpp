@@ -116,6 +116,7 @@ constexpr Route routes[] = {
     {"lagoon", Controls::lagoon, Controls::lagoonTicks, "3-3"},
     {"lagoon-run", Controls::lagoonRun, Controls::lagoonRunTicks, "1-1", 18},
     {"manor", Controls::manor, Controls::manorTicks, "5-8"},
+    {"manor-stars", native::manorStars, native::manorStarsTicks, "5-8"},
     {"manor-secret", native::manorSecret, native::manorSecretTicks, "5-8"},
     {"manor-run", Controls::manorRun, Controls::manorRunTicks, "1-1", 25},
     {"caps", Controls::caps, Controls::capsTicks, "5-4"},
@@ -318,7 +319,7 @@ struct Options {
                         "lagoon, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
                         "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, skipper, skipper-run, snow, "
-                        "snow-run, frost, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-secret, manor-run, caps, "
+                        "snow-run, frost, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-secret, manor-stars, manor-run, caps, "
                         "caps-run, petey, petey-run, cliff, cliff-run, tide, tide-run, tower6, tower6-run, forest, "
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
@@ -523,7 +524,7 @@ struct Options {
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
                        "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-run|glide|glide-run|tower5|"
-                       "tower5-run|manor|manor-secret|manor-run|caps|caps-run|petey|petey-run|cliff|cliff-run|tide|tide-run|tower6|"
+                       "tower5-run|manor|manor-secret|manor-stars|manor-run|caps|caps-run|petey|petey-run|cliff|cliff-run|tide|tide-run|tower6|"
                        "tower6-run|forest|forest-run|firebars|firebars-run|lava-tower|lava-tower-run|whirlpool|"
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"

@@ -13232,6 +13232,37 @@ static void manorSecretRoute(const Cartridge &cart) {
     }
 }
 
+static void manorStarsRoute(const Cartridge &cart) {
+    Level level(cart, {5, 8, 1});
+    Stage s(level);
+    for (unsigned t = 1; t <= manorStarsTicks; ++t) {
+        s.step(manorStars(t - 1));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == manorStarsTicks));
+        CHECK(s.starCoinMask == (t < 1313 ? 0 : t < 2421 ? 1 : t < 6079 ? 3 : 7));
+        CHECK(s.net.active == ((t >= 3476 && t < 3903) || (t >= 6318 && t < 6666)));
+        // The bonus room and lift shaft are distinct views of area 2.
+        unsigned doors = (t >= 2186) + (t >= 2660) + (t >= 4156) + (t >= 7026);
+        constexpr unsigned areas[] = {1, 2, 1, 2, 3}, views[] = {0, 2, 0, 1, 1};
+        CHECK(s.doors == doors && s.room().address.area == areas[doors] && s.room().viewId == views[doors]);
+        if (t == 1313) {
+            CHECK(s.stomps == 3);
+            const auto &cells = s.room().terrain.cells;
+            CHECK(!cells[168][17] && !cells[168][18] && !cells[169][17] && !cells[169][18]);
+        }
+        if (t == 2421) {
+            CHECK(s.broozers.size() == 6 && !s.shaftLift.tick);
+        }
+        if (t == 2660) {
+            CHECK(&s.room() == &level.start() && s.player.column() == 32 && s.player.row() == 2480);
+        }
+    }
+    CHECK(s.alternateExit() && !s.transfers && s.stomps == 5 && s.coins == 21);
+    CHECK(s.goal.points == 400 && s.goal.timeBonus == 13000);
+    auto next = s.nextAddress();
+    CHECK(next && next->world == 5 && next->course == 11 && next->area == 1);
+}
+
 static void capsRetry(const Cartridge &cart) {
     Level level(cart, {5, 4, 1});
     Stage s(level);
@@ -15865,6 +15896,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(frostRoute(cart, true));
     winterHouseRooms(cart);
     manorSecretRoute(cart);
+    manorStarsRoute(cart);
     tower5Retry(cart);
     tower5Route(cart, false);
     clears.push_back(tower5Route(cart, true));

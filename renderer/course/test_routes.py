@@ -581,16 +581,23 @@ manor = route('manor')
 manor_secret = route('manor-secret')
 assert len(manor_secret) == 5727 and route('manor-secret', '--course', '5-8') == manor_secret
 assert manor_secret[:1111] == manor[:1111] and manor_secret[2117:3797] == shaft[:1680]
+manor_stars = route('manor-stars')
+assert len(manor_stars) == 7801 and route('manor-stars', '--course', '5-8') == manor_stars
+assert manor_stars[:520] == manor[:520] and manor_stars[1677:1913] == manor[520:756]
+assert manor_stars[3262:] == manor_secret[1188:]
 result = dict(player='712,240', coins='22', stomps='2', deaths='0', form='small', bonus_lives='0',
               final_course='5-8', final_area='3', final_view='1', cleared='1', doors='2', star_mask='4',
               goal_points='400', time_bonus='14650')
-check_course_result('manor-secret', result)
-for key in result:
-    try:
-        check_course_result('manor-secret', dict(result, **{key: 'wrong'}))
-    except SystemExit:
-        continue
-    raise AssertionError(f'Accepted incorrect {key} for manor-secret')
+for name, expected in (
+        ('manor-secret', result),
+        ('manor-stars', dict(result, coins='21', stomps='5', doors='4', star_mask='7', time_bonus='13000'))):
+    check_course_result(name, expected)
+    for key in expected:
+        try:
+            check_course_result(name, dict(expected, **{key: 'wrong'}))
+        except SystemExit:
+            continue
+        raise AssertionError(f'Accepted incorrect {key} for {name}')
 manor_run = route('manor-run')
 caps = route('caps')
 caps_run = route('caps-run')
@@ -1372,7 +1379,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (gallery, 0xddc4a033), (gallery_run, 0x32db8a4c),
                        (stairwell, 0xcde098ad), (stairwell_run, 0x53f4cc72),
                        (snow, 0x368a26ed), (snow_run, 0xe4084a72),
-                       (shaft, 0x9a00ba38), (manor_secret, 0x635c7128),
+                       (shaft, 0x9a00ba38), (manor_secret, 0x635c7128), (manor_stars, 0x5f795122),
                        (tower5, 0xe5aecece), (tower5_run, 0x630beb76),
                        (glide, 0x89283c7d), (glide_run, 0xf1504b92),
                        (manor, 0x7d31d55f), (manor_run, 0x26db8e4c),

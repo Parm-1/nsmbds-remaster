@@ -2519,6 +2519,8 @@ build/linux/course/g3_course --rom "$rom" --play --course 5-8 --window-height 72
 build/linux/course/g3_course --rom "$rom" --play --route manor --frames 4945
 build/linux/course/g3_course --rom "$rom" --play --route manor-secret --frames 5727
 build/linux/course/g3_course_tests --verify-manor-secret "$rom" --scale 4 --compact
+build/linux/course/g3_course --rom "$rom" --play --route manor-stars --frames 7801
+build/linux/course/g3_course_tests --verify-manor-stars "$rom" --scale 4 --compact
 build/linux/course/g3_course --rom "$rom" --play --headless --route manor-run --frames 105504 --skip-unchanged
 build/linux/course/g3_course_tests --verify-manor "$rom" --scale 4 --compact
 python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom "$rom" \
@@ -2530,6 +2532,7 @@ python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom
 | `manor` | Small at 5-8 | 4,945 | 4,945 | 40 | 0 |
 | `manor-run` | World 1-1, Super on arrival | 4,944 | 105,504 | 22 | 1 |
 | `manor-secret` | Small at 5-8 | 5,727 | 5,727 | 22 | 2 |
+| `manor-stars` | Small at 5-8 | 7,801 | 7,801 | 21 | 5 |
 
 The two normal routes break 18 bricks, use one door and finish without a death. Each awards 100 flag points and a 15,350 time bonus. The linked player arrives with 84 coins and earns an extra life during the climb. The first 100,560 inputs match `glide-run`.
 
@@ -2541,7 +2544,15 @@ The [secret route](manor_secret.hpp) follows `manor` for 1,111 ticks. Jump left 
 
 The alternate lift takes you past a passage on the right. Step off on the fast ascent, cross the pumpkin room and collect Star Coin 3. On the way back, hit the brick under the narrow shaft. Climb the second vine, jump up the ledges to the left and take the door to the secret flag. This clear awards 400 flag points and a 14,650 time bonus. The next destination is the World 5 cannon in slot 5-11.
 
-The [course test](core_tests.cpp) also stays aboard the lift and clears without the detour in 4,903 ticks. It restarts at the front entrance before testing both vines. The first two Star Coins remain outside these routes. These are native gameplay checks. DS timing for this route remains unverified.
+The [course test](core_tests.cpp) also stays aboard the lift and clears without the detour in 4,903 ticks. It restarts at the front entrance before testing both vines. These checks cover native gameplay. Timing against the DS remains unverified.
+
+**All three Star Coins**
+
+The `manor-stars` replay starts at the same front entrance. Wait above the charging Broozer until it breaks both columns below. Drop behind it, follow it down the steps and stomp it three times. Wall jump up the narrow shaft on the right to collect Star Coin 1 at tick 1,313. Drop back down and jump up the steps to the left.
+
+Take the door on the left above the sloping staircase. Jump toward the right stack of bricks, then wall jump left and back to the right for Star Coin 2 at tick 2,421. Fall down the centre before the six Broozers close in. Return through the same door.
+
+After 3,262 updates the inputs rejoin `manor-secret` on the three blocks under the hidden foothold. Star Coin 3 is collected at tick 6,079. The replay finishes with four door crossings, 400 flag points, a 13,000 time bonus and zero deaths. The [cartridge test](core_tests.cpp) checks each pickup, the active room and the destination at the clear.
 
 ### World 5 Ghost House lifts
 
