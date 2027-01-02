@@ -5096,6 +5096,36 @@ static void irisDamage() {
     std::memset(second->iris, 0, sizeof(second->iris));
     CHECK(g3::TerrainDamage::countTiles(transition(*second, 15, 16)) == 0);
     CHECK(transition(*terrain, 16, 15) == expected);
+
+    // One continuous band covers the entire texture. At phase 28 its
+    // 24x24 projection straddles four tile rows and four tile columns.
+    std::memset(second->iris, 255, sizeof(second->iris));
+    g3::TerrainDamage center;
+    center.add(116, 84, 140, 108);
+    CHECK(transition(*second, 28, 29) == center.tiles);
+    // Reload in place with the maximum 128 bands. The final line must
+    // survive both row compression and projection to the bottom edge.
+    for (unsigned y = 0; y < 128; ++y) {
+        std::memset(second->iris[y], y % 2 ? 255 : 0, 128);
+    }
+    CHECK(transition(*second, 29, 28) == center.tiles);
+    std::memset(second->iris, 0, sizeof(second->iris));
+    second->iris[127][64] = 255;
+    g3::TerrainDamage lastLine;
+    lastLine.add(128, 191, 129, 192);
+    CHECK(transition(*second, 14, 15) == lastLine.tiles);
+
+    // A cache hit can move the camera to a phase other than the last
+    // projected endpoint. The next miss must start from the new phase.
+    auto uncached = transition(*terrain, 14, 13);
+    auto forward = transition(*terrain, 14, 15);
+    g3::Camera view{};
+    view.setIris(14);
+    CHECK(active->updateScene(view, {}, false));
+    CHECK(active->sceneryDamage().tiles == forward);
+    view.setIris(13);
+    CHECK(active->updateScene(view, {}, false));
+    CHECK(active->sceneryDamage().tiles == uncached);
 }
 
 // A one-pixel pan seeds the foreground window. Compare the first

@@ -88,10 +88,44 @@ class FrameChanges {
     // sample and an inner interval containing only alpha 255. Preserve
     // holes and asymmetric edges without expanding a full LCD mask.
     struct Band {
-        std::uint8_t first = 128, end = 0, left = 0, right = 128;
+        std::uint8_t first, end, left, right;
+        bool operator==(const Band &) const = default;
     };
     std::array<Band, 128> irisBands;
-    bool haveIris = false;
+    std::array<std::uint8_t, 128> bandEnds;
+    unsigned bandCount = 0;
+
+    void readIris() {
+        // The outer edges are the first and last nonzero samples. Walk
+        // out from the center to find the uninterrupted opaque interval.
+        for (unsigned y = 0; y < irisBands.size(); ++y) {
+            const auto &row = pan.source().iris[y];
+            Band b{0, 128, 64, 64};
+            while (b.first < 128 && !row[b.first]) {
+                ++b.first;
+            }
+            // An empty line has no opaque center and no visible span.
+            // Otherwise the left scan already found one nonzero texel.
+            if (b.first == 128) {
+                b.end = 0;
+            }
+            while (b.end && !row[b.end - 1]) {
+                --b.end;
+            }
+            while (b.left && row[b.left - 1] == 255) {
+                --b.left;
+            }
+            while (b.right < 128 && row[b.right] == 255) {
+                ++b.right;
+            }
+            // Identical adjacent intervals form one rectangle at every
+            // radius. Keep the exact last row, including narrow features.
+            if (!bandCount || irisBands[bandCount - 1] != b) {
+                irisBands[bandCount++] = b;
+            }
+            bandEnds[bandCount - 1] = std::uint8_t(y + 1);
+        }
+    }
 
     struct Iris {
         g3::TerrainDamage visible, attenuated;
@@ -100,6 +134,10 @@ class FrameChanges {
     std::array<g3::TerrainDamage, g3::Camera::blackPhase - 1> irisSteps;
     static_assert(g3::Camera::blackPhase - 1 <= 32);
     std::uint32_t readySteps = 0;
+    // Neighboring uncached steps share an endpoint. Keep only the last
+    // projection, even if a room change or seek interrupts the sequence.
+    Iris lastIris;
+    int lastRadius = -1;
     Iris projectIris(int radius) const {
         Iris out;
         if (!radius) {
@@ -114,9 +152,10 @@ class FrameChanges {
         auto x0 = [&](int u) { return 128 - radius + (u * radius + 31) / 64; };
         auto x1 = [&](int u) { return 128 - radius + (u * radius + 32) / 64; };
         int y = 0;
-        for (const auto &band : irisBands) {
+        for (unsigned i = 0; i < bandCount; ++i) {
+            const auto &band = irisBands[i];
             int top = 96 - radius + (y + 31) / 64;
-            y += radius;
+            y = bandEnds[i] * radius;
             int bottom = 96 - radius + (y + 32) / 64;
             if (top >= bottom || top >= 192 || bottom <= 0) {
                 continue;
@@ -128,32 +167,20 @@ class FrameChanges {
         return out;
     }
     void changeIris(g3::Camera before, g3::Camera after) {
-        if (!haveIris) {
-            for (int y = 0; y < 128; ++y) {
-                auto &b = irisBands[y];
-                for (int x = 0; x < 128; ++x) {
-                    unsigned alpha = pan.source().iris[y][x];
-                    if (alpha) {
-                        b.first = std::min<int>(b.first, x);
-                        b.end = std::max<int>(b.end, x + 1);
-                    }
-                    if (alpha < 255) {
-                        if (x < 64) {
-                            b.left = std::max<int>(b.left, x + 1);
-                        } else {
-                            b.right = std::min<int>(b.right, x);
-                        }
-                    }
-                }
-            }
-            haveIris = true;
-        }
         auto mark = [&](g3::TerrainDamage &target) {
-            auto a = projectIris(before.irisRadius()), b = projectIris(after.irisRadius());
-            for (unsigned row = 0; row < target.tiles.size(); ++row) {
-                target.tiles[row] |=
-                    (a.visible.tiles[row] | b.visible.tiles[row]) & (a.attenuated.tiles[row] | b.attenuated.tiles[row]);
+            if (!bandCount) {
+                readIris();
             }
+            if (lastRadius != before.irisRadius()) {
+                lastIris = projectIris(before.irisRadius());
+            }
+            auto next = projectIris(after.irisRadius());
+            for (unsigned row = 0; row < target.tiles.size(); ++row) {
+                target.tiles[row] |= (lastIris.visible.tiles[row] | next.visible.tiles[row]) &
+                                     (lastIris.attenuated.tiles[row] | next.attenuated.tiles[row]);
+            }
+            lastIris = next;
+            lastRadius = after.irisRadius();
         };
         auto lo = std::min(before.wipePhase(), after.wipePhase());
         auto hi = std::max(before.wipePhase(), after.wipePhase());
@@ -392,10 +419,10 @@ public:
                                 std::memcmp(slot->pan.source().wipe, terrain.wipe, sizeof(terrain.wipe)))) {
             slot->haveEdges = false;
         }
-        if (slot->haveIris && (&slot->pan.source() == &terrain ||
-                               std::memcmp(slot->pan.source().iris, terrain.iris, sizeof(terrain.iris)))) {
-            slot->haveIris = false;
-            slot->irisBands = {};
+        if (slot->bandCount && (&slot->pan.source() == &terrain ||
+                                std::memcmp(slot->pan.source().iris, terrain.iris, sizeof(terrain.iris)))) {
+            slot->bandCount = 0;
+            slot->lastRadius = -1;
             slot->readySteps = 0;
         }
         slot->rows = slot->scenery = 192;

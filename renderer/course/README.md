@@ -1809,7 +1809,11 @@ The linked replay matches the clean USA reference for player position, velocity,
 
 The [change tracker](frame_changes.hpp) records the visible and fully opaque intervals of each of the 128 iris texture rows. It projects those intervals onto pixel centers using integer arithmetic. When a center falls on a texel boundary, the bounds allow either result from the shader’s floating-point calculation. A tile that stays black or fully open can keep its pixels unless an actor or the scenery changes.
 
-Opening and closing a door touch the same tiles between adjacent phases. The tracker caches up to 28 masks as needed. For a jump between phases it computes the bounds directly. Entering another room with identical iris pixels keeps the cache. Changing the texture or reloading a room in place forces a fresh scan.
+The tracker scans inward from the edges of each row to find the visible span and outward from the center to find the fully opaque span. Adjacent rows with identical spans share a rectangle. A one-row feature keeps its exact position.
+
+Opening and closing a door touch the same tiles between adjacent phases. The tracker caches up to 28 masks as needed. When calculating a new mask, it reuses the last projection if its radius matches the start of the step. A complete first close from phase 1 through phase 29 therefore needs 29 projections instead of 56. The reverse trip reuses the masks. Entering another room with identical iris pixels keeps the cache. Changing the texture or reloading a room in place discards the spans, projection and masks.
+
+On Linux x86-64 the tracker grew by 328 bytes, including the saved projection and band boundaries. Comparing all 24 tile rows on every update of the 49-course replay against [0a03691](https://github.com/Parm-1/nsmbds-remaster/commit/0a036911508b62773551506af3c7146fce21d0ff) produced identical masks across 227,692 updates.
 
 For pipe wipes the [shader](../shaders/terrain.comp) moves the edge eight pixels per phase. The CPU compares neighboring phases of the 16×32 texture once and stores six 32-bit tile rows for each direction. Top and bottom have different sample offsets. Moving the edge shifts the row masks. A jump between phases uses the whole swept band. Neither effect adds a texture upload or a rendering pass.
 
