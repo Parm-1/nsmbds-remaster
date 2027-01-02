@@ -1269,6 +1269,80 @@ void miniEruptionPassage(const Cartridge &cart) {
     std::cout << "mini_eruption=8-8 returned=1 ticks=2516\n";
 }
 
+void towerStarsCourse(const Cartridge &cart) {
+    Level level(cart, {3, 8, 1});
+    auto *bonus = level.destination(1, 4, true);
+    CHECK(bonus && bonus->viewId == 1 && bonus->redSwitch && bonus->redTiles.size() == 29);
+    CHECK(bonus->redSwitch->x == 528 && bonus->redSwitch->y == 1952 && !bonus->redSwitch->inverted);
+    CHECK(bonus->smallNet && bonus->netPanels.size() == 1);
+    CHECK(bonus->netPanels[0].x == 640 && bonus->netPanels[0].y == 1824);
+    CHECK(!level.start().smallNet && level.start().netPanels.size() == 2);
+
+    Stage s(level);
+    CourseProgress progress{.reserve = Reward::Mushroom};
+    progress.restore(s);
+    auto advance = [&](unsigned t) {
+        if (t == towerStarsRelease) {
+            CHECK(s.useReserve());
+        }
+        s.step(towerStars(t));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == towerStarsTicks));
+    };
+    auto platforms = [&](bool active) {
+        for (auto at : bonus->redTiles) {
+            CHECK(bonus->terrain.cells[at.row][at.column] == (active ? Course::redPanel : at.outline));
+        }
+    };
+    for (unsigned t = 0; t < towerStarsTicks; ++t) {
+        advance(t);
+        CHECK(s.starCoinMask == (t < 649 ? 0u : t < 2021 ? 1u : t < 3926 ? 3u : 7u));
+        CHECK(s.form == (t < 2327 ? Form::Small : Form::Super));
+        CHECK((&s.room() == bonus) == (t >= 3028 && t < 4115));
+        CHECK(s.redTicks == (t >= 3253 && t < 3793 ? 3793 - t : 0));
+        if (t == 3253 || t == 3793) {
+            CHECK(s.dirty.size() == bonus->redTiles.size());
+            platforms(t == 3253);
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.room().netArena() && s.doors == 3 && s.stomps == 3 && s.ticks == 5135);
+    progress.clear(s);
+    auto state = CourseProgress::decode(progress.encode());
+    CHECK(state.earned() == 3 && state.form == Form::Super && state.reserve == Reward::None);
+    CHECK(state.next.world == 3 && state.next.course == 3);
+
+    // A short approach misses the switch ledge and lands on the spikes.
+    s.restart();
+    for (unsigned t = 0; t < 3150; ++t) {
+        advance(t);
+    }
+    for (unsigned t = 0; t < 69; ++t) {
+        s.step({-1, true, t < 35});
+    }
+    CHECK(s.player.row() == 2016 && s.form == Form::Small && !s.dying() && !s.redTicks);
+
+    // Turn the small frame while the red platforms are solid. Its pivot,
+    // angular speed and vertical motion differ from the two wide panels.
+    s.restart();
+    for (unsigned t = 0; t < 3325; ++t) {
+        advance(t);
+    }
+    for (unsigned t = 0; t < 52; ++t) {
+        s.step({t < 10 ? -1 : 0, true, t >= 10 && t < 45, t >= 10 ? -1 : 0});
+    }
+    CHECK(s.net.active && !s.net.behind && s.player.column() == 640 && s.player.row() == 1831);
+    s.step({});
+    for (unsigned i = 1; i <= 36; ++i) {
+        s.step({0, true, false, -1});
+        CHECK(s.player.row() == 1831 && s.net.behind == (i == 36));
+        CHECK(bool(s.net.turning) == (i >= 14 && i < 36));
+    }
+    CHECK(s.net.flipped == 1 && s.redTicks == 380);
+    s.restart();
+    CHECK(!s.redTicks && !s.starCoinMask && s.storedPower() == Reward::Mushroom);
+    platforms(false);
+}
+
 void coastStarsCourse(const Cartridge &cart) {
     Level level(cart, {3, 1, 1});
     Stage s(level);
@@ -1544,6 +1618,7 @@ int main(int argc, char **argv) try {
         cartridge(cart);
         miniPipeContacts(cart);
         miniKabombContact(cart);
+        towerStarsCourse(cart);
         coastStarsCourse(cart);
         skyBonusCourse(cart);
         fingerPowerBlock(cart);

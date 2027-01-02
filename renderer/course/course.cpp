@@ -701,6 +701,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.dryBones.clear();
     c.cannons.clear();
     c.netPanels.clear();
+    c.smallNet = false;
     c.netKoopas.clear();
     c.sparks.clear();
     c.playerHands = playerHands;
@@ -2179,9 +2180,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             auto param = dword(entry, 8);
             if (kind == 0xb4 && ((param & ~0x110u) == 0 || (param & ~0x110u) == 0x1001)) {
                 c.netKoopas.push_back({x + 8, y + 16, 0, 0, bool(param & 1), bool(param & 0x100), bool(param & 0x10)});
-            } else if (kind == (c.frameTower() ? 0xdf : 0xe0) && !param) {
+            } else if ((kind == 0xdf || kind == 0xe0) && !param) {
+                bool small = kind == 0xdf;
+                require(c.netPanels.empty() || c.smallNet == small, "Mixed rotating nets in one view");
                 require(c.netPanels.size() < 32, "Too many rotating nets");
-                c.netPanels.push_back(c.frameTower() ? Course::Spawn{x + 16, y + 16} : Course::Spawn{x + 96, y + 32});
+                c.smallNet = small;
+                c.netPanels.push_back(small ? Course::Spawn{x + 16, y + 16} : Course::Spawn{x + 96, y + 32});
+            } else if (kind == 0x6c && param == 0x1000100) {
+                c.redSwitch = {x, y};
             } else if (kind == 0x6d && !(param & ~0x30u)) {
                 c.sparks.push_back({x + 8 + (param & 16 ? 8 : 0), y + (param & 32 ? 8 : 0)});
             }

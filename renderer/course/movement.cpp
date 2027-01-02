@@ -519,7 +519,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
     roomRules.pushRight = roomRules.cloud || course->ironHall() || roomRules.battery || course->stairs.event;
-    roomRules.spikeFloor = course->stoneTower() || course->stoneArena() || course->crusherTower() ||
+    roomRules.spikeFloor = course->netTower() || course->stoneTower() || course->stoneArena() || course->crusherTower() ||
                            course->crusherArena() || course->snakeTower() || course->secondTower() ||
                            course->snakeHall() || course->burnerHall() || course->tiltPlatform.has_value();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
@@ -788,6 +788,10 @@ void Stage::place(const Course::Entrance *entry) {
     // per-frame edits that can share the activation tick.
     if (auto cells = course->blueTiles.size()) {
         changes.reserve(changes.size() + 2 * cells);
+        dirty.reserve(cells + 8);
+    }
+    // Red outlines toggle as a batch and bypass the permanent undo list.
+    if (auto cells = course->redTiles.size()) {
         dirty.reserve(cells + 8);
     }
     stairs = {};
@@ -2134,7 +2138,7 @@ bool Stage::advanceNet(Controls input, bool pressed) {
         int next = int(std::int16_t(net.angle)) + net.step;
         net.angle = std::abs(next) >= 0x8000 ? 0x8000 : std::uint16_t(next);
         auto pivot = course->netPanels[std::countr_zero(net.turning)];
-        if (course->frameTower()) {
+        if (course->smallNet) {
             // PlaceRotatedAroundCenter keeps Y fixed. Only the draw
             // scale changes with depth on the small frame.
             p.x = pivot.x * unit + scaled(net.dx, fixedTurn(net.angle)[0]);
@@ -2161,7 +2165,7 @@ bool Stage::advanceNet(Controls input, bool pressed) {
                     net.turning = 1u << i;
                     net.dx = dx;
                     net.dy = dy;
-                    int step = course->frameTower() ? 0x600 : 0x200;
+                    int step = course->smallNet ? 0x600 : 0x200;
                     net.step = (dx < 0) == net.behind ? step : -step;
                     break;
                 }

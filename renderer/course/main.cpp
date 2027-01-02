@@ -144,6 +144,8 @@ constexpr Route routes[] = {
     {"loft", Controls::loft, Controls::loftTicks, "3-8"},
     {"loft-run", Controls::loftRun, Controls::loftRunTicks, "1-1", 17},
     {"tower3", Controls::tower3, Controls::tower3Ticks, "3-8"},
+    {"tower3-stars", native::towerStars, native::towerStarsTicks, "3-8", 0, native::Form::Small,
+     native::towerStarsRelease, native::Reward::Mushroom},
     {"tower3-run", Controls::tower3Run, Controls::tower3RunTicks, "1-1", 17},
     {"reef", Controls::reef, Controls::reefTicks, "3-3"},
     {"reef-run", Controls::reefRun, Controls::reefRunTicks, "1-1", 18},
@@ -394,7 +396,7 @@ struct Options {
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-pipe, mini-castle, "
                         "mummy-run, shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-stars, coast-run, treetops, "
                         "treetops-run, skyway, skyway-stars, skyway-secret, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
-                        "loft, loft-run, tower3, tower3-run, reef, reef-run, coral, coral-run, surge, surge-run, "
+                        "loft, loft-run, tower3, tower3-stars, tower3-run, reef, reef-run, coral, coral-run, surge, surge-run, "
                         "lagoon, lagoon-stars, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
                         "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, skipper, skipper-run, snow, "
@@ -599,7 +601,7 @@ struct Options {
                        "tomb-run|mummy|mini-pipe|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|"
                        "coast|coast-stars|coast-run|"
                        "treetops|treetops-run|skyway|skyway-stars|skyway-secret|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
-                       "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-stars|lagoon-"
+                       "loft|loft-run|tower3|tower3-stars|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-stars|lagoon-"
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
                        "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-secret|frost-run|glide|mini-glide|glide-run|tower5|"

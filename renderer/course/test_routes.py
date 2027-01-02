@@ -1531,17 +1531,22 @@ skewer_run = route('skewers-run')
 shortcut = route('shortcut')
 shortcut_run = route('shortcut-run')
 skyway = route('skyway')
+tower_stars = route('tower3-stars')
+assert tower_stars[:291] == tower3[:291] and tower_stars == route('tower3-stars', '--course', '3-8')
 coast_stars = route('coast-stars')
 skyway_stars = route('skyway-stars')
 assert coast_stars[:2292] == coast[:2292] and coast_stars == route('coast-stars', '--course', '3-1')
 assert skyway_stars[:750] == skyway[:750] and skyway_stars == route('skyway-stars', '--course', '3-2')
 for name, fields in (
+        ('tower3-stars', dict(player='385,448', coins='1', stomps='3', form='super', final_course='3-8',
+                              final_view='0', pipes='0', goal_points='0', time_bonus='19950')),
         ('coast-stars', dict(player='488,224', coins='12', stomps='0', form='super', final_course='3-1',
                              final_view='1', pipes='4', goal_points='200', time_bonus='9250')),
         ('skyway-stars', dict(player='5320,480', coins='10', stomps='2', form='small', final_course='3-2',
                               final_view='0', pipes='2', goal_points='800', time_bonus='17200'))):
-    fields.update(deaths='0', bonus_lives='0', final_area='1', cleared='1', checkpoint='1', star_mask='7',
-                  doors='0', side_exits='0')
+    is_tower_stars = name == 'tower3-stars'
+    fields.update(deaths='0', bonus_lives='0', final_area='2' if is_tower_stars else '1', cleared='1',
+                  checkpoint='0' if is_tower_stars else '1', star_mask='7', doors='3' if is_tower_stars else '0', side_exits='0')
     check_course_result(name, fields)
     for key in fields:
         try:
@@ -1778,6 +1783,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (dodge, 0xf0c253d4), (dodge_run, 0xe475ed70),
                        (doorway, 0x7a88fc40), (doorway_run, 0x046dfc7c),
                        (loft, 0x1e458410), (loft_run, 0xae63488c),
+                       (tower_stars, 0xef58b065),
                        (tower3, 0x7f4f363b), (tower3_run, 0x6c9941e7),
                        (reef, 0x44f9ee69), (reef_run, 0x807b112b),
                        (coral, 0x7566bac8), (coral_run, 0x8b6a80aa),

@@ -86,13 +86,13 @@ The [`stairwell` replay](renderer/course/README.md#timed-door) continues to the 
 
 To play World 3-3, use `--play --course 3-3`. Press Down on the green pipe and tap Jump to swim. Dive left under the wall for the first Star Coin, then swim up past the checkpoint. Drop back down to the blue switch to stop the currents. Swim through the lower passage and hold Up under the exit pipe. The `lagoon` replay shows the route to the flag. Use `lagoon-run` to start in World 1-1.
 
-To play the tower, use `--play --course 3-8`. Launch from the middle pipe, hold Up to grip a net and press Run to flip the panel. The `doorway` and `loft` replays stop after the first and second doors. Run `tower3` to see all three doors and the stomp and ground pound that finish the fight.
+To play the tower, use `--play --course 3-8`. Launch from the middle pipe, hold Up to grip a net and press Run to flip the panel. The `doorway` and `loft` replays stop after the first and second doors. Run `tower3` to see all three doors and the stomp and ground pound that finish the fight. The [`tower3-stars` replay](renderer/course/README.md#all-three-star-coins-in-world-3-tower) takes the right door and climbs the timed red platforms for the third Star Coin.
 
 [World 3-2](renderer/course/README.md#world-3-2-rocking-mushrooms) now includes the pulley crossings, both traveling mushrooms and the flying Koopas before the goal. Use `treetops` for the checkpoint, `skyway` for the normal exit, `skyway-stars` for the bonus pipe and all three Star Coins, or [`skyway-secret`](renderer/course/README.md#world-3-2-secret-exit) for the ceiling pipe and red flag that open World 3-B.
 
 In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The `coast` route collects four coins and takes the overhead pipe back to dry land. The `coast-stars` replay visits the underwater bonus room and uses a reserve Mushroom to reach the third Star Coin. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
 
-Starting from area 1 loads all 268 views. Native gameplay tests exercise 265 of them. Three views remain in cartridge slots 3-8, 4-8 and 8-12. The tests collect 168 of 240 distinct Star Coins across attempts and clear 46 of 80 coin-bearing courses with all three in one run. Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
+Starting from area 1 loads all 268 views. Native gameplay tests exercise 266 of them. Two views remain in cartridge slots 4-8 and 8-12. The tests collect 171 of 240 distinct Star Coins across attempts and clear 47 of 80 coin-bearing courses with all three in one run. Enemy behavior, menu and map flow, sound, DS save compatibility and the second display still need work. The [DS matching report](#progress) measures the reconstruction of the original program.
 
 ### Required ROM
 
@@ -228,6 +228,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`loft`](renderer/play/README.md#world-3-tower-climbing-nets) | World 3 Tower past the vertical climbers and through a second door | 2,240 |
 | [`loft-run`](renderer/course/README.md#world-3-tower-climbing-nets) | World 1-1 to the third room of World 3 Tower | 67,137 |
 | [`tower3`](renderer/play/README.md#world-3-tower-climbing-nets) | World 3 Tower from entrance through the boss fight | 3,957 |
+| [`tower3-stars`](renderer/course/README.md#all-three-star-coins-in-world-3-tower) | World 3 Tower through the red switch room to the boss with all three Star Coins | 5,812 |
 | [`tower3-run`](renderer/course/README.md#world-3-tower-climbing-nets) | World 1-1 through the World 3 Tower clear | 68,854 |
 | [`reef`](renderer/play/README.md#world-3-3-underwater-entrance) | World 3-3 through the first underwater sign | 600 |
 | [`reef-run`](renderer/course/README.md#world-3-3-underwater-entrance) | World 1-1 through the first swim in World 3-3 | 69,454 |

@@ -3785,6 +3785,23 @@ The [model cache](models.cpp) prepares 83 poses at load time. The horizontal wal
 
 The [tests](core_tests.cpp) compare 4,222 visible patrol samples with the USA cartridge replay through `loft`, including fractional position, facing, angle, collision side, visible side and animation phase. Alternate inputs test the lethal straight climb, repeated turns while the player waits and the first camera scroll after exiting. Enemies carried by moving panels and other attacks on the climbers still need separate checks.
 
+#### All three Star Coins in World 3 Tower
+
+The `tower3-stars` replay starts Small with a Mushroom in reserve. It takes the right door to the timed red platforms, reaches the upper corridor from the opposite side and clears the boss in 5,812 updates.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route tower3-stars --scale 4
+build/linux/course/g3_course_tests --verify-tower3-stars "$rom" --scale 4 --compact
+```
+
+1. After the cannon launch, cross to the net on the left. Wall jump twice for the first coin and drop to the middle cannon.
+2. Flip the wide net, cross behind the sparks and flip it again. Stay on the front face for the second coin. Retrace the path through the narrow gap. Press R to release the Mushroom and catch it below the right net.
+3. Break through the three rows of bricks and take the right door. Jump onto the ledge above the spikes on the left, then jump again to press the switch. Climb from the red platforms onto the nets. Jump off the highest red ledge before it disappears. Wall jump from the left side to reach the third coin above the door.
+
+The [input sequence](world_three_stars.hpp) releases the reserve before update 2,190, counting from zero. This action is separate from the movement masks printed by `--print-inputs`. The switch activates at 3,253 and expires at 3,793. Only these two updates change the 29 platform tiles. The simulation reserves space on room entry for the entire batch plus eight ordinary tile changes.
+
+The [loader](course.cpp) chooses the net type from the authored actor in each view. The [renderer](models.cpp) keeps the wide strip, small frame and climbing Koopas in separate texture banks so the door transition can reuse the loaded models. The [tests](selector_tests.cpp) also check the 22-step frame turn, spike damage, platform reset on restart and progression into World 3-3.
+
 ### World 3-2 rocking mushrooms
 
 Press Enter after World 3-1 or start World 3-2 directly. Run across the first three mushrooms and make a short hop under the bricks. After the checkpoint, jump as the Goomba drops, then cross the pulleys. Let the first traveling mushroom carry you toward the next set of platforms. Brake on the second mushroom and time the last jump to clear the flying Koopa.

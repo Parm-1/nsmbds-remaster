@@ -1706,7 +1706,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     int maxBend = 0;
     unsigned batteryHeights = 0;
     bool magnum = false, hasCrows = false, hasBroozers = false, hasPumpkins = false, paragoombas = false,
-         columns = false, ledges = false, missiles = false, nets = false, frames = false, vines = false;
+         columns = false, ledges = false, missiles = false, nets = false, frames = false, strips = false,
+         climbers = false, vines = false;
     bool thunderFight = false;
     bool kuriboFight = false, wormFight = false, peteyFight = false, tankFight = false, waterFight = false,
          hasSkewers = false, hasTilt = false, hasIslets = false, hasFirebars = false, hasLogs = false,
@@ -1758,7 +1759,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                 maxBend = std::max(maxBend, std::abs(pipe.bend()));
             }
             nets |= room->climbingTower();
-            frames |= room->frameTower();
+            frames |= room->smallNet;
+            climbers |= !room->netKoopas.empty();
+            strips |= !room->smallNet && !room->netPanels.empty();
             vines |= room->hasVine() || room->vineBlock;
             hasBellows |= room->bellows.has_value();
             chute |= room->sewerRoom();
@@ -1988,7 +1991,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                     2 * room->striders.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
                     (room->rails ? room->rails->starts.size() : 0) + 7 * room->dryBridge() + 2 * room->shiftingShaft() +
                     room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
-                    (room->frameTower() ? 2 : 1) * room->netPanels.size() + 2 * room->sparks.size() +
+                    (room->smallNet ? 2 : 1) * room->netPanels.size() + 2 * room->sparks.size() +
                     room->toggles.size() + 2 * room->roulette.has_value() + room->cannons.size() +
                     2 * room->swings.size() + 7 * room->pulleys.size() +
                     (room->ring ? 9 : 0) + 3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) +
@@ -2821,10 +2824,15 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             model.shape(p, 0, 0, 0);
             return cache.append(p, 1.f);
         };
-        netFrame = plane(FILE_ENEMY_I_WAKU_S_NSBMD, 0x6b000, 0x17e00);
+        // In World 3 both sizes and the climbers are resident. Fit the
+        // two 512-byte quads after the spark arcs and their palettes
+        // after the climbers, leaving the linked reef textures intact.
+        bool shared = strips || climbers;
+        netFrame = plane(FILE_ENEMY_I_WAKU_S_NSBMD, shared ? 0x6d400 : 0x6b000, shared ? 0x17f40 : 0x17e00);
         netFrame.yaw = true;
-        netBacking = plane(FILE_ENEMY_I_KUROWAKU_NSBMD, 0x6e000, 0x17f00);
-    } else if (nets) {
+        netBacking = plane(FILE_ENEMY_I_KUROWAKU_NSBMD, shared ? 0x6d600 : 0x6e000, shared ? 0x17f60 : 0x17f00);
+    }
+    if (strips) {
         // One resident strip, split at the pivot to match the two DS
         // quads. Vulkan projects its six vertices from the turn alone.
         Resource image{cart.file(FILE_ENEMY_I_KAITEN_AMI_NSBTX)};
@@ -2843,7 +2851,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         }
         panel = cache.finish(panel, base);
         panel.yaw = panel.curved = true;
-
+    }
+    if (climbers) {
         // Both colours and both sides share the four patrol clips.
         // Upload one indexed texture. Vulkan rotates each instance and
         // selects its 16-colour bank without a second set of vertices.
@@ -6036,7 +6045,7 @@ void Models::drawNets(const Stage &stage, g3::Camera view) {
         if (x < -104 || x > 360 || y < -52 || y > 244) {
             continue;
         }
-        bool small = stage.room().frameTower();
+        bool small = stage.room().smallNet;
         if (small) {
             visible.emplace_back(netBacking).anchor = {float(x), float(y), 1.f, 0.49f};
         }
@@ -6726,7 +6735,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 // AdvanceBlueShellSlide sets mDrawScaleFactor to 0xf00.
                 sign = pose.scaleY = 0xf00 / 4096.f;
             }
-            if (stage.net.turning && stage.room().frameTower()) {
+            if (stage.net.turning && stage.room().smallNet) {
                 // KaitenWaku::GetPerspectiveScale uses the panel's
                 // absolute angle, including any previous half turn.
                 const auto &net = stage.net;

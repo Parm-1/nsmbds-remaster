@@ -705,12 +705,13 @@ struct Course {
     };
     std::vector<Spark> sparks;
     std::vector<Spawn> netPanels;
+    bool smallNet = false; // KaitenWaku and KaitenAmi can occur in different views of one area.
     struct PanelBounds {
         int halfWidth, halfHeight, offsetY;
     };
     PanelBounds panelBounds() const {
         // KaitenWaku and KaitenAmi use different contact rectangles.
-        return frameTower() ? PanelBounds{18, 18, 4} : PanelBounds{96, 32, 0};
+        return smallNet ? PanelBounds{18, 18, 4} : PanelBounds{96, 32, 0};
     }
     struct NetKoopa {
         int x, y; // centre and feet in native pixels

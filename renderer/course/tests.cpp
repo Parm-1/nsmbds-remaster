@@ -3033,7 +3033,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool surge = lagoon || mode == "--verify-surge" || mode == "--verify-surge-run";
     bool coral = surge || mode == "--verify-coral" || mode == "--verify-coral-run";
     bool reef = coral || mode == "--verify-reef" || mode == "--verify-reef-run";
-    bool tower3 = mode == "--verify-tower3" || mode == "--verify-tower3-run";
+    bool towerAll = mode == "--verify-tower3-stars";
+    bool tower3 = towerAll || mode == "--verify-tower3" || mode == "--verify-tower3-run";
     // Exercise the sparse clear path through the boss fight as well
     // as the earlier courses. The loft and gallery routes use box clears.
     bool retainedRects = (!bounds && (reef || tower3)) || mode == "--verify-retained-rectangles" ||
@@ -3291,7 +3292,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         miniGlideMode || miniCisternMode || cisternStarsMode) {
         CourseProgress{.reserve = Reward::Mini}.restore(stage);
     }
-    if (coastAll) {
+    if (coastAll || towerAll) {
         CourseProgress{.reserve = Reward::Mushroom}.restore(stage);
     } else if (bonusSky) {
         CourseProgress{.form = Form::Super}.restore(stage);
@@ -3375,6 +3376,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : surge      ? (fenceRun ? Controls::surgeRunTicks : Controls::surgeTicks)
                  : coral      ? (fenceRun ? Controls::coralRunTicks : Controls::coralTicks)
                  : reef       ? (fenceRun ? Controls::reefRunTicks : Controls::reefTicks)
+                 : towerAll   ? native::towerStarsTicks
                  : tower3     ? (fenceRun ? Controls::tower3RunTicks : Controls::tower3Ticks)
                  : loft       ? (fenceRun ? Controls::loftRunTicks : Controls::loftTicks)
                  : doorway    ? (fenceRun ? Controls::doorwayRunTicks : Controls::doorwayTicks)
@@ -3484,6 +3486,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : surge      ? (fenceRun ? Controls::surgeRun : Controls::surge)
                     : coral      ? (fenceRun ? Controls::coralRun : Controls::coral)
                     : reef       ? (fenceRun ? Controls::reefRun : Controls::reef)
+                    : towerAll   ? native::towerStars
                     : tower3     ? (fenceRun ? Controls::tower3Run : Controls::tower3)
                     : loft       ? (fenceRun ? Controls::loftRun : Controls::loft)
                     : doorway    ? (fenceRun ? Controls::doorwayRun : Controls::doorway)
@@ -3731,6 +3734,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     for (unsigned i = 0; i < ticks; ++i) {
         if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick) ||
             (iceShellMode && i == iceShellReleaseTick) || (miniScuttleMode && i == miniScuttleRelease) ||
+            (towerAll && i == towerStarsRelease) ||
             (coastAll && i == coastStarsRelease) || (cisternStarsMode && i == cisternStarsRelease) ||
             (miniGlideMode && i == miniGlideRelease) || (miniCisternMode && i == miniCisternRelease) ||
             (miniCliffMode && i == miniCliffRelease) ||
@@ -4425,6 +4429,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.bloopers.size() == 1 && stage.bloopers[0].rises == 2);
         CHECK(stage.coins == (fenceRun ? 94u : 1u) && stage.extraLives == (fenceRun ? 3u : 0u));
         CHECK(stage.completedStars == (fenceRun ? 15u : 0u) && !stage.starCoinMask);
+    } else if (towerAll) {
+        CHECK(stage.room().netArena() && stage.cleared() && !stage.dying() && !stage.deaths);
+        CHECK(stage.boss.phase == TowerBoss::Gone && stage.boss.damage == 0x90 && stage.stomps == 3);
+        CHECK(stage.form == Form::Super && stage.storedPower() == Reward::None && stage.starCoinMask == 7);
+        CHECK(stage.doors == 3 && stage.ticks == 5135 && stage.goal.timeBonus == 19950 && stage.coins == 1);
     } else if (tower3) {
         CHECK(stage.room().netArena() && stage.cleared() && !stage.dying() && !stage.atCheckpoint());
         CHECK(stage.boss.phase == TowerBoss::Gone && stage.boss.damage == 0x90 && stage.stomps == 2);
@@ -4948,6 +4957,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-loft",
     "--verify-loft-run",
     "--verify-tower3",
+    "--verify-tower3-stars",
     "--verify-tower3-run",
     "--verify-reef",
     "--verify-reef-run",
