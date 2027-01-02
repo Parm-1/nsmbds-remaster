@@ -4,6 +4,7 @@
 #include "mini_pipe.hpp"
 #include "sky_stars.hpp"
 #include "mini_haunt.hpp"
+#include "mini_maze.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
 #include "cloud_stars.hpp"
@@ -43,7 +44,8 @@ struct Route {
     std::string_view start{};
     unsigned exits = 0;
     native::Form form = native::Form::Small;
-    unsigned releaseShell = ~0u;
+    unsigned releaseTick = ~0u;
+    native::Reward reserve = native::Reward::None;
 };
 constexpr Route routes[] = {
     {"run", Controls::benchmark, 450},
@@ -68,7 +70,7 @@ constexpr Route routes[] = {
     {"vault", Controls::vault, Controls::vaultTicks, "1-1", 3},
     {"spire", Controls::spire, Controls::spireTicks, "1-1", 3},
     {"shell-passage", native::shellPassage, native::shellPassageTicks, "1-7", 0, native::Form::Small,
-     native::shellReleaseTick},
+     native::shellReleaseTick, native::Reward::Shell},
     {"tower-passage", native::towerPassage, native::towerPassageTicks, "1-7"},
     {"walls", Controls::walls, Controls::wallsTicks, "1-7"},
     {"duel", Controls::duel, Controls::duelTicks, "1-1", 3},
@@ -199,7 +201,7 @@ constexpr Route routes[] = {
     {"pulse-caps-stars", Controls::vineRoom, Controls::vineRoomTicks, "5-5"},
     {"pulse-caps", Controls::pulseCaps, Controls::pulseCapsTicks, "5-5"},
     {"ice-fields", Controls::iceFields, Controls::iceFieldsTicks, "5-6"},
-    {"ice-shell", native::iceShell, native::iceShellTicks, "5-6", 0, native::Form::Small, native::iceShellReleaseTick},
+    {"ice-shell", native::iceShell, native::iceShellTicks, "5-6", 0, native::Form::Small, native::iceShellReleaseTick, native::Reward::Shell},
     {"spin-river", Controls::spinRiver, Controls::spinRiverTicks, "2-7"},
     {"spin-river-secret", Controls::spinRiverSecret, Controls::spinRiverSecretTicks, "2-7"},
     {"shark-shell", native::sharkShell, native::sharkShellTicks, "1-6"},
@@ -232,6 +234,8 @@ constexpr Route routes[] = {
     {"dry-castle", Controls::dryCastle, Controls::dryCastleTicks, "8-11"},
     {"dry-castle-run", Controls::dryCastleRun, Controls::dryCastleRunTicks, "1-1", 42},
     {"scuttle", Controls::scuttle, Controls::scuttleTicks, "8-4"},
+    {"mini-scuttle", native::miniScuttle, native::miniScuttleTicks, "8-4", 0, native::Form::Small,
+     native::miniScuttleRelease, native::Reward::Mini},
     {"scuttle-run", Controls::scuttleRun, Controls::scuttleRunTicks, "1-1", 41},
     {"moray", Controls::moray, Controls::morayTicks, "8-3"},
     {"moray-run", Controls::morayRun, Controls::morayRunTicks, "1-1", 40},
@@ -308,7 +312,8 @@ struct Options {
     std::optional<unsigned> entrance;
     unsigned frames = 0, scale = 1;
     bool play = false, collision = false, fullscreen = false, headless = false, timestamps = false;
-    bool courseSelected = false, shellReserve = false;
+    bool courseSelected = false;
+    native::Reward practice = native::Reward::None;
     Options(int argc, char **argv) {
         for (int i = 1; i < argc; ++i) {
             std::string_view key = argv[i];
@@ -320,8 +325,11 @@ struct Options {
             };
             if (key == "--rom") {
                 rom = value();
-            } else if (key == "--shell-reserve") {
-                shellReserve = true;
+            } else if (key == "--shell-reserve" || key == "--mini-reserve") {
+                if (practice != native::Reward::None) {
+                    throw std::invalid_argument("Choose one reserve item for practice");
+                }
+                practice = key == "--mini-reserve" ? native::Reward::Mini : native::Reward::Shell;
             } else if (key == "--progress") {
                 if (progress) {
                     throw std::invalid_argument("Choose one --progress file");
@@ -391,7 +399,7 @@ struct Options {
                         "volcano-run, "
                         "balance, balance-toss, balance-run, "
                         "dry-castle, dry-castle-run, "
-                        "scuttle, scuttle-run, "
+                        "scuttle, mini-scuttle, scuttle-run, "
                         "moray, moray-run, "
                         "ice-gate, "
                         "shaft, "
@@ -536,7 +544,7 @@ struct Options {
                 }
             } else if (key == "--help") {
                 std::cout
-                    << "g3_course --rom GAME.nds [--play] [--shell-reserve] [--progress FILE] [--scale N] [--course WORLD-COURSE-AREA] "
+                    << "g3_course --rom GAME.nds [--play] [--shell-reserve|--mini-reserve] [--progress FILE] [--scale N] [--course WORLD-COURSE-AREA] "
                        "[--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|joined|split|off] "
@@ -564,7 +572,7 @@ struct Options {
                        "tower6-run|forest|forest-run|firebars|firebars-run|lava-tower|lava-tower-run|whirlpool|"
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
-                       "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-toss|balance-run|"
+                       "moray-run|scuttle|mini-scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-toss|balance-run|"
                        "volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|sand-stars|swing-path|swamp-ride|swamp-secret|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|bomb-battery|bomb-battery-secret|stone-"
@@ -602,7 +610,7 @@ struct Options {
                        "g3_course --print-inputs --route NAME [--frames N]\n"
                        "Press M to choose a course. Tab switches between the list and route map.\n"
                        "--progress FILE saves clears and Star Coin purchases. --course overrides the start.\n"
-                       "--shell-reserve starts practice with a Blue Shell in stock. Use a fresh progress file.\n"
+                       "--shell-reserve and --mini-reserve start practice with a Blue Shell or a Mini Mushroom. Use a fresh progress file.\n"
                        "During interactive play press R to release the item between the counters.\n";
                 std::exit(0);
             } else {
@@ -613,8 +621,8 @@ struct Options {
                          address.area != 1)) {
             throw std::invalid_argument("--progress FILE requires interactive --play at a course entrance");
         }
-        if (shellReserve && (!play || headless || route || frames || entrance || address.area != 1)) {
-            throw std::invalid_argument("--shell-reserve requires interactive --play at a course entrance");
+        if (practice != native::Reward::None && (!play || headless || route || frames || entrance || address.area != 1)) {
+            throw std::invalid_argument("Reserve practice requires interactive --play at a course entrance");
         }
         if (printInputs && !route) {
             throw std::invalid_argument("--print-inputs requires --route");
@@ -815,9 +823,9 @@ int main(int argc, char **argv) try {
             opt.address = progress->saved()->next;
         }
     }
-    bool practice = opt.shellReserve || (opt.route && opt.route->releaseShell != ~0u);
-    if (practice && progress && progress->saved()) {
-        throw std::invalid_argument("--shell-reserve needs a fresh start. Omit it to resume saved progress");
+    auto reserve = opt.route ? opt.route->reserve : opt.practice;
+    if (reserve != native::Reward::None && progress && progress->saved()) {
+        throw std::invalid_argument("Reserve practice needs a fresh start. Omit the reserve option to resume saved progress");
     }
     auto level = std::make_unique<native::Level>(*cart, opt.address, opt.entrance, opt.play);
     if (opt.play && opt.route) {
@@ -845,7 +853,7 @@ int main(int argc, char **argv) try {
     renderer.loadTerrain(course->terrain, opt.atlas);
     std::unique_ptr<native::CourseSession> session;
     if (opt.play) {
-        bool shell = practice || (progress && progress->saved() &&
+        bool shell = reserve == native::Reward::Shell || (progress && progress->saved() &&
                                   (progress->saved()->form == native::Form::Shell ||
                                    progress->saved()->reserve == native::Reward::Shell));
         session = std::make_unique<native::CourseSession>(*cart, renderer, std::move(level), live, shell);
@@ -855,11 +863,8 @@ int main(int argc, char **argv) try {
         progress->saved()->restore(*stage);
         std::cout << "progress=loaded total_star_coins=" << stage->totalStars() << '\n';
     }
-    if (practice) {
-        native::CourseProgress{.reserve = native::Reward::Shell}.restore(*stage);
-    }
-    if (opt.route && opt.route->form != native::Form::Small) {
-        native::CourseProgress{.form = opt.route->form}.restore(*stage);
+    if (reserve != native::Reward::None || (opt.route && opt.route->form != native::Form::Small)) {
+        native::CourseProgress{.form = opt.route ? opt.route->form : native::Form::Small, .reserve = reserve}.restore(*stage);
     }
     native::CourseProgress localProgress;
     auto finish = [&]() {
@@ -1058,8 +1063,8 @@ int main(int argc, char **argv) try {
                 stage->advance();
             }
             bool wasClear = stage->cleared();
-            if (opt.route && frames == opt.route->releaseShell && !stage->useReserve()) {
-                throw std::logic_error("Cannot release the Blue Shell in the passage");
+            if (opt.route && frames == opt.route->releaseTick && !stage->useReserve()) {
+                throw std::logic_error("Cannot release the replay reserve item");
             }
             stage->step(input);
             if (window && !wasClear && stage->cleared() && !opt.frames) {

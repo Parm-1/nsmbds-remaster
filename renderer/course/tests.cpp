@@ -4,6 +4,7 @@
 #include "mini_pipe.hpp"
 #include "sky_stars.hpp"
 #include "mini_haunt.hpp"
+#include "mini_maze.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
 #include "progress.hpp"
@@ -2964,7 +2965,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool toss = mode == "--verify-balance-toss";
     bool balance = toss || mode == "--verify-balance" || mode == "--verify-balance-run";
     bool dryCastle = mode == "--verify-dry-castle" || mode == "--verify-dry-castle-run";
-    bool scuttle = mode == "--verify-scuttle" || mode == "--verify-scuttle-run";
+    bool miniScuttleMode = mode == "--verify-mini-scuttle";
+    bool scuttle = miniScuttleMode || mode == "--verify-scuttle" || mode == "--verify-scuttle-run";
     bool moray = mode == "--verify-moray" || mode == "--verify-moray-run";
     bool crusher = mode == "--verify-crusher-tower" || mode == "--verify-crusher-tower-run";
     bool cistern = mode == "--verify-cistern" || mode == "--verify-cistern-run";
@@ -3259,6 +3261,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (withShell) {
         CourseProgress{.reserve = Reward::Shell}.restore(stage);
     }
+    if (miniScuttleMode) {
+        CourseProgress{.reserve = Reward::Mini}.restore(stage);
+    }
     if (tinyOasis || tinyHaunt || tinySky) {
         CourseProgress{.form = Form::Mini}.restore(stage);
     }
@@ -3503,6 +3508,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (towerPassageMode) {
         ticks = shellPassageMode ? shellPassageTicks : towerPassageTicks;
         controls = shellPassageMode ? shellPassage : towerPassage;
+    } else if (miniScuttleMode) {
+        ticks = miniScuttleTicks;
+        controls = miniScuttle;
     } else if (tideCloudsMode) {
         ticks = tideCloudsTicks;
         controls = tideClouds;
@@ -3657,7 +3665,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     }
     for (unsigned i = 0; i < ticks; ++i) {
         if ((reserve && ReserveRoute::release(i)) || (shellPassageMode && i == shellReleaseTick) ||
-            (iceShellMode && i == iceShellReleaseTick)) {
+            (iceShellMode && i == iceShellReleaseTick) || (miniScuttleMode && i == miniScuttleRelease)) {
             CHECK(stage.useReserve());
         }
         // The bonus-room detour in 8-1 runs past the normal flag time.
@@ -4031,6 +4039,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.coins == (fenceRun ? 47u : 13u) && stage.extraLives == (fenceRun ? 9u : 0u));
         CHECK(!stage.starCoinMask && stage.completedStars == (fenceRun ? 35u : 0u));
         CHECK(stage.goal.timeBonus == 22100 && !stage.goal.points);
+    } else if (miniScuttleMode) {
+        CHECK(stage.room().scuttleCourse() && stage.cleared() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.transfers == 2 && stage.starCoinMask == 7 && stage.coins == 25 && stage.stomps == 4);
+        CHECK(stage.form == Form::Mini && stage.storedPower() == Reward::None && stage.goal.timeBonus == 11300);
     } else if (scuttle) {
         CHECK(stage.cleared() && !stage.deaths && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().scuttleCourse() && !stage.transfers && !stage.doors && !stage.sideExits);
@@ -4894,6 +4906,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-dry-castle",
     "--verify-dry-castle-run",
     "--verify-scuttle",
+    "--verify-mini-scuttle",
     "--verify-scuttle-run",
     "--verify-moray",
     "--verify-moray-run",

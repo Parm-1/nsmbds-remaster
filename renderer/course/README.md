@@ -1989,6 +1989,8 @@ The linked replay arrives as Super Mario with 79 coins and earns an extra life i
 
 The native simulation reads [BG3 timing](../../src/ov000/tile_map_view_ov000.cpp), [rock patterns](../../src/ov054/w_yougan.cpp) and [Kab-omb velocities](../../src/ov026/hanabi.cpp) from the decomp at build time. The spray follows the scrolling background. Falling rocks use world coordinates for collision. The two phases reuse ten slots. [Models](models.cpp) caches joint poses from the supplied ROM and submits visible actors through the existing Vulkan path.
 
+The [Mini pipe test](selector_tests.cpp) starts with a Mini Mushroom in reserve and waits for an eruption to break the block above the pipe. It enters the maze, crosses its upper passage and takes the left pipe back to the main area. The test ends on the return pipe. The second Star Coin in the lower maze still needs a verified route.
+
 The eruption uses a local random sequence. Exact DS timing and random choices remain unverified. The fire effect, turns and rock rotation are approximations. Sparks, camera shake and background flashes are incomplete.
 
 ### World 8-7 brothers and lifts
@@ -2056,6 +2058,18 @@ Press Enter after 8-4 or start with `--play --course 8-11`. Hit a toggle block t
 This replay takes the direct exit and collects none of the three castle Star Coins. The first two Star Coins, alternative attacks, projectile contacts, camera timing and breakup effects still need comparison with DS gameplay. The rail code covers the track shapes used here. Other track types and event combinations remain outside this test.
 
 ### World 8-4 Scuttlebugs
+
+**All three Star Coins** · Bring a Mini Mushroom in reserve or start a practice run with `--mini-reserve`. Collect the first two Star Coins as usual. On the long moving stone toward the end, press **R** and wait for the mushroom to fall. Step off the right side, turn back underneath the stone and hold Down on the small pipe. Inside the maze, drop left, cross the bottom and climb the right wall. Run left through the narrow top passage. After picking up the last coin, drop into the slot and hold Left against the side pipe.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 8-4 --mini-reserve
+build/linux/course/g3_course --rom "$rom" --play --route mini-scuttle --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-mini-scuttle "$rom" --scale 4 --compact
+```
+
+The [4,146-update replay](mini_maze.hpp) starts in Small form with a stocked mushroom and releases it at update 1,810 (counting from zero). The regular controller mask stream omits reserve actions. The player applies the release separately. The route finishes in Mini form with 25 regular coins, all three Star Coins, four stomps, zero deaths and an 11,300-point time bonus. The save resumes at 8-11. Use a fresh progress file for practice. Omit the reserve option to load an existing save.
+
+The [loader](course.cpp) identifies rooms that use Mini maze tiles when it builds their terrain. The [movement code](movement.cpp) checks each tile’s four 8×8 quadrants using the low bits of its existing collision flags, following [TileContact](../../src/ov000/tile_contact.cpp). The Vulkan terrain layout and tile uploads stay the same.
 
 To try Star power, take the lower ledge after the second Star Coin. Brake before the raised blocks, jump into the Star block from below and jump back to catch the bouncing Star. Wait against the wall for the Scuttlebugs. The [ROM test](core_tests.cpp) branches from the normal replay after update 1,423. It collects the Star on update 1,570, hits Scuttlebugs on updates 1,588, 1,713 and 2,012, then checks the chain reset at 2,160 and expiry at 2,170. The ordinary clear replay continues over the blocks.
 

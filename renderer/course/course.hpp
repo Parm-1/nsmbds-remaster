@@ -441,6 +441,7 @@ struct Course {
     }
     bool slideChute = false;
     bool vineBlock = false;
+    bool miniMaze = false;
     // EntranceCollider rectangles beyond a view edge, in course pixels.
     struct EntranceZone {
         int left, top, right, bottom;

@@ -3,6 +3,7 @@
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
 #include "mini_haunt.hpp"
+#include "mini_maze.hpp"
 #include "mini_sky.hpp"
 #include "shell_passage.hpp"
 #include "../tests/check.hpp"
@@ -372,6 +373,39 @@ void rouletteCycle() {
         s.restart();
         CHECK(room->terrain.cells[5][6] == 0 && s.toggles.size() == 1 && s.items.empty());
     }
+}
+
+void mazeContacts() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->miniMaze = true;
+    room->terrain.cells[5][4] = 1;
+    Stage s(*room);
+    CourseProgress{.form = Form::Mini}.restore(s);
+    for (unsigned mask = 0; mask < 16; ++mask) {
+        room->terrain.flags[1] = 0x08000000 | mask;
+        for (int bit = 0; bit < 4; ++bit) {
+            int floor = bit < 2 ? 80 : 88;
+            int x = bit & 1 ? 76 : 68;
+            s.player = {x * u, (floor - 1) * u, 0, 2 * u};
+            s.step({});
+            bool filled = (mask >> bit) & 1;
+            CHECK(s.player.grounded == filled);
+            CHECK(!filled || s.player.y == floor * u);
+        }
+    }
+    // The top half is empty. The floor sensor must stop at y=88
+    // even when one step crosses the middle of the cell.
+    room->terrain.flags[1] = 0x0800000c;
+    s.player = {68 * u, 87 * u, 0, 2 * u};
+    s.step({});
+    CHECK(s.player.grounded && s.player.y == 88 * u);
+    room->terrain.flags[1] = 0x08000003;
+    s.player = {68 * u, 95 * u, 0, -2 * u};
+    s.step({});
+    CHECK(!s.player.vy && s.player.row() == 94);
 }
 
 void miniWaterSurface() {
@@ -796,7 +830,75 @@ void iceShellCourse(const Cartridge &cart) {
     std::cout << "ice_shell=5-6 secret=1 next=5-10 ticks=" << iceShellTicks << '\n';
 }
 
+void miniScuttleCourse(const Cartridge &cart) {
+    Level level(cart, {8, 4, 1});
+    Stage s(level);
+    CourseProgress saved{.reserve = Reward::Mini};
+    saved.restore(s);
+    for (unsigned t = 0; t < miniScuttleTicks; ++t) {
+        if (t == miniScuttleRelease) {
+            CHECK(s.form == Form::Small && s.starCoinMask == 3 && s.useReserve());
+        }
+        s.step(miniScuttle(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == miniScuttleTicks));
+        CHECK(s.form == (t < 1942 ? Form::Small : Form::Mini));
+        CHECK(s.starCoinMask == (t < 712 ? 0 : t < 1327 ? 1 : t < 3275 ? 3 : 7));
+        CHECK(s.transfers == unsigned(t >= 2296) + unsigned(t >= 3407));
+        bool maze = t >= 2296 && t < 3407;
+        CHECK(s.room().address.area == (maze ? 2u : 1u) && s.room().miniMaze == maze);
+        if (t == 2705 || t == 2980 || t == 3111 || t == 3209) {
+            CHECK(s.player.grounded && s.player.row() == (t == 2705 ? 224 : t == 2980 ? 160 : t == 3111 ? 80 : 88));
+        }
+        if (t == 3307) {
+            CHECK(s.pipe() == Pipe::Right && s.player.row() == 112);
+        }
+    }
+    CHECK(s.coins == 25 && s.stomps == 4 && s.goal.points == 100 && s.goal.timeBonus == 11300);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.next.world == 8 && resume.next.course == 11 && resume.form == Form::Mini);
+    CHECK(resume.earned() == 3 && resume.coins == 25 && resume.reserve == Reward::None);
+    std::cout << "mini_scuttle=8-4 earned=3 next=8-11 ticks=" << miniScuttleTicks << '\n';
+}
+
+void miniEruptionPassage(const Cartridge &cart) {
+    Level level(cart, {8, 8, 1});
+    Stage s(level);
+    CourseProgress{.reserve = Reward::Mini}.restore(s);
+    // A falling rock opens the covered pipe. Cross the top of the
+    // maze and return through the pipe on the left, before the checkpoint.
+    constexpr unsigned fork = 1375;
+    static constexpr Controls::Run passage[] = {
+        {35, -1}, {266, 0}, {6, 1, true}, {43, 1}, {245, 0, false, 1},
+        {48, -1}, {18, -1, true}, {255, -1}, {35, 0, true, -1}, {190, 0},
+    };
+    for (unsigned t = 0; t < 2516; ++t) {
+        if (t == 1420) {
+            CHECK(s.useReserve());
+        }
+        s.step(t < fork ? Controls::eruption(t) : Controls::sprint<passage>(t - fork));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths);
+        if (t == 1723 || t == 1724) {
+            CHECK((s.room().terrain.cells[28][143] == 0) == (t == 1724));
+        }
+        if (t >= 1600) {
+            CHECK(s.form == Form::Mini && s.starCoinMask == 1 && s.atCheckpoint());
+        }
+        CHECK(s.room().miniMaze == (t >= 1871 && t < 2394));
+        if (t == 2138) {
+            CHECK(s.player.column() == 265 && s.player.row() == 288 && s.transfers == 1);
+        }
+    }
+    CHECK(s.transfers == 2 && s.pipe() == Pipe::None && s.room().eruptionCourse());
+    CHECK(s.player.column() == 1928 && s.player.row() == 480);
+    std::cout << "mini_eruption=8-8 returned=1 ticks=2516\n";
+}
+
 void miniPipeCourse(const Cartridge &cart) {
+    miniEruptionPassage(cart);
+    miniScuttleCourse(cart);
     shellPassageCourse(cart);
     iceShellCourse(cart);
     sharkShellCourse(cart);
@@ -943,6 +1045,7 @@ int main(int argc, char **argv) try {
     singleExits();
     allRoutes();
     miniBranches();
+    mazeContacts();
     miniWaterSurface();
     rouletteCycle();
     if (argc == 2) {

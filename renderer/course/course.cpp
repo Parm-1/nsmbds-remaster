@@ -2638,6 +2638,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (!c.flyingRow.empty()) {
         std::ranges::sort(c.flyingRow, {}, &Course::FlyingBlock::x);
     }
+    // The Mini maze tileset stores four independent 8 px contacts
+    // per cell. Other tilesets reuse these IDs with different flags.
+    c.miniMaze = false;
+    for (unsigned id = 0x1c1; id <= 0x1cf; ++id) {
+        if (writer.used[id] && (t.flags[id] & ~15u) == 0x08000000u) {
+            c.miniMaze = true;
+            break;
+        }
+    }
     c.vineBlock = !c.climbingTower() && (writer.used[0x48] || writer.used[0x56] || writer.used[0xb4]);
     // ContentBlock::CreateTripleEmittersAndObject creates a JumpStep
     // above the spent block. Reserve its model before the first hit.

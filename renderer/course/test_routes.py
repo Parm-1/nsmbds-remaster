@@ -781,6 +781,23 @@ moray = route('moray')
 moray_run = route('moray-run')
 assert len(moray) == 6854 and moray_run == crusher_run + moray
 scuttle = route('scuttle')
+mini_scuttle = route('mini-scuttle')
+assert len(mini_scuttle) == 4146 and mini_scuttle[:1810] == scuttle[:1810]
+maze_exit = dict(player='4472,752', coins='25', stomps='4', deaths='0', form='mini', bonus_lives='0',
+                 final_course='8-4', final_area='1', final_view='0', cleared='1', checkpoint='1', star_mask='7',
+                 total_star_coins='3', pipes='2', doors='0', side_exits='0', goal_points='100', goal_one_up='0',
+                 seconds='0', time_bonus='11300')
+assert check_course_result('mini-scuttle', maze_exit)[-2:] == ('0', '11300')
+for field in maze_exit:
+    try:
+        check_course_result('mini-scuttle', dict(maze_exit, **{field: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {field} for mini-scuttle')
+for options in (['--mini-reserve', '--shell-reserve'], ['--mini-reserve', '--headless'],
+                ['--mini-reserve', '--route', 'mini-scuttle']):
+    result = subprocess.run([*player, '--rom', 'unused.nds', '--play', *options], capture_output=True, text=True)
+    assert result.returncode and 'reserve' in result.stderr.lower(), options
 scuttle_run = route('scuttle-run')
 assert len(scuttle) == 2436 and scuttle_run == moray_run + scuttle
 dry_castle = route('dry-castle')
@@ -1512,6 +1529,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('crusher-tower', '8-9', 6178, crusher),
                                     ('moray', '8-3', 6854, moray),
                                     ('scuttle', '8-4', 2436, scuttle),
+                                    ('mini-scuttle', '8-4', 4146, mini_scuttle),
                                     ('dry-castle', '8-11', 4361, dry_castle),
                                     ('balance', '8-5', 2370, balance),
                                     ('balance-toss', '8-5', 2370, balance_toss),
@@ -1669,7 +1687,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (volcano, 0xe71ddd86), (volcano_run, 0xa1505a54),
                        (balance, 0xa46c3a0c), (balance_toss, 0xff8a9a0c), (balance_run, 0x2e2b7d03),
                        (dry_castle, 0xb1acd89e), (dry_castle_run, 0x12cfe546),
-                       (scuttle, 0xfd9d243d), (scuttle_run, 0x3779e12d),
+                       (mini_scuttle, 0xce02be2c), (scuttle, 0xfd9d243d), (scuttle_run, 0x3779e12d),
                        (moray, 0x84a35297), (moray_run, 0x88fe7d55),
                        (crusher, 0x8f0a6201), (crusher_run, 0x7e8d74f3),
                        (cistern, 0x171af910), (cistern_run, 0xb1522927),

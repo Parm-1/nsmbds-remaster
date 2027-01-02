@@ -4999,10 +4999,13 @@ unsigned Stage::flags(int x, int y) const {
         return 0;
     }
     auto info = cellFlags(*course, x >> 16, y >> 16, id);
-    // TileContact quadrant masks 0101 and 1010 fill the left or right
-    // eight pixels in both rows. Retain the seam on the empty side too.
-    if (info == (halfTile | 5) || info == (halfTile | 10)) {
-        return halfTile | ((info & (1u << ((x >> 15) & 1))) ? 0x10000u : 0u);
+    // GetTileBitsAtWrappedPos numbers the four 8 px
+    // quadrants from top left. Retain the seam even on an empty side.
+    // Outside Mini passages, keep the existing vertical split probes.
+    if ((info & ~15u) == halfTile &&
+        (course->miniMaze || info == (halfTile | 5) || info == (halfTile | 10))) {
+        unsigned quadrant = ((x >> 15) & 1) | ((y >> 14) & 2);
+        return halfTile | ((info & (1u << quadrant)) ? 0x10000u : 0u);
     }
     return info;
 }
@@ -5627,6 +5630,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
     constexpr bool flung = kind == Probes::Flung;
     constexpr bool centerFoot = kind == Probes::CenterFoot || flung;
     const bool mini = controlled && form == Form::Mini;
+    const bool maze = mini && course->miniMaze;
     const int side = (mini ? 3 : flung ? 8 : centerFoot ? 6 : 7) * unit, foot = (mini ? 2 : 5) * unit;
     const int rightFoot = foot - unit;
     const int leftSide = mini ? 4 * unit : 8 * unit;
@@ -5721,7 +5725,8 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
     int edge = x + probe;
     int lowerY = y - (flung ? 2 : 4) * unit, upperY = y - (flung ? 13 * unit : upper);
     auto lowerFlags = flags(edge, lowerY);
-    auto upperFlags = (upperY >> 16) == (lowerY >> 16) ? lowerFlags : flags(edge, upperY);
+    int sideShift = (lowerFlags & halfTile) ? 15 : 16;
+    auto upperFlags = (upperY >> sideShift) == (lowerY >> sideShift) ? lowerFlags : flags(edge, upperY);
     bool lowerWall = lowerFlags & solid;
     bool upperWall = upperFlags & solid;
     // Keep the raw result. A later corner correction can suppress
@@ -5858,7 +5863,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
         // A projected uphill step can end just above a flat crest.
         // Start the floor search in the previous row in that case.
         int row = (onSlope ? std::max(y, b.y) : y) & -tileSize;
-        auto shape = flags(x, row);
+        auto shape = flags(x, onSlope ? row : y);
         if ((shape & 0x2000ff) == 0x20000a || (grounded && (y - row) < 4 * unit)) {
             auto above = flags(x, row - tileSize);
             if ((above & 0x200000) && (above & 255) != 10) {
@@ -5866,14 +5871,15 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
                 shape = above;
             }
         }
+        // Mini can land halfway down a cell in the pipe mazes.
+        int floor = y & -(maze ? tileSize / 2 : tileSize);
         auto supported = [&] {
-            int floor = y & -tileSize;
             if (floor < b.y - 4 * unit) {
                 return false;
             }
             unsigned mask = solid | (floor >= b.y ? 0x80000000u : 0u);
             // The previous slope search may have changed the row.
-            auto centre = row == floor ? shape : flags(x, y);
+            auto centre = row == (y & -tileSize) ? shape : flags(x, y);
             if (controlled && roomRules.ledges && (centre & 0xf400) == 0x9400 && floor >= b.y) {
                 return true;
             }
@@ -5930,7 +5936,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             }
         } else if (supported()) {
             int approach = y;
-            y &= -tileSize;
+            y = floor;
             // While running across a narrow opening, the leading foot
             // catches the opposite edge a pixel below the surface. The
             // next grounded step snaps flush without interrupting the run.
@@ -5982,7 +5988,8 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
         int top = y - height;
         for (int probe : {x, x - 2 * unit, x + unit}) {
             // Only a neighbouring column can differ from the centre.
-            if (probe != x && (probe >> 16) == (x >> 16)) {
+            int shift = maze ? 15 : 16;
+            if (probe != x && (probe >> shift) == (x >> shift)) {
                 continue;
             }
             auto info = flags(probe, top);
@@ -5996,7 +6003,8 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             if (!(info & solid) && !(controlled && (info & 0x20040000u) == 0x20040000u)) {
                 continue;
             }
-            int stop = (top & -tileSize) + tileSize + height;
+            int span = maze && (info & halfTile) ? tileSize / 2 : tileSize;
+            int stop = (top & -span) + span + height;
             // A spent block has plain break-table contact. Without an
             // active strike it allows the same one-pixel inset as a ceiling.
             bool inset = controlled && (info == 0x80000 || (roomRules.insetProbes && !(info & (block | brick))));
@@ -6097,13 +6105,15 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
     if (controlled) {
         // RefreshContactFlags resets horizontal speed within the side probe
         // even when no position correction is required.
-        int sensor = x - pushed + (dx < 0 ? -9 : 8) * unit;
+        // A full-width sensor would brake Mini on the far side of a
+        // one-quadrant passage before reaching the next turn.
+        int sensor = x - pushed + (maze ? probe : (dx < 0 ? -9 : 8) * unit);
         // Reuse a clear pair only when the final sensors still touch
         // the same two cells after movement and floor corrections.
         // Each eight-pixel half of a step can have a different mask.
         int shift = ((lowerFlags | upperFlags) & halfTile) ? 15 : 16;
-        bool sameWall = clearSide && (edge >> shift) == (sensor >> shift) && (lowerY >> 16) == ((y - 4 * unit) >> 16) &&
-                        (upperY >> 16) == ((y - upper) >> 16);
+        bool sameWall = clearSide && (edge >> shift) == (sensor >> shift) && (lowerY >> shift) == ((y - 4 * unit) >> shift) &&
+                        (upperY >> shift) == ((y - upper) >> shift);
         if (b.vx && !sameWall && ((flags(sensor, y - 4 * unit) | flags(sensor, y - upper)) & solid)) {
             // The wider sensor can touch a wall one update before the
             // correction probe. A shell keeps its speed until that probe
