@@ -2298,7 +2298,20 @@ build/linux/course/g3_course_tests --verify-sky-spin "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-sky-spin "$rom" --scale 4 --compact
 ```
 
-The replay finishes with all three Star Coins and 17 regular coins. The tests also check that springs stay visible while their centers pass beyond the camera edge. The Mini Mario secret exit, optional pipe room, flying blocks, cloud decoration and exact DS timing remain unverified.
+The normal replay finishes with all three Star Coins and 17 regular coins. The tests also check that springs stay visible while their centers pass beyond the camera edge.
+
+For the secret exit, enter as Mini Mario. After collecting Star Coin 3, drift left for a second bounce on the same spring. Land on the winged question block to the left. Jump into the recess as the block rises, run right to the edge and jump back left over the wall. Drop down the shaft and hold Up while jumping into the small ceiling pipe. The red flag leads to World 7 Castle (slot `7-11`).
+
+The `mini-sky` replay starts with Mini form and fresh counters. It clears with three Star Coins, six regular coins and no deaths in 4,188 updates. To play manually, use a save from a previous clear in Mini form. Selecting `--course 7-4` overrides the starting slot while retaining the saved form.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route mini-sky
+build/linux/course/g3_course --rom "$rom" --play --course 7-4 --progress my.g3progress
+build/linux/course/g3_course_tests --verify-mini-sky "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-mini-sky "$rom" --scale 4 --compact
+```
+
+The [block simulation](snow.cpp) shares the vertical wave and contact code with the moving snowfield block. The stationary type keeps its horizontal position and has no reversal timer. The [renderer](models.cpp) loads wing poses once for levels that use the block. The optional pipe room, flying random block, cloud decoration and exact DS timing still need verification.
 
 ### World 7-5 Bob-ombs and cannons
 

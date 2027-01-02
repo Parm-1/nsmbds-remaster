@@ -1681,7 +1681,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool railFrames = false;
-    bool hasFingers = false, hasTurntables = false, hasBalloons = false;
+    bool hasFlyingCoin = false, hasFingers = false, hasTurntables = false, hasBalloons = false;
     bool hasSnails = false, hasBeetles = false, hasBuzzy = false, hasBats = false, winterRoom = false,
          hasHammer = false, hasThrower = false, hasBrothers = false, hasVolcano = false, hasSnake = false,
          hasThwomps = false, hasSpikeBalls = false, hasSparks = false, hasBellows = false, shootingPlants = false;
@@ -1870,6 +1870,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
             hasBrothers |= !room->brothers.empty();
             hasThrower |= room->boomerangBro.has_value() || !room->brothers.empty();
             winterRoom |= room->snow.has_value();
+            hasFlyingCoin |= room->flyingCoin.has_value();
             hasTurntables |= !room->turntables.empty();
             hasBalloons |= !room->balloons.empty();
             hasFingers |= !room->fingers.empty();
@@ -1937,7 +1938,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                     room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
                     room->groundPlants.size() + (room->hasPlantShots() ? Stage::maxPlantShots : 0) +
                     3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
-                    room->turntables.size() + room->balloons.size() + room->fingers.size() + bool(room->flyingSwitch) +
+                    room->turntables.size() + room->balloons.size() + room->fingers.size() + bool(room->flyingSwitch || room->flyingCoin) +
                     3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch) + bool(room->upperWaterSwitch));
         }
@@ -4670,13 +4671,15 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         winter->branches[1] = item(FILE_ENEMY_I_MOMINOKI_EDA2_NSBMD, 0x2800, 0xac0);
         winter->patch = item(FILE_ENEMY_I_MOMINOKI_YUKI2_NSBMD, 0x2a00, 0xae0);
         winter->landed = item(FILE_ENEMY_I_MOMINOKI_YUKI3_NSBMD, 0x2b00, 0xb00);
+    }
+    if (hasFlyingCoin) {
         // Pata block uses one model with two wing joints. Bake each
         // authored pose once. Flight and wave timing remain independent.
         Model wing(gpu, cart.file(FILE_ENEMY_PATA_BLOCK_NSBMD), 0, 0x3400, 0xb40);
         auto clip = Resource{cart.file(FILE_ENEMY_PATA_BLOCK_NSBCA)}.at(20).item(0);
         constexpr unsigned parents[] = {0, 0, 0};
-        winter->flight.resize(clip.u16(4));
-        bakeClip(winter->flight, clip, Pose::View::Front, parents, true, [&](Pose &p) {
+        flyingBlock.resize(clip.u16(4));
+        bakeClip(flyingBlock, clip, Pose::View::Front, parents, true, [&](Pose &p) {
             wing.shape(p, 0, 0, 0);
             wing.shape(p, 1, 1, 2);
             wing.shape(p, 2, 2, 2);
@@ -4746,6 +4749,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
                 mesh.yaw = true;
             }
         }
+    }
+    if (hasFingers || hasFlyingCoin) {
         revealedBlock = cache.quad(cache.sprite(gpu, blocks, 4 * 256), 0);
     }
     if (winterRoom || hasGrowingBlocks) {
@@ -4755,7 +4760,6 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         }
     }
     if (winterRoom) {
-        winter->used = cache.quad(cache.sprite(gpu, blocks, 4 * 256), 0);
         Resource data{cart.file(FILE_ENEMY_I_YUKI_YUKA_NSBTX)};
         TextureBank bank(gpu, data.at(data.word(16)), 0x3000, 0xb20);
         auto strip = bank.material(0, 0x10000);
@@ -4943,6 +4947,21 @@ void Models::drawGrowing(Course::Spawn at, const Snowfield::Growing &g, g3::Came
     draw(g.offset || g.velocity, bottom + 8 * (g.scale - unit), 0.42f, float(g.scale) / unit);
 }
 
+void Models::drawFlyingCoin(const Snowfield::FlyingCoin &f, g3::Camera view) {
+    using Flying = Snowfield::FlyingCoin;
+    if (f.phase == Flying::Waiting) {
+        return;
+    }
+    float x = float(f.body.x) / Body::unit - view.x, y = float(f.body.y) / Body::unit - view.y;
+    if (x < -48 || x > 304 || y < -48 || y > 256) {
+        return;
+    }
+    const auto &mesh = f.phase == Flying::Flight ? flyingBlock[(f.animation / 2) % flyingBlock.size()]
+                       : f.phase == Flying::Bump ? question[0]
+                                                 : revealedBlock;
+    visible.emplace_back(mesh).anchor = {x, y, 1, 0.42f};
+}
+
 void Models::drawSnow(const Stage &stage, g3::Camera view) {
     const auto &field = *stage.room().snow;
     const auto &s = stage.snow;
@@ -4986,12 +5005,8 @@ void Models::drawSnow(const Stage &stage, g3::Camera view) {
         add(art.ball, ball.body, ball.body.vx > 0 ? -int(ball.age * 0x406) : int(ball.age * 0x406), 0.37f, scale,
             scale);
     }
-    const auto &f = s.flying;
-    using Flying = Snowfield::FlyingCoin;
-    if (f.phase == Flying::Flight) {
-        add(art.flight[(f.animation / 2) % art.flight.size()], f.body, 0, 0.42f);
-    } else if (f.phase != Flying::Waiting) {
-        add(f.phase == Flying::Bump ? question[0] : art.used, f.body, 0, 0.42f);
+    if (stage.room().flyingCoin) {
+        drawFlyingCoin(s.flying, view);
     }
     if (field.growing) {
         drawGrowing(*field.growing, s.growing, view);
@@ -5307,6 +5322,8 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
     if (stage.hasMechanisms(Stage::SnowAndLifts)) {
         if (stage.room().snow) {
             drawSnow(stage, view);
+        } else if (stage.room().flyingCoin) {
+            drawFlyingCoin(stage.snow.flying, view);
         }
         if (stage.boardMotion.active) {
             const auto &at = stage.boardMotion.body;

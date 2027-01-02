@@ -1113,6 +1113,21 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for sky-rails')
 
+mini_sky = route('mini-sky')
+assert mini_sky == route('mini-sky', '--course', '7-4')
+sky_exit = dict(player='2088,2288', coins='6', stomps='0', deaths='0', form='mini', bonus_lives='0',
+                final_course='7-4', final_area='1', final_view='2', cleared='1', checkpoint='1', star_mask='7',
+                pipes='1', doors='0', side_exits='0', goal_points='1000', goal_one_up='0', seconds='0', time_bonus='16050')
+assert check_course_result('mini-sky', sky_exit)[-2:] == ('0', '16050')
+for field in sky_exit:
+    try:
+        check_course_result('mini-sky', dict(sky_exit, **{field: 'wrong'}))
+    except SystemExit as error:
+        assert 'World 7-4 Mini' in str(error)
+    else:
+        raise AssertionError(f'Accepted incorrect {field} for mini-sky')
+
+
 sky_spin = route('sky-spin')
 assert sky_spin == route('sky-spin', '--course', '7-4')
 result = dict(player='2136,560', coins='17', stomps='0', deaths='0', form='small', bonus_lives='0',

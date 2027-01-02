@@ -3,6 +3,7 @@
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
 #include "mini_haunt.hpp"
+#include "mini_sky.hpp"
 #include "../tests/check.hpp"
 #include <iostream>
 #include <memory>
@@ -556,6 +557,58 @@ void miniPipeContacts(const Cartridge &cart) {
 
 // Use a copy of the 1-4 save, so this route and 2-4 both start with
 // the earned Mini Mushroom and neither depends on the other's clear.
+void miniSkyCourse(const Cartridge &cart, CourseProgress saved) {
+    Level climb(cart, {7, 4, 1});
+    Stage s(climb);
+    saved.restore(s);
+    const auto &at = s.room().flyingCoin;
+    CHECK(at && at->stationary && at->x == 152 && at->y == 480 && !s.room().snow);
+    using Flying = Snowfield::FlyingCoin;
+    int firstHeight = 0;
+    for (unsigned t = 0; t < miniSkyTicks; ++t) {
+        s.step(miniSky(t));
+        s.dirty.clear();
+        CHECK(s.form == Form::Mini && !s.dying() && !s.deaths);
+        CHECK(s.cleared() == (t + 1 == miniSkyTicks));
+        CHECK(s.starCoinMask == (t < 894 ? 0 : t < 1315 ? 1 : t < 2426 ? 3 : 7));
+        CHECK(s.atCheckpoint() == (t >= 1837));
+        CHECK(s.transfers == unsigned(t >= 3439));
+        const auto &block = s.snow.flying;
+        CHECK(block.rider == (t >= 2838 && t < 3024));
+        if (block.rider) {
+            CHECK(block.phase == Flying::Flight && !block.hold && !block.body.vx);
+            CHECK(block.body.column() == at->x && s.player.grounded);
+            CHECK(s.player.y == block.body.y - 15 * Body::unit);
+            if (t == 2838) {
+                firstHeight = block.body.y;
+            } else if (t == 2902) {
+                CHECK(block.body.y < firstHeight);
+            } else if (t == 2966) {
+                CHECK(block.body.y == firstHeight);
+            }
+        }
+        if (t == 3134) {
+            CHECK(s.player.column() == 100 && s.player.row() == 384);
+        } else if (t == 3347) {
+            CHECK(s.pipe() == Pipe::Down);
+        } else if (t >= 3439) {
+            CHECK(s.room().viewId == 2 && !s.room().flyingCoin && block.phase == Flying::Waiting);
+        }
+    }
+    CHECK(s.alternateExit() && s.goal.points == 1000 && s.goal.timeBonus == 16050);
+    CHECK(s.coins == saved.coins + 6 && !s.stomps && !s.doors && !s.sideExits);
+    saved.clear(s);
+    auto resume = CourseProgress::decode(saved.encode());
+    CHECK(resume.next.world == 7 && resume.next.course == 11 && resume.next.area == 1);
+    CHECK(resume.courses[6 * 12 + 3] == (CourseProgress::secret | 7));
+    CHECK(resume.earned() == 5 && resume.form == Form::Mini);
+    Level destination(cart, resume.next);
+    resume.enter(s, destination);
+    s.step({});
+    CHECK(s.totalStars() == 5 && s.form == Form::Mini && !s.dying());
+    std::cout << "mini_sky=7-4 secret=1 next=7-11 ticks=" << miniSkyTicks << '\n';
+}
+
 void miniHauntCourse(const Cartridge &cart, CourseProgress saved) {
     Level house(cart, {4, 8, 1});
     Stage s(house);
@@ -624,6 +677,7 @@ void miniPipeCourse(const Cartridge &cart) {
     std::cout << "mini_pipe=1-4 first_star=1 returned=1 clear_mask=5 ticks=" << miniPipeTicks << '\n';
 
     miniHauntCourse(cart, resumed);
+    miniSkyCourse(cart, resumed);
 
     // Select 2-4 with the Mini Mushroom earned in 1-4, as when
     // combining --course with a saved progress file.

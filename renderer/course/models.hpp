@@ -70,15 +70,15 @@ class Models {
         std::array<std::vector<g3::Actor>, 4> spikes;
         std::array<g3::Actor, 2> branches, caps;
         std::array<g3::Actor, 8> brothers;
-        std::vector<g3::Actor> flight;
-        g3::Actor used;
         g3::Actor patch, landed, ball, hammer;
         std::array<g3::Actor, 33> strips;
         g3::Actor bend;
     };
     std::unique_ptr<Winter> winter;
     std::array<std::vector<g3::Actor>, 2> finger;
+    std::vector<g3::Actor> flyingBlock;
     g3::Actor revealedBlock;
+    void drawFlyingCoin(const Snowfield::FlyingCoin &, g3::Camera);
     std::array<g3::Actor, 2> growing;
     void drawGrowing(Course::Spawn, const Snowfield::Growing &, g3::Camera);
     void drawSnow(const Stage &, g3::Camera);

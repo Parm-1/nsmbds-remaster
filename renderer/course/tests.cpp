@@ -3,6 +3,7 @@
 #include "mini_castle.hpp"
 #include "mini_pipe.hpp"
 #include "mini_haunt.hpp"
+#include "mini_sky.hpp"
 #include "progress.hpp"
 #include "cloud_stars.hpp"
 #include "drain_secret.hpp"
@@ -2926,7 +2927,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloudRails = cloudBonus || mode == "--verify-cloud-rails";
     bool skyRails = mode == "--verify-sky-rails";
     bool stoneTower = mode == "--verify-stone-tower";
-    bool skySpin = mode == "--verify-sky-spin";
+    bool tinySky = mode == "--verify-mini-sky";
+    bool skySpin = tinySky || mode == "--verify-sky-spin";
     bool skySecret = mode == "--verify-sky-vine-secret";
     bool skyVine = skySecret || mode == "--verify-sky-vine";
     bool vineWheels = mode == "--verify-vine-wheels";
@@ -3241,7 +3243,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                               : 1);
     }
     Stage stage(level);
-    if (tinyOasis || tinyHaunt) {
+    if (tinyOasis || tinyHaunt || tinySky) {
         CourseProgress{.form = Form::Mini}.restore(stage);
     }
     auto *room = &stage.room();
@@ -3536,8 +3538,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = Controls::stoneTowerTicks;
         controls = Controls::stoneTower;
     } else if (skySpin) {
-        ticks = Controls::skySpinTicks;
-        controls = Controls::skySpin;
+        ticks = tinySky ? miniSkyTicks : Controls::skySpinTicks;
+        controls = tinySky ? miniSky : Controls::skySpin;
     } else if (skyVine) {
         ticks = skySecret ? Controls::skyVineSecretTicks : Controls::skyVineTicks;
         controls = skySecret ? Controls::skyVineSecret : Controls::skyVine;
@@ -3825,6 +3827,13 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.boss.damage == 0x90 && stage.doors == 3 && stage.transfers == 1 && !stage.sideExits);
         CHECK(stage.starCoinMask == 7 && stage.coins == 5 && stage.stomps == 3);
         CHECK(stage.player.column() == 416 && stage.player.row() == 464);
+    } else if (tinySky) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && stage.form == Form::Mini);
+        CHECK(stage.alternateExit() && stage.room().viewId == 2 && stage.transfers == 1);
+        CHECK(stage.starCoinMask == 7 && stage.coins == 6 && stage.goal.points == 1000);
+        CHECK(stage.player.column() == 2088 && stage.player.row() == 2288);
+        auto next = stage.nextAddress();
+        CHECK(next && next->world == 7 && next->course == 11);
     } else if (skySpin) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.room().viewId == 1);
@@ -4781,6 +4790,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-sky-rails",
     "--verify-stone-tower",
     "--verify-sky-spin",
+    "--verify-mini-sky",
     "--verify-sky-vine",
     "--verify-sky-vine-secret",
     "--verify-vine-wheels",

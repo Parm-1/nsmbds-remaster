@@ -266,6 +266,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`sand-stars`](renderer/course/README.md#world-6-a-sand-tornadoes) | World 6-A with both bonus rooms and all three Star Coins | 5,313 |
 | [`sand-spin`](renderer/course/README.md#world-6-a-sand-tornadoes) | World 6-A with both tornado launches and the first Star Coin | 2,971 |
 | [`swing-path`](renderer/course/README.md#world-6-b-swinging-rods) | World 6-B through the checkpoint and across the moving rods to the flag | 3,771 |
+| [`mini-sky`](renderer/course/README.md#world-7-4-spinning-platforms) | World 7-4 as Mini Mario, all three Star Coins and the secret exit to World 7 Castle | 4,188 |
 | [`sky-spin`](renderer/course/README.md#world-7-4-spinning-platforms) | World 7-4 vertical climb with all three Star Coins and the normal flag | 4,595 |
 | [`bomb-battery`](renderer/course/README.md#world-7-5-bob-ombs-and-cannons) | World 7-5 cannon run and normal flag | 2,511 |
 | [`bomb-battery-secret`](renderer/course/README.md#world-7-5-bob-ombs-and-cannons) | World 7-5 hidden pipe, coin room and secret flag | 3,941 |

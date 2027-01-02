@@ -925,6 +925,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.doorBackgrounds.clear();
     c.fingers.clear();
     c.flyingSwitch.reset();
+    c.flyingCoin.reset();
     unsigned doorEvent = 0;
     unsigned placed = 0;
     for (size_t i = 0; i < c.objects; ++i) {
@@ -1027,6 +1028,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         unsigned kind = word(entry, 0);
+        // FlyingBlock::TryInitOnCreate mode 2 keeps the horizontal
+        // position fixed. The vertical wave still runs in this mode.
+        if (kind == 0x122 && c.skySpin() && !word(entry, 6) && dword(entry, 8) == 0x2000 &&
+            x >= c.left && x < c.left + c.width && y >= c.top && y < c.top + c.height) {
+            c.flyingCoin = {{x + 8, y + 16}, true};
+        }
         if (c.turntableHouse()) {
             if (x < c.left || x >= c.left + c.width || y < c.top || y >= c.top + c.height) {
                 continue;
@@ -1302,7 +1309,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                     // FlyingBlock with a coin and hold selector 2.
                     // 0x75 is a map-dependent FlyingRandomBlock instead.
                     if (param == 0x200000) {
-                        field.flyingCoin = {x + 8, y + 16};
+                        c.flyingCoin = {{x + 8, y + 16}, false};
                     }
                     break;
             }

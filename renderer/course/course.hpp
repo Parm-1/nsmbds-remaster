@@ -496,6 +496,10 @@ struct Course {
     std::vector<Spawn> pipePoints;
     std::vector<Spawn> fingers;
     std::optional<Spawn> flyingSwitch;
+    struct FlyingCoin : Spawn {
+        bool stationary;
+    };
+    std::optional<FlyingCoin> flyingCoin;
     std::vector<std::array<std::uint16_t, 6>> doorBackgrounds;
     // Indices into entrances, in cartridge order. The rest are still
     // needed for arrivals, including doors that lead to another view.
@@ -602,7 +606,7 @@ struct Course {
         // roaming visitor. The initial World 5 map puts it at node 10.
         bool hammerHere = false;
         std::array<std::optional<Spawn>, 2> hammerStarts;
-        std::optional<Spawn> flyingCoin, growing;
+        std::optional<Spawn> growing;
         // Pre-sampled Gabon hand and mouth positions in fixed12.
         struct Joint {
             int x, y;

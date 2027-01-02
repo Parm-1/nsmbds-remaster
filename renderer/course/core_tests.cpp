@@ -13051,7 +13051,7 @@ static Address snowRoute(const Cartridge &cart, bool linked) {
     }
     CHECK(s.room().snowCourse() && s.room().snow);
     const auto &field = *s.room().snow;
-    CHECK(field.drifts.size() == 5 && field.branches.size() == 13 && field.spikes.size() == 7 && field.flyingCoin &&
+    CHECK(field.drifts.size() == 5 && field.branches.size() == 13 && field.spikes.size() == 7 && s.room().flyingCoin &&
           field.growing && field.hammerStarts[0] && field.hammerStarts[1]);
     CHECK(!field.hammerHere && s.snow.brothers.empty());
     unsigned hash = 2166136261u, actions = 0;

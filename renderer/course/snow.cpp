@@ -115,7 +115,7 @@ void Snowfield::control(Controls &input, bool grounded) {
 // animation counter is half speed, independent of the 128-tick sine.
 void Snowfield::FlyingCoin::advance() {
     if (phase == Flight) {
-        if (!--hold) {
+        if (hold && !--hold) {
             body.vx = -body.vx;
             hold = WaveHoldTimerStartValues[2];
         }
@@ -237,15 +237,16 @@ void Stage::advanceBlocks(const Body &before, int view, bool diving) {
             contact(b.x, b.x, b.y - 16 * unit, b.y - 16 * unit, b.y, b.y, f.rider, true);
         }
     }
-    if (field && field->flyingCoin) {
+    if (course->flyingCoin) {
         using Flying = Snowfield::FlyingCoin;
         auto &f = snow.flying;
         auto &b = f.body;
-        auto at = *field->flyingCoin;
-        if (f.phase == Flying::Waiting && at.x >= view - 24 && at.x <= view + 280) {
-            b = {at.x * unit, at.y * unit, -0xa00, 0};
+        auto at = *course->flyingCoin;
+        if (f.phase == Flying::Waiting && at.x >= view - 24 && at.x <= view + 280 &&
+            (!at.stationary || std::abs(at.y - (viewOrigin().y + 96)) <= 120)) {
+            b = {at.x * unit, at.y * unit, at.stationary ? 0 : -0xa00, 0};
             f.base = b.y;
-            f.hold = WaveHoldTimerStartValues[2];
+            f.hold = at.stationary ? 0 : WaveHoldTimerStartValues[2];
             f.phase = Flying::Flight;
         }
         // FlyingBlock has a 256-pixel horizontal end margin. Release

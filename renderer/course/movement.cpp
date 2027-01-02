@@ -130,6 +130,7 @@ enum PlatformMask : std::uint32_t {
     hasSwingDeck = 1u << 20,
     hasPathWiggler = 1u << 19,
     hasShiftingLift = 1u << 18,
+    hasFlyingCoin = 1u << 21,
 };
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
@@ -553,8 +554,8 @@ void Stage::place(const Course::Entrance *entry) {
         snow.reset(*course->snow, retryRoom != nullptr);
     } else if (!snow.drifts.empty()) {
         snow = {};
-    } else if (course->flyingSwitch) {
-        // A fresh visit to the lift room starts with an invisible block.
+    } else if (course->flyingSwitch || snow.flying.phase != Snowfield::FlyingCoin::Waiting) {
+        // Clear the previous room's flight, rider and spent state.
         snow.flying = {};
     }
     tank = {};
@@ -1022,7 +1023,8 @@ void Stage::place(const Course::Entrance *entry) {
         (!ropes.empty() ? hasRope : noPlatforms) | (!course->lifts.empty() ? hasLift : noPlatforms) |
         (!wheels.empty() ? hasWheel : noPlatforms) | (!squares.empty() ? hasSquareLift : noPlatforms) |
         (!hoppers.empty() ? hasBlockhopper : noPlatforms) | (!course->pulses.empty() ? hasPulse : noPlatforms) |
-        (course->snow ? hasSnow : noPlatforms) | (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) |
+        (course->snow ? hasSnow : course->flyingCoin ? hasFlyingCoin : noPlatforms) |
+        (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) |
         (course->tiltPlatform ? hasTilt : noPlatforms) | (!islets.empty() ? hasIslets : noPlatforms) |
         (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
     // Models may be resident for the entire replay. Skip whole groups
@@ -1077,7 +1079,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.mechanisms = (!course->snake.cells.empty() ? SnakeBlocks : 0u) |
                            (!chainChomps.empty() ? ChainPosts : 0u) | (!firebars.empty() ? Firebars : 0u) |
                            (!burners.empty() ? Burners : 0u) |
-                           (course->snow || course->shaftLift || course->shiftingShaft() || course->jumpBoard ||
+                           (course->snow || course->flyingCoin || course->shaftLift || course->shiftingShaft() ||
+                                    course->jumpBoard ||
                                     !squares.empty() || roomRules.chains
                                 ? SnowAndLifts
                                 : 0u) |
@@ -17131,6 +17134,14 @@ void Stage::step(Controls input) {
             if (deathTicks || transform) {
                 return;
             }
+            if (riding) {
+                floorShape = flat;
+            }
+        }
+        // Flying blocks support a rider across ticks. Resolve them after
+        // clearing the previous platform contact, just like advanceSnow.
+        if (platforms & hasFlyingCoin) {
+            advanceBlocks(before, old.x, diving);
             if (riding) {
                 floorShape = flat;
             }
